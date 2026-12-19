@@ -65,7 +65,7 @@
             <div class="p-3.5 border-b border-teal-500/20 space-y-2.5 text-xs">
               <div class="flex items-start justify-between gap-2">
                 <div class="flex items-center gap-3 min-w-0">
-                  ${renderRoleSVG(ag.role_id, 46, isRun ? "cyan" : "teal")}
+                  ${renderRoleSVG(ag.role_id, 46, isErr ? "rose" : isStopped ? "amber" : isRun ? "cyan" : "teal")}
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
                       <span class="text-sm font-semibold">${esc(displayName(ag))}</span>

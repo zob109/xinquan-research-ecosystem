@@ -1,4 +1,4 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12.5."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.6."""
 from __future__ import annotations
 
 import hashlib
@@ -1244,6 +1244,206 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx_mm:
                 sync_mod.verify_source_against_skill_md(tampered)
             self.assertIn("SKILL_MANIFEST_MISMATCH", str(ctx_mm.exception))
+
+    def test_v12_6_deep_redteam_audit_fixes(self) -> None:
+        """Regression suite for all 18 v12.6 deep audit bugs across paper_fetcher, handoff_auditor, live_runtime, and JS."""
+        import copy
+        import handoff_auditor as ha
+        from models import AgentInstance, AgentStatus, AgentTask, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+
+        # 1. paper_fetcher: negated acceptance, withdrawn after accept, submission, accepted for review, Error entry filter
+        for cmt in (
+            "Has not been accepted at ICML 2025",
+            "Not yet accepted to ICLR 2026",
+            "Accepted at NeurIPS 2025; later withdrawn by authors",
+            "Previously rejected from NeurIPS 2025, not yet accepted at ICLR 2026",
+            "Was not published in NeurIPS 2025",
+            "Not camera-ready",
+        ):
+            self.assertEqual(pf.infer_acceptance_from_arxiv(comment=cmt)["acceptance_status"], "PREPRINT_UNREVIEWED", cmt)
+        for cmt in (
+            "ICLR 2026 submission",
+            "NeurIPS 2025 submission, 22 pages",
+            "Accepted for review at ICML 2026",
+        ):
+            self.assertEqual(pf.infer_acceptance_from_arxiv(comment=cmt)["acceptance_status"], "UNDER_REVIEW", cmt)
+        # Ensure genuine acceptance with unrelated "unpublished preprint" still passes as ACCEPTED
+        self.assertEqual(
+            pf.infer_acceptance_from_arxiv(comment="Accepted at NeurIPS 2025; supersedes earlier unpublished preprint")["acceptance_status"],
+            "ACCEPTED",
+        )
+        err_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">'
+            b'<entry><id>http://arxiv.org/api/errors#incorrect_id_format_for_9999.99999</id>'
+            b'<title>Error</title><summary>incorrect id format</summary></entry></feed>'
+        )
+        self.assertEqual(pf.parse_arxiv_atom_entries(err_xml), [])
+
+        # 2. handoff_auditor: G8 word-boundary ("case study", "stdlib", "runtime estimate") & G6 exact ID boundary ("AUD-1" vs "AUD-10")
+        out = AgentInstance(
+            "AGT-OUT", "chief_director", "科研主管", 1, AgentStatus.HANDOFF_AUDITING, 90000,
+            tasks=[AgentTask("TASK-1", "t1", "d1", "u", "AGT-OUT", status="IN_PROGRESS")],
+        )
+        aud = AgentInstance("AGT-AUD", "handoff_auditor", "工作交接审核员", 1, AgentStatus.ACTIVE, 1000)
+        pkg = HandoffPackage(
+            revision=1,
+            verified_facts=[{"claim": "Checked output", "evidence": "report.md", "protocol": "case study runtime estimate stdlib"}],
+            disputed_or_unverified=[{"item": "risk", "risk": "r", "evidence": "AUD-10"}],
+            open_hypotheses=[{"hypothesis": "h", "falsification_plan": "f"}],
+            known_pitfalls_and_failures=[{"pitfall": "p", "evidence": "log.txt", "prohibition": "no"}],
+            exact_resume_breakpoint={
+                "current_state": "Working on TASK-10 and AUD-10 right now",
+                "first_atomic_action": "Continue executing step 2 carefully",
+                "precheck_gate": "Verify sha256 checksum on disk",
+                "blockers": "Tracking AUD-10 blocker closely",
+            },
+            redline_checklist=[{"redline": "r1", "status": "ok"}, {"redline": "r2", "status": "ok"}, {"redline": "r3", "status": "ok"}],
+            inter_agent_commitments=[{"peer": "p1", "direction": "out", "item": "i1", "status": "open"}],
+            unresolved_blockers=["AUD-10"],
+            life_trajectory_snapshot=[
+                LifeTrajectoryEvent("2026-01-01", "P1", "s1", "detail one long enough", 10.0),
+                LifeTrajectoryEvent("2026-01-02", "P2", "s2", "detail two long enough", 30.0),
+                LifeTrajectoryEvent("2026-01-03", "P3", "s3", "detail three long enough", 70.0),
+            ],
+            life_summary=LifeSummary(["c1"], ["d1"], ["m1"], ["a1", "a2"], 70.0, 1, 1),
+        )
+        res = ha.audit_handoff_package(pkg, out, aud, expected_unresolved_blockers=["AUD-1"])
+        self.assertEqual(res.verdict.value, "REJECT")
+        g_map = {g.gate_id: g for g in res.gate_scores}
+        self.assertFalse(g_map["G6"].passed)
+        self.assertIn("AUD-1", g_map["G6"].findings)
+        self.assertIn("TASK-1", g_map["G6"].findings)
+        self.assertFalse(g_map["G8"].passed)
+
+        # 3. live_runtime full adversarial battery
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = pathlib.Path(td)
+            lr.set_base_dir(tmp_dir)
+            st = lr.create_empty_state(router_conversation_id="r-v126", artifact_dir=str(tmp_dir))
+            lr.upsert_agent(st, agent_id="C1", role_id="chief_director", conversation_id="c-1")
+            lr.upsert_agent(st, agent_id="HO1", role_id="handoff_auditor", conversation_id="ho-1")
+
+            # Existing agent immutability: role change & cid swap blocked
+            with self.assertRaises(ValueError) as ctx_role:
+                lr.upsert_agent(st, agent_id="C1", role_id="handoff_auditor", allow_legacy_update=True)
+            self.assertIn("AGENT_ROLE_IMMUTABLE", str(ctx_role.exception))
+            with self.assertRaises(ValueError) as ctx_cid:
+                lr.upsert_agent(st, agent_id="C1", role_id="chief_director", conversation_id="c-spoofed")
+            self.assertIn("CONVERSATION_ID_IMMUTABLE_USE_ROTATION", str(ctx_cid.exception))
+
+            st, _ = lr.advance_stage(st, "SURVEY")
+            lr.upsert_agent(st, agent_id="B1", role_id="baseline_inspector", conversation_id="b-1")
+            lr.register_audit(st, audit_id="AUD-S1-VETO", auditor_agent_id="B1", target_subject="survey", audit_type="BASELINE_INSPECTION", verdict="VETO_BLOCKER", summary="missing PDF")
+            # Subagent cannot issue SUPREME_OVERRIDE
+            with self.assertRaises(ValueError) as ctx_sup:
+                lr.register_audit(st, audit_id="AUD-SUP", auditor_agent_id="B1", target_subject="survey", audit_type="BASELINE_INSPECTION", verdict="SUPREME_OVERRIDE", summary="illegal")
+            self.assertIn("INVALID_AUDIT_VERDICT", str(ctx_sup.exception))
+            # VETO cannot supersede VETO
+            with self.assertRaises(ValueError) as ctx_sv:
+                lr.register_audit(st, audit_id="AUD-S1-V2", auditor_agent_id="B1", target_subject="survey", audit_type="BASELINE_INSPECTION", verdict="VETO_BLOCKER", summary="v2", supersedes_audit_id="AUD-S1-VETO")
+            self.assertIn("INVALID_SUPERSEDE_VERDICT", str(ctx_sv.exception))
+            # Non-list findings rejected cleanly
+            with self.assertRaises(ValueError) as ctx_f:
+                lr.register_audit(st, audit_id="AUD-BAD-F", auditor_agent_id="B1", target_subject="survey", audit_type="BASELINE_INSPECTION", verdict="VETO_BLOCKER", summary="bad", findings="abc")
+            self.assertIn("INVALID_AUDIT_FINDINGS", str(ctx_f.exception))
+            lr.register_audit(st, audit_id="AUD-S1-PASS", auditor_agent_id="B1", target_subject="survey", audit_type="BASELINE_INSPECTION", verdict="PASS", summary="fixed", supersedes_audit_id="AUD-S1-VETO")
+
+            st, _ = lr.advance_stage(st, "IDEA_DESIGN")
+            lr.upsert_agent(st, agent_id="RT1", role_id="idea_redteam_reviewer", conversation_id="rt-1")
+            lr.register_audit(st, audit_id="AUD-S2-PASS", auditor_agent_id="RT1", target_subject="idea", audit_type="IDEA_REDTEAM", verdict="PASS", summary="ok")
+            st, _ = lr.advance_stage(st, "EXP_PLAN")
+            lr.upsert_agent(st, agent_id="FA1", role_id="plan_fairness_auditor", conversation_id="fa-1")
+            lr.register_audit(st, audit_id="AUD-S3-PASS", auditor_agent_id="FA1", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="PASS", summary="ok")
+            st, _ = lr.advance_stage(st, "EXP_EXECUTION")
+            lr.register_experiment(st, exp_id="EXP-1", name="E1")
+            lr.register_experiment(st, exp_id="EXP-2", name="E2")
+            lr.upsert_agent(st, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="ca-1")
+            lr.upsert_agent(st, agent_id="EA1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="ea-1")
+            lr.register_audit(st, audit_id="AUD-E1-EXP-VETO", auditor_agent_id="EA1", target_subject="E1", audit_type="EXPERIMENT_AUDIT", verdict="VETO_BLOCKER", summary="unfair")
+
+            # Cross-experiment forgery & cross-role supersede blocked
+            with self.assertRaises(PermissionError) as ctx_em:
+                lr.register_audit(st, audit_id="AUD-FORGE-E2", auditor_agent_id="CA1", target_subject="E2", audit_type="CODE_AUDIT", verdict="PASS", summary="forge", experiment_id="EXP-2")
+            self.assertIn("AUDITOR_EXPERIMENT_MISMATCH", str(ctx_em.exception))
+            with self.assertRaises(PermissionError) as ctx_sc:
+                lr.register_audit(st, audit_id="AUD-CROSS-ROLE", auditor_agent_id="CA1", target_subject="E1", audit_type="CODE_AUDIT", verdict="PASS", summary="cross", supersedes_audit_id="AUD-E1-EXP-VETO")
+            self.assertIn("INVALID_SUPERSEDE_SCOPE", str(ctx_sc.exception))
+
+            # Cross-branch handoff theft blocked
+            good_pkg = _good_handoff_pkg()
+            lr.audit_runtime_handoff(st, handoff_id="HO-E1-CA", outgoing_agent_id="CA1", incoming_label="CA1 Gen-2", auditor_agent_id="HO1", pkg_dict=good_pkg, auto_inject_blockers=False)
+            with self.assertRaises(PermissionError) as ctx_ht:
+                lr.upsert_agent(st, agent_id="CA2-STOLEN", role_id="code_auditor", experiment_id="EXP-2", generation=2, conversation_id="ca-2-s", handoff_id="HO-E1-CA")
+            self.assertIn("HANDOFF_SCOPE_MISMATCH", str(ctx_ht.exception))
+
+            # String advice_to_successor="ab" must NOT split into ['a', 'b'] to pass G10
+            bad_str_pkg = copy.deepcopy(good_pkg)
+            bad_str_pkg["life_summary"]["advice_to_successor"] = "ab"
+            bad_res = lr.audit_runtime_handoff(st, handoff_id="HO-STR", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=bad_str_pkg, auto_inject_blockers=False)
+            g10 = next(g for g in bad_res["gate_scores"] if g["gate_id"] == "G10")
+            self.assertFalse(g10["passed"])
+
+            # Rotation collision with existing active agent ID blocked + consumed handoff cannot be re-audited for replay
+            lr.audit_runtime_handoff(st, handoff_id="HO-C1", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=good_pkg, auto_inject_blockers=False)
+            with self.assertRaises(ValueError) as ctx_col:
+                lr.complete_agent_rotation(st, handoff_id="HO-C1", outgoing_agent_id="C1", incoming_agent_id="CA1", incoming_conversation_id="c-col", life_summary=good_pkg["life_summary"])
+            self.assertIn("DUPLICATE_AGENT_ID_VIOLATION", str(ctx_col.exception))
+            lr.complete_agent_rotation(st, handoff_id="HO-C1", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id="c-2", life_summary=good_pkg["life_summary"])
+            with self.assertRaises(PermissionError) as ctx_reaud:
+                lr.audit_runtime_handoff(st, handoff_id="HO-C1", outgoing_agent_id="C2", incoming_label="C3", auditor_agent_id="HO1", pkg_dict=good_pkg, auto_inject_blockers=False)
+            self.assertIn("HANDOFF_ALREADY_CONSUMED", str(ctx_reaud.exception))
+
+            # Double kill_experiment blocked
+            lr.kill_experiment(st, "EXP-1", reason="Kill once")
+            with self.assertRaises(RuntimeError) as ctx_dk:
+                lr.kill_experiment(st, "EXP-1", reason="Kill twice")
+            self.assertIn("EXPERIMENT_ALREADY_KILLED", str(ctx_dk.exception))
+
+            # Blank do_not_repeat_lessons=["   "] rejected; JSON null research_iteration handled safely
+            with self.assertRaises(ValueError) as ctx_bl:
+                lr.rewind_stage(st, "IDEA_DESIGN", reason="blank lesson", killed_idea={
+                    "idea_id": "IDEA-9", "root_cause_analysis": "failed", "do_not_repeat_lessons": ["   "], "empirical_metrics_summary": "PPL +1.0",
+                })
+            self.assertIn("POSTMORTEM_INCOMPLETE", str(ctx_bl.exception))
+            st_null = copy.deepcopy(st)
+            st_null["research_iteration"] = None
+            lr.rewind_stage(st_null, "EXP_PLAN", reason="null iter rewind", rewind_kind="PLAN_REVISION")
+            self.assertEqual(st_null["research_iteration"], 2)
+
+            # rollback_checkpoint handles file=None safely
+            st_rb = copy.deepcopy(st)
+            st_rb["checkpoints"][-1]["file"] = None
+            lr.rollback_checkpoint(st_rb, st_rb["checkpoints"][-1]["checkpoint_id"])
+
+            # FROZEN_KILLED stays killed even if sync_live_states reports it briefly running
+            st_frz = copy.deepcopy(st)
+            st_frz, _ = lr.emergency_stop(st_frz, reason="Stop")
+            lr.sync_live_states(st_frz, [{"conversationId": "c-2", "state": "running", "stateDetail": "stale heartbeat"}])
+            self.assertEqual(next(a for a in st_frz["agents"] if a["agent_id"] == "C2")["live_state"], "killed")
+            with self.assertRaises(RuntimeError) as ctx_rev:
+                lr.upsert_agent(st_frz, agent_id="C2", role_id="chief_director", live_state="running")
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_rev.exception))
+            st_frz["global_frozen"] = False
+            with self.assertRaises(RuntimeError) as ctx_rev2:
+                lr.upsert_agent(st_frz, agent_id="C2", role_id="chief_director", live_state="running")
+            self.assertIn("AGENT_INACTIVE_OR_KILLED", str(ctx_rev2.exception))
+
+            # harvest_transcript: gradual 44% drop sets compaction_detected & ignores non-tool CHECKPOINT.name
+            tp = tmp_dir / "gradual.jsonl"
+            tp.write_text("\n".join([
+                '{"type":"PLANNER_RESPONSE","input_tokens":80000,"cache_read_tokens":0,"output_tokens":1000}',
+                '{"type":"PLANNER_RESPONSE","input_tokens":60000,"cache_read_tokens":0,"output_tokens":1000}',
+                '{"type":"PLANNER_RESPONSE","input_tokens":44000,"cache_read_tokens":0,"output_tokens":1000}',
+                '{"type":"CHECKPOINT","name":"cp_internal_marker_not_a_tool"}',
+            ]), encoding="utf-8")
+            hv = lr.harvest_transcript(str(tp))
+            self.assertTrue(hv["compaction_detected"])
+            self.assertEqual(hv["tool_calls"], [])
+
+            # resolve_transcript_path rejects traversal
+            self.assertEqual(lr.resolve_transcript_path("..\\..\\secret"), "")
+            self.assertEqual(lr.resolve_transcript_path("../../secret"), "")
 
 
 if __name__ == "__main__":

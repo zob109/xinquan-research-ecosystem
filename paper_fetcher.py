@@ -53,15 +53,15 @@ VALID_ACCEPTANCE_STATUSES = {
 }
 
 _UNDER_REVIEW_RE = re.compile(
-    r"\b(?:under\s+review|submitted\s+to|in\s+submission|under\s+submission|currently\s+under\s+review|reviewing)\b",
+    r"\b(?:under\s+review|submitted\s+to|in\s+submission|under\s+submission|currently\s+under\s+review|accepted\s+for\s+review|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(
-    r"\b(?:(?:not|never)\s+(?:been\s+)?(?:accepted|published)|(?:rejected|withdrawn|desk[- ]?rejected)\s+(?:from|at|by)?)\b",
+    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t)\s+(?:yet\s+|been\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|(?:rejected|withdrawn|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_ACCEPT_RE = re.compile(
-    r"(?<!\bnot\s)(?<!\bnever\s)\b(?:accepted\s+(?:at|to|by|in|for)|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
+    r"(?<!\bnot\s)(?<!\bnever\s)(?<!\byet\s)(?<!\bbeen\s)\b(?:accepted\s+(?:at|to|by|in|for(?!\s+review\b))|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
     re.IGNORECASE,
 )
 _VENUE_YEAR_RE = re.compile(
@@ -93,7 +93,27 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:journal_ref> 声明：{j}",
         }
 
-    # 优先判定明确无否定的录用声明（允许如 "Accepted at NeurIPS 2025; supersedes earlier unpublished preprint" 正确判为 ACCEPTED！）
+    # 先拦截明确撤稿/拒稿/未录用声明（防 "Has not been accepted at ICML 2025" 或 "Accepted at NeurIPS 2025; later withdrawn" 误判为 ACCEPTED！）
+    if c and _NEGATED_ACCEPT_RE.search(c):
+        return {
+            "acceptance_status": "PREPRINT_UNREVIEWED",
+            "accepted_venue": "未接收（仅 arXiv 预印本）",
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 含未录用/撤稿/拒稿声明：{c}",
+        }
+
+    # 先判断明确写明在审/投稿中（防止把 "Submitted to NeurIPS 2026"、"ICLR 2026 submission"、"Accepted for review" 误判为已接收！）
+    if c and _UNDER_REVIEW_RE.search(c):
+        return {
+            "acceptance_status": "UNDER_REVIEW",
+            "accepted_venue": "投稿在审（尚未接收）",
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标明在审：{c}",
+        }
+
+    # 再判定明确无否定/无撤稿/非在审的录用声明（允许如 "Accepted at NeurIPS 2025; supersedes earlier unpublished preprint" 正确判为 ACCEPTED！）
     if c and _EXPLICIT_ACCEPT_RE.search(c):
         vm = _VENUE_YEAR_RE.search(c)
         venue = vm.group(1) if vm else c[:100]
@@ -105,28 +125,8 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 声明已接收/发表：{c}",
         }
 
-    # 拦截明确否定/撤稿/拒稿表述（如 "Not accepted at ICLR 2026" / "Withdrawn from NeurIPS 2025"）
-    if c and _NEGATED_ACCEPT_RE.search(c):
-        return {
-            "acceptance_status": "PREPRINT_UNREVIEWED",
-            "accepted_venue": "未接收（仅 arXiv 预印本）",
-            "arxiv_comment": c,
-            "journal_ref": j,
-            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 含未录用/撤稿/拒稿声明：{c}",
-        }
-
-    # 先判断明确写明在审/投稿中（防止把 "Submitted to NeurIPS 2026" 误判为已接收！）
-    if c and _UNDER_REVIEW_RE.search(c):
-        return {
-            "acceptance_status": "UNDER_REVIEW",
-            "accepted_venue": "投稿在审（尚未接收）",
-            "arxiv_comment": c,
-            "journal_ref": j,
-            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标明在审：{c}",
-        }
-
-    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含 preprint/rejected/withdrawn/submitted
-    if c and not re.search(r"\b(?:preprint|rejected|withdrawn|submitted|review|draft|working\s+paper)\b", c, re.IGNORECASE):
+    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含 preprint/rejected/withdrawn/submitted/submission/review
+    if c and not re.search(r"\b(?:preprint|rejected|withdrawn|submitted|submission|submitting|review|draft|working\s+paper|declined|denied|erratum|not|never)\b", c, re.IGNORECASE):
         vm = _VENUE_YEAR_RE.search(c)
         if vm and re.search(r"20\d{2}", vm.group(1)):
             return {
@@ -323,11 +323,15 @@ def parse_arxiv_atom_entries(xml_bytes: bytes) -> list[dict]:
     results: list[dict] = []
     for entry in root.findall("a:entry", ARXIV_NS):
         raw_id = entry.findtext("a:id", default="", namespaces=ARXIV_NS) or ""
+        if "/api/errors" in raw_id.lower():
+            continue
         m = ARXIV_ID_RE.search(raw_id)
         if not m:
             continue
         arxiv_id = re.sub(r"v\d+$", "", m.group(1), flags=re.IGNORECASE)
         title = " ".join((entry.findtext("a:title", default="", namespaces=ARXIV_NS) or "").split())
+        if not title or title.lower() == "error":
+            continue
         summary = " ".join((entry.findtext("a:summary", default="", namespaces=ARXIV_NS) or "").split())
         published = (entry.findtext("a:published", default="", namespaces=ARXIV_NS) or "")[:10]
         updated = (entry.findtext("a:updated", default="", namespaces=ARXIV_NS) or "")[:10]

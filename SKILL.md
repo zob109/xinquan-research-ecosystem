@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.5」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 零绕过全链路运行时硬锁（含阶段审稿官防伪造 PASS、阶段 4 逐实验组双审与全斩杀拦路、阶段 5 验真前后双闸与结题闸门 `conclude_research`、真实会话 ID 强隔离与防假换代、防绕开工作交接审核员偷开 Gen-2/防重放、跨迭代与新旧时序严审隔离、波次退役必经学术档案与沉淀编纂员核验、论文验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 预检） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（空值/畸形数据全免疫 + 紧凑网络图 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
+description: 运行「心泉科研生态系统 v12.6」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 零绕过全链路运行时硬锁（含阶段审稿官 RBAC/禁子审稿员自签 SUPREME_OVERRIDE/禁跨实验组越权与跨角色覆写 VETO、阶段 4 逐存活实验组双审与全斩杀拦路、阶段 5 验真前后双闸与结题闸门 `conclude_research`、真实会话 ID 强隔离与防复用旧代/篡改 `conversation_id` 假换代、防绕开工作交接审核员偷开 Gen-2/跨分支偷单/重审覆盖重放、G6 精确 ID 边界与 G8 量化口径词边界、`infer_acceptance_from_arxiv` 否定撤稿与 submission 严判、渐进式平台压缩检测与假工具过滤、波次退役必经学术档案与沉淀编纂员核验、论文验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 预检） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（空值/畸形数据与原型链全免疫 + 紧凑网络图 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
 ---
-# 心泉科研生态系统 v12.5（Antigravity 原生 · 五阶段严格专职隔离 + 零绕过全链路加固版）
+# 心泉科研生态系统 v12.6（Antigravity 原生 · 五阶段严格专职隔离 + 全模块深度对抗加固版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -75,15 +75,15 @@ description: 运行「心泉科研生态系统 v12.5」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28497 | `b777e1fe9fc4` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28910 | `88a736a82915` |
 | `models.py` | `models.py` | 15089 | `ed5ff7a68fbc` |
-| `paper_fetcher.py` | `paper_fetcher.py` | 18979 | `0bf70ad084b4` |
-| `handoff_auditor.py` | `handoff_auditor.py` | 18656 | `a13b7b68b187` |
-| `live_runtime.py` | `live_runtime.py` | 139819 | `65a4d1bb0254` |
+| `paper_fetcher.py` | `paper_fetcher.py` | 19744 | `9dc07eec9394` |
+| `handoff_auditor.py` | `handoff_auditor.py` | 19146 | `56d9b6eccf54` |
+| `live_runtime.py` | `live_runtime.py` | 148118 | `ad22803fe527` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8020 | `9c157d486036` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 38030 | `3a067638480e` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 38681 | `8326099b045f` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 28404 | `2c83614d2bcc` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 18380 | `66c15fc69334` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 18419 | `2b0444f938b3` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 9 个核心文件并校验 SHA-256；

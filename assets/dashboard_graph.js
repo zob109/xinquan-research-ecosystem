@@ -7,6 +7,7 @@
     const asStr = (v, d = "") => (v == null ? d : String(v));
     const safeNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
     const tailId = (v, n = 6) => asStr(v).slice(-n);
+    const hasOwn = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
 
     const STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"];
     const STAGE_META = {
@@ -45,13 +46,14 @@
     };
     const getActiveStageAgents = () => {
       const currStage = STATE.research_stage || "IDLE";
-      const allowedRoles = STAGE_ALLOWED_UI[currStage] || STAGE_ALLOWED_UI.IDLE;
+      const allowedRoles = hasOwn(STAGE_ALLOWED_UI, currStage) ? STAGE_ALLOWED_UI[currStage] : STAGE_ALLOWED_UI.IDLE;
       return asArr(STATE.agents).filter(a =>
         a && typeof a === "object"
         && allowedRoles.has(a.role_id)
         && a.status !== "ARCHIVED"
         && a.status !== "FROZEN_KILLED"
         && a.live_state !== "killed"
+        && a.live_state !== "archived"
       );
     };
 
@@ -109,7 +111,7 @@
         vault_node: `<rect x="14" y="17" width="36" height="32" rx="4" stroke="${stroke}" fill="rgba(45,212,191,0.08)"/><circle cx="32" cy="33" r="6" stroke="${sub}"/><line x1="32" y1="27" x2="32" y2="39" stroke="${sub}"/>`,
         killed_branch: `<path d="M22 49 V26 C22 18, 42 18, 42 26 V49 Z" stroke="${stroke}" fill="rgba(148,163,184,0.08)"/><line x1="16" y1="49" x2="48" y2="49" stroke="${stroke}"/><path d="M27 31 L37 41 M37 31 L27 41" stroke="${sub}" stroke-width="2.2"/>`
       };
-      return map[roleId] || map.literature_scout;
+      return hasOwn(map, roleId) ? map[roleId] : map.literature_scout;
     }
 
     function renderRoleSVG(roleId, size = 38, tone = "teal") {
@@ -144,6 +146,7 @@
         "survey_synthesizer", "baseline_inspector",
         "theory_architect", "idea_redteam_reviewer",
         "experiment_designer", "plan_fairness_auditor",
+        "research_engineer", "code_auditor", "experiment_auditor",
         "result_verifier", "paper_writer"
       ];
       const t2 = agents
@@ -180,6 +183,9 @@
         idea_redteam_reviewer: "阶段2·理论红队",
         experiment_designer: "阶段3·方案设计",
         plan_fairness_auditor: "阶段3·公平预审",
+        research_engineer: "阶段4·未挂组实现",
+        code_auditor: "阶段4·未挂组代码审",
+        experiment_auditor: "阶段4·未挂组公平审",
         result_verifier: "阶段5·统计验真",
         paper_writer: "阶段5·论文编纂"
       };
@@ -240,8 +246,8 @@
         const startX = cx - (exps.length * colW) / 2 + colW / 2;
         exps.forEach((exp, ei) => {
           const ex = startX + ei * colW;
-          const expId = asStr(exp.exp_id);
-          const mems = agents.filter(a => asStr(a.experiment_id) === expId);
+          const expId = asStr(exp.exp_id).trim();
+          const mems = expId ? agents.filter(a => asStr(a.experiment_id) === expId) : [];
           const engs = mems.filter(a => a.role_id === "research_engineer");
           const cAuds = mems.filter(a => a.role_id === "code_auditor");
           const eAuds = mems.filter(a => a.role_id === "experiment_auditor");
@@ -382,7 +388,7 @@
       const edgeTextW = (s) => Math.ceil([...String(s || "")].reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 12.4 : 7.2), 0) + 18);
       const visEdges = ui.netOnlyAlerts ? g.edges.filter(e => ["command", "audit"].includes(e.kind)) : g.edges;
       const edgeMarkup = visEdges.map(e => {
-        const a = g.byId[e.from], b = g.byId[e.to], st = styles[e.kind] || styles.command;
+        const a = g.byId[e.from], b = g.byId[e.to], st = hasOwn(styles, e.kind) ? styles[e.kind] : styles.command;
         if (!a || !b) return "";
         const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
         const sx = a.x + (dx / dist) * (a.r + 5), sy = a.y + (dy / dist) * (a.r + 5);
@@ -396,7 +402,7 @@
 
       const nodeMarkup = g.nodes.map(n => {
         const isDimmedKilled = Boolean(n.dimmedTone);
-        const isDanger = !isDimmedKilled && ((n.ctx || 0) >= 70 || n.live_state === "killed" || n.live_state === "errored");
+        const isDanger = !isDimmedKilled && ((n.ctx || 0) >= 70 || n.agent?.status === "HANDOFF_REQUIRED" || n.live_state === "killed" || n.live_state === "errored");
         const isWarn = !isDimmedKilled && !isDanger && ((n.ctx || 0) >= 60 || n.live_state === "stopped");
         const isRun = n.kind === "agent" && n.live_state === "running";
         const isChief = n.role_id === "chief_director";
@@ -408,7 +414,7 @@
         const sc = (n.r * 1.48) / 64;
         const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
         const effCol = n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
-        const nodeSub = isRun ? "● 正在干活" : (n.subtag || "");
+        const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && n.agent?.status === "HANDOFF_REQUIRED" ? "⚠ 待70%换代" : (n.subtag || "")));
         return `
           <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})" ${isDimmedKilled ? 'opacity="0.62"' : ""}>
             ${(isChief || isRun) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : "0.1"}"/>` : ""}

@@ -63,11 +63,21 @@ PROVENANCE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐）
+# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐，严加词边界防 "case"/"research"/"time"/"stdlib" 误匹配放行！）
 PROTOCOL_QUANT_PATTERN = re.compile(
-    r"(seed=\d+|avg@\d+|n=\d+|N=\d+|\d+\s*题|\d+\s*步|\d+\s*轮|\d+\s*篇|64K|16K|GiB|eps=|lr=|FKL|RKL|TIM|std|SE|%|tokens?|tok/s|bpw|\d+(?:\.\d+)?[x×])",
+    r"(?:\b(?:seed=\d+|avg@\d+|n=\d+|N=\d+|64K|16K|GiB|eps=|lr=|FKL|RKL|TIM|std|SE|tokens?|tok/s|bpw)\b"
+    r"|\d+\s*(?:题|步|轮|篇)|%|\d+(?:\.\d+)?(?:×|x(?![A-Za-z])))",
     re.IGNORECASE,
 )
+
+
+def _contains_exact_id(token: str, blob: str) -> bool:
+    """精确标识边界匹配：杜绝 'AUD-1' 被 'AUD-10'、'TASK-1' 被 'TASK-12' 子串碰撞误放行。"""
+    tok = str(token or "").strip()
+    if not tok:
+        return True
+    pat = re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(tok) + r"(?![A-Za-z0-9_-])")
+    return bool(pat.search(blob))
 
 
 def _flatten_strings(obj) -> list[str]:
@@ -255,7 +265,7 @@ def audit_handoff_package(
         + _flatten_strings(bp.get("blockers") or "")
         + _flatten_strings(pkg.known_pitfalls_and_failures)
     )
-    missing_blockers = [b for b in sorted(expected_set) if b not in declared_blob]
+    missing_blockers = [b for b in sorted(expected_set) if not _contains_exact_id(b, declared_blob)]
     if missing_blockers:
         g6_issues.append(f"遗漏未闭环高危项：{'; '.join(missing_blockers)}")
     active_task_ids = [t.task_id for t in outgoing.tasks if t.status in ("IN_PROGRESS", "BLOCKED_AUDIT", "QUEUED")]
@@ -265,7 +275,7 @@ def audit_handoff_package(
         "blockers": pkg.unresolved_blockers,
         "facts": pkg.verified_facts,
     }))
-    missing_tasks = [tid for tid in active_task_ids if tid not in all_handoff_text]
+    missing_tasks = [tid for tid in active_task_ids if not _contains_exact_id(tid, all_handoff_text)]
     if missing_tasks:
         g6_issues.append(f"未交代进行中/受阻任务去向：{', '.join(missing_tasks)}")
     g6_pass = len(g6_issues) == 0

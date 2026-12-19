@@ -1,6 +1,6 @@
-# 心泉科研生态系统 v12.5（Xinquan Research Ecosystem）
+# 心泉科研生态系统 v12.6（Xinquan Research Ecosystem）
 
-Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 零绕过全链路运行时硬锁（含阶段审稿官防伪造 PASS、阶段 4 逐实验组双审与全斩杀拦路、阶段 5 前后双闸与结题闸门 `conclude_research`、真实会话 ID 隔离与防假换代、论文物理验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 原子同步预检） + 新会话零残留自动清旧接管 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」** 科研生态系统：
+Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 全模块深度零绕过硬锁（含审稿官 RBAC/禁跨实验组越权与跨角色覆写 VETO/禁子审稿员自签 SUPREME_OVERRIDE、阶段 4 逐存活实验组双审与全斩杀拦路、阶段 5 前后双闸与 `conclude_research`、真实会话 ID 强隔离与防重放/防跨分支偷交接单、G6 精确 ID 边界与 G8 量化口径词边界、`paper_fetcher` 否定撤稿与 `submission` 严判、渐进式压缩检测与假工具过滤、论文验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 原子同步预检） + 新会话零残留自动清旧接管 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」** 科研生态系统：
 
 - **五阶段 15 角色严格专职隔离 + 零绕过运行时硬锁（代码级强制，零混用、零自签、零绕审、零假换代）**：
   - **跨阶段治理（3 角色）**：`xq_chief_session`（唯一独立科研主管 `xhigh` · 单例硬锁）、`xq_handoff_auditor`（10 闸 6 红线换代审核员 · 代码硬锁防偷开 `Gen-2`/同岗替代，并破除自身换代死锁）、`xq_archivist_scribe`（学术档案与沉淀编纂员 · `retire_completed_agent()` 波次完工封存与斩杀尸检必经编纂官，大屏未唤醒时显示灰阶待命态）
