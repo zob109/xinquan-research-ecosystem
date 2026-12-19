@@ -456,8 +456,11 @@
           ${g.clusters.map(c => {
             const cname = asStr(c.name || c.exp_id);
             const cexpId = asStr(c.exp_id);
-            const lbl = c.killed ? `🪦 ${cexpId} · ${cname.slice(0, 10)}` : `${cexpId} · ${cname.slice(0, 14)}`;
-            const badgeW = Math.max(40, Math.min(c.w - 20, edgeTextW(lbl)));
+            const rawLbl = c.killed ? `🪦 ${cexpId} · ${cname.slice(0, 10)}` : `${cexpId} · ${cname.slice(0, 14)}`;
+            const maxBadgeW = Math.max(40, c.w - 20);
+            const maxCols = Math.max(6, Math.floor((maxBadgeW - 22) / 7.2));
+            const lbl = clipVisual(rawLbl, maxCols);
+            const badgeW = Math.max(40, Math.min(maxBadgeW, edgeTextW(lbl)));
             return `<g opacity="${c.killed ? "0.58" : "1"}"><rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="18" fill="${c.killed ? "rgba(100,116,139,0.06)" : "rgba(13,148,136,0.06)"}" stroke="${c.killed ? "rgba(148,163,184,0.36)" : "rgba(34,211,238,0.4)"}" stroke-width="1.3" stroke-dasharray="6 4"/><rect x="${c.x + 12}" y="${c.y - 12}" width="${badgeW}" height="22" rx="11" fill="#050e15" stroke="${c.killed ? "rgba(148,163,184,0.45)" : "rgba(34,211,238,0.5)"}" stroke-width="1"/><text x="${c.x + 21}" y="${c.y + 3}" fill="${c.killed ? "#94a3b8" : "#22d3ee"}" font-size="12" font-weight="600" ${c.killed ? 'text-decoration="line-through"' : ""}>${esc(lbl)}</text></g>`;
           }).join("")}
           ${edgeMarkup}

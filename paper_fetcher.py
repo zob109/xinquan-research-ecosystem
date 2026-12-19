@@ -264,14 +264,20 @@ def fetch_paper_from_arxiv(
         xml_bytes = resp.read()
 
     root = ET.fromstring(xml_bytes)
-    entry = root.find("a:entry", ARXIV_NS)
+    entry = None
+    title = ""
+    entry_id = ""
+    for cand in root.findall("a:entry", ARXIV_NS):
+        cand_title = " ".join((cand.findtext("a:title", default="", namespaces=ARXIV_NS) or "").split())
+        cand_id = (cand.findtext("a:id", default="", namespaces=ARXIV_NS) or "").strip()
+        if not cand_title or cand_title.lower() == "error" or "/api/errors" in cand_id.lower() or not ARXIV_ID_RE.search(cand_id):
+            continue
+        entry = cand
+        title = cand_title
+        entry_id = cand_id
+        break
     if entry is None:
-        raise ValueError(f"PAPER_NOT_FOUND_ON_ARXIV: arXiv 未返回 {clean_id} 对应条目")
-
-    title = " ".join((entry.findtext("a:title", default="", namespaces=ARXIV_NS) or "").split())
-    entry_id = (entry.findtext("a:id", default="", namespaces=ARXIV_NS) or "").strip()
-    if not title or title.lower() == "error" or not ARXIV_ID_RE.search(entry_id):
-        raise ValueError(f"PAPER_NOT_FOUND_ON_ARXIV: arXiv 返回无效/错误条目 ({clean_id}, title={title!r})")
+        raise ValueError(f"PAPER_NOT_FOUND_ON_ARXIV: arXiv 未返回 {clean_id} 的有效论文条目")
     summary = " ".join((entry.findtext("a:summary", default="", namespaces=ARXIV_NS) or "").split())
     published = (entry.findtext("a:published", default="", namespaces=ARXIV_NS) or "")[:4]
     comment = entry.findtext("arxiv:comment", default="", namespaces=ARXIV_NS) or ""

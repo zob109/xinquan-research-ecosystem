@@ -1,4 +1,4 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12.9."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.10."""
 from __future__ import annotations
 
 import hashlib
@@ -1856,6 +1856,71 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 self.assertEqual(len(active_cids), len(set(active_cids)))
                 self.assertFalse(set(active_cids) & arch_cids)
                 self.assertNotIn(fz["router_conversation_id"], active_cids)
+
+    def test_v12_10_windows_uri_json_args_bool_guards_and_multientry(self) -> None:
+        """Regression suite for Windows file:/// URI, JSON-string tool args, bool/zero guards, display_name fallback, and multi-entry Atom feed."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+
+            # 1. Windows file:/// URI (including spaces via %20) works in normalize_path & harvest_transcript
+            spaced = tmp / "sub dir"
+            spaced.mkdir()
+            tp = spaced / "t.jsonl"
+            tp.write_text(json.dumps({
+                "type": "PLANNER_RESPONSE",
+                "input_tokens": 10000, "cache_read_tokens": 2000, "output_tokens": 500,
+                "tool_calls": [{"name": "read_file", "args": json.dumps({"Path": "F:\\proj\\main.py"})}],
+            }) + "\n", encoding="utf-8")
+            win_uri = tp.as_uri()
+            self.assertIsNotNone(lr.normalize_path(win_uri))
+            hv = lr.harvest_transcript(win_uri)
+            self.assertTrue(hv["found"])
+            self.assertEqual(hv["estimated_tokens"], 12500)
+            self.assertEqual(hv["tool_calls"][0]["summary"], "F:\\proj\\main.py")
+
+            # 2. bool & zero guards + display_name fallback
+            st = lr.create_empty_state(router_conversation_id="r-1", artifact_dir=td)
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st, agent_id="C0", role_id="chief_director", generation=0, conversation_id="cid-0")
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st, agent_id="CB", role_id="chief_director", generation=True, conversation_id="cid-b")  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st, agent_id="CL", role_id="chief_director", context_limit_tokens=True, conversation_id="cid-l")  # type: ignore[arg-type]
+            lr.upsert_agent(st, agent_id="C1", role_id="chief_director", conversation_id="cid-c1")
+            lr.upsert_agent(st, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            with self.assertRaises(ValueError):
+                lr.audit_runtime_handoff(st, handoff_id="HO-BR", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=_good_handoff_pkg(), review_round=True, auto_inject_blockers=False)  # type: ignore[arg-type]
+            self.assertEqual(lr.display_name({"role_id": "chief_director", "generation": 1}), "chief_director Gen-1")
+
+            # 3. fetch_paper_from_arxiv skips leading <title>Error</title> entry to valid entry #2
+            multi_xml = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">'
+                b'<entry><id>http://arxiv.org/api/errors#bad</id><title>Error</title><summary>bad</summary></entry>'
+                b'<entry><id>http://arxiv.org/abs/2501.12345v2</id><title>Real Paper Title</title>'
+                b'<summary>Valid abstract</summary><author><name>Alice</name></author>'
+                b'<arxiv:comment>Accepted at ICML 2025 (Oral)</arxiv:comment>'
+                b'<published>2025-05-01T00:00:00Z</published></entry></feed>'
+            )
+            fake_pdf = b"%PDF-1.7\n" + b"0" * 1200
+
+            class _Resp:
+                def __init__(self, data: bytes) -> None:
+                    self._d = data
+                def read(self) -> bytes:
+                    return self._d
+                def __enter__(self):
+                    return self
+                def __exit__(self, *args) -> bool:
+                    return False
+
+            with mock.patch("urllib.request.urlopen", side_effect=[_Resp(multi_xml), _Resp(fake_pdf)]):
+                fp = pf.fetch_paper_from_arxiv(arxiv_id="2501.12345v2", vault_dir=td, fetched_by="scout", download_pdf=True)
+            self.assertEqual(fp.title, "Real Paper Title")
+            self.assertEqual(fp.acceptance_status, "ACCEPTED")
+            lr.register_paper(st, fp)
+            self.assertEqual(len(st["papers"]), 1)
 
 
 if __name__ == "__main__":

@@ -339,16 +339,29 @@ def ensure_dirs() -> None:
 def normalize_path(uri_or_path: str) -> Optional[Path]:
     if not uri_or_path:
         return None
+    from urllib.parse import unquote
+
     s = str(uri_or_path).strip()
+    is_file_uri = s.startswith("file://")
     for prefix in ("devbox://", "file://"):
         if s.startswith(prefix):
             s = s[len(prefix):]
+    if is_file_uri:
+        s = unquote(s)
+        # Windows file:///C:/... 剥离 file:// 后会多出前导 '/'，需还原为 C:/...
+        if re.match(r"^/[A-Za-z]:[/\\]", s):
+            s = s[1:]
     p = Path(s)
     return p if p.exists() else None
 
 
 def _summarize_tool_args(args: Any) -> str:
-    """从 Antigravity 原生 tool_calls.args 中提取简明可读摘要。"""
+    """从 Antigravity 原生 tool_calls.args 中提取简明可读摘要（兼容 JSON 字符串编码的参数字典）。"""
+    if isinstance(args, str) and args.lstrip().startswith("{"):
+        try:
+            args = json.loads(args)
+        except Exception:
+            pass
     if not isinstance(args, dict):
         return str(args or "")[:80]
     for k in ("toolSummary", "focus", "Path", "query", "Role", "TypeName", "Action", "CommandLine", "Description"):
@@ -528,7 +541,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.9_strict_stage_isolated_fuzz_verified",
+        "version": "v12.10_strict_stage_isolated_winuri_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -1146,7 +1159,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.9_strict_stage_isolated_fuzz_verified"
+    state["version"] = "v12.10_strict_stage_isolated_winuri_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1230,7 +1243,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.9_strict_stage_isolated_fuzz_verified"
+    state["version"] = "v12.10_strict_stage_isolated_winuri_hardened"
 
     append_log(
         state,
@@ -2123,7 +2136,9 @@ def upsert_agent(
     if not clean_agent_id:
         raise ValueError("INVALID_AGENT_ID: agent_id 不能为空或纯空白！")
     agent_id = clean_agent_id
-    if int(context_limit_tokens or 0) <= 0:
+    if isinstance(generation, bool) or int(generation) < 1:
+        raise ValueError(f"INVALID_GENERATION: generation 必须为 >= 1 的整数（当前 {generation!r}）！")
+    if isinstance(context_limit_tokens, bool) or int(context_limit_tokens or 0) <= 0:
         raise ValueError(f"INVALID_CONTEXT_LIMIT_TOKENS: context_limit_tokens 必须大于 0（当前 {context_limit_tokens!r}）！")
     experiment_id = str(experiment_id or "").strip()
     scope_tag = str(scope_tag or "").strip()
@@ -2620,8 +2635,9 @@ def record_agent_io(
 
 
 def display_name(ag: dict[str, Any]) -> str:
+    base = str(ag.get("role_name") or ag.get("role_id") or "未命名")
     extra = f" [{ag['experiment_id']}]" if ag.get("experiment_id") else (f" [{ag['scope_tag']}]" if ag.get("scope_tag") else "")
-    return f"{ag['role_name']}{extra} Gen-{ag.get('generation', 1)}"
+    return f"{base}{extra} Gen-{ag.get('generation') or 1}"
 
 
 def track_session_tokens(
@@ -2714,8 +2730,8 @@ def audit_runtime_handoff(
     clean_hid = str(handoff_id or "").strip()
     if not clean_hid:
         raise ValueError("INVALID_HANDOFF_ID: handoff_id 不能为空或纯空白！")
-    if int(review_round or 0) < 1:
-        raise ValueError(f"INVALID_REVIEW_ROUND: review_round 必须 >= 1（当前 {review_round!r}）！")
+    if isinstance(review_round, bool) or int(review_round or 0) < 1:
+        raise ValueError(f"INVALID_REVIEW_ROUND: review_round 必须为 >= 1 的整数（当前 {review_round!r}）！")
     if not isinstance(pkg_dict, dict):
         raise ValueError("INVALID_HANDOFF_PACKAGE: pkg_dict 必须为结构化字典！")
     handoff_id = clean_hid
