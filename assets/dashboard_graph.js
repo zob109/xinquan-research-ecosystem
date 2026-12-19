@@ -51,6 +51,16 @@
     };
 
     const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const clipVisual = (s, maxCols) => {
+      let cols = 0, out = "";
+      for (const ch of String(s ?? "")) {
+        const w = ch.charCodeAt(0) > 127 ? 2 : 1;
+        if (cols + w > maxCols) return out + "…";
+        cols += w;
+        out += ch;
+      }
+      return out;
+    };
     const displayName = (ag) => `${ag.role_name}${ag.experiment_id ? ` [${ag.experiment_id}]` : ag.scope_tag ? ` [${ag.scope_tag}]` : ""} Gen-${ag.generation || 1}`;
     const showToast = (msg) => {
       ui.toast = msg;
@@ -316,7 +326,7 @@
         if (archNodeId) addEdge(archNodeId, "NODE_VAULT", arch ? "archive" : "killed", "封存归档", false);
         else if (hoNodeId) addEdge(hoNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {
-          // 默认折叠态：在沉淀库左侧展示灰阶胶囊节点，完整体现曾探索并证伪过的方向
+          // 默认折叠态：对称对齐在工作交接审核员正下方（hoX），与沉淀库保持充裕间距，绝不压框
           const kIdsPreview = killedExps.slice(0, 2).map(e => e.exp_id).join("·");
           addNode({
             id: "NODE_KILLED_EXPLORED",
@@ -326,7 +336,7 @@
             effort: "",
             subtag: `${kIdsPreview} · 展开`,
             r: 20,
-            baseX: Math.max(180, archX - 240),
+            baseX: hoX,
             baseY: bottomY + 122,
             ctx: 0,
             dimmedTone: true
@@ -362,7 +372,7 @@
         const d = Math.abs(dy) < 28 ? `M ${sx} ${sy} Q ${(sx + ex) / 2} ${(sy + ey) / 2 - 24}, ${ex} ${ey}` : `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`;
         const lx = (sx + ex) / 2, ly = Math.abs(dy) < 28 ? (sy + ey) / 2 - 14 : midY;
         const lw = e.label ? edgeTextW(e.label) : 0;
-        return `<g class="net-edge ${e.animated && !STATE.global_frozen ? "edge-flow" : ""}" data-edge-from="${e.from}" data-edge-to="${e.to}"><path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" opacity="${st.opacity}" ${st.dash && !e.animated ? `stroke-dasharray="${st.dash}"` : ""} ${st.marker ? `marker-end="url(#${st.marker})"` : ""}/>${e.label ? `<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#050b10" stroke="${st.stroke}" stroke-opacity="0.45" stroke-width="1"/><text x="${lx}" y="${ly + 4}" text-anchor="middle" fill="${st.stroke}" font-size="12" font-weight="500">${esc(e.label)}</text>` : ""}</g>`;
+        return `<g class="net-edge ${e.animated && !STATE.global_frozen ? "edge-flow" : ""}" data-edge-from="${esc(e.from)}" data-edge-to="${esc(e.to)}"><path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" opacity="${st.opacity}" ${st.dash && !e.animated ? `stroke-dasharray="${st.dash}"` : ""} ${st.marker ? `marker-end="url(#${st.marker})"` : ""}/>${e.label ? `<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#050b10" stroke="${st.stroke}" stroke-opacity="0.45" stroke-width="1"/><text x="${lx}" y="${ly + 4}" text-anchor="middle" fill="${st.stroke}" font-size="12" font-weight="500">${esc(e.label)}</text>` : ""}</g>`;
       }).join("");
 
       const nodeMarkup = g.nodes.map(n => {
@@ -390,8 +400,8 @@
             ${isRun ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
             ${n.kind === "agent" ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(n.ctx || 0)}%</text>` : ""}
             <rect x="-78" y="${n.r + 9}" width="156" height="${n.effort ? 44 : 38}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${isDimmedKilled ? "rgba(148,163,184,0.3)" : (isChief || isRun ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)")}" stroke-width="1"/>
-            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(n.title.length > 13 ? n.title.slice(0, 12) + "…" : n.title)}</text>
-            ${n.effort ? `<rect x="-72" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-51" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="24" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(nodeSub.slice(0, 11))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(nodeSub)}</text>`}
+            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 20))}</text>
+            ${n.effort ? `<rect x="-72" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-51" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="24" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 13))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 21))}</text>`}
           </g>`;
       }).join("");
 

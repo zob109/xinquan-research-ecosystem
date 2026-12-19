@@ -131,7 +131,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-bold" style="background:linear-gradient(90deg,#2dd4bf,#22d3ee);-webkit-background-clip:text;-webkit-text-fill-color:transparent;">心泉科研生态系统</span>
               <span class="pill pill-emerald">⚡ Antigravity 原生真会话</span>
-              <span class="pill pill-cyan">🛡 守护壳↔独立主管Gen-${STATE.chief_generation || 1}（70%可换代）</span>
+              <span class="pill pill-cyan">🛡 守护壳↔${STATE.chief_generation ? `独立主管Gen-${STATE.chief_generation}（70%可换代）` : "主管待命（70%可换代）"}</span>
               <span class="pill pill-teal">${esc(STATE.project_name || "心泉科研空间")}</span>
               ${STATE.global_frozen ? `<span class="pill pill-rose font-semibold">⛔ 已急停冻结</span>` : ""}
             </div>
@@ -198,7 +198,11 @@
       }
 
       const lq = root.querySelector("#log-q-in");
-      if (lq) lq.addEventListener("input", (e) => { ui.logSearch = e.target.value; const pos = e.target.selectionStart; renderFull(); const re = document.getElementById("log-q-in"); if (re) { re.focus(); re.setSelectionRange(pos, pos); } });
+      if (lq) {
+        const applyLogSearch = (el) => { ui.logSearch = el.value; const pos = el.selectionStart; renderFull(); const re = document.getElementById("log-q-in"); if (re) { re.focus(); re.setSelectionRange(pos, pos); } };
+        lq.addEventListener("input", (e) => { if (!e.isComposing) applyLogSearch(e.target); });
+        lq.addEventListener("compositionend", (e) => applyLogSearch(e.target));
+      }
       const lc = root.querySelector("#log-cat-sel");
       if (lc) lc.addEventListener("change", (e) => { ui.logCat = e.target.value; renderFull(); });
     }

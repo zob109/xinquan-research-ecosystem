@@ -485,7 +485,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.3_strict_stage_isolated_full_governance",
+        "version": "v12.4_strict_stage_isolated_adversarial_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -523,8 +523,8 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
     if STATE_FILE.is_file():
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         st.setdefault("research_iteration", 1)
-        st.setdefault("killed_ideas", [])
-        st.setdefault("stage_rewinds", [])
+        for list_k in ("agents", "experiments", "papers", "audits", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
+            st.setdefault(list_k, [])
         if auto_sanitize:
             curr_stage = st.get("research_stage", "IDLE")
             allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
@@ -537,7 +537,7 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
             if has_stale:
                 sanitize_stage_agents(
                     st,
-                    reason=f"load_state 自动按 v12.2 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
+                    reason=f"load_state 自动按 v12.4 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
                 )
         return st
     st = create_empty_state()
@@ -564,7 +564,7 @@ def append_log(
     actor_context_pct: float = 0.0,
     evidence_refs: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    seq = len(state["logs"]) + 1
+    seq = max((int(l.get("seq", 0)) for l in state.get("logs", [])), default=0) + 1
     rec = {
         "seq": seq,
         "log_id": f"LOG-{seq:04d}",
@@ -585,7 +585,7 @@ def append_log(
 
 def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SNAPSHOT") -> dict[str, Any]:
     ensure_dirs()
-    seq = len(state["checkpoints"]) + 1
+    seq = max((int(c.get("seq", 0)) for c in state.get("checkpoints", [])), default=0) + 1
     cp_id = f"CP-{seq:03d}"
     snap = copy.deepcopy({k: v for k, v in state.items() if k != "checkpoints"})
     cp_file = CHECKPOINTS_DIR / f"{cp_id}.json"
@@ -882,18 +882,25 @@ def _infer_audit_stage(audit: dict[str, Any]) -> str:
     return ""
 
 
-def get_unresolved_stage_vetoes(state: dict[str, Any], stage: Optional[str] = None) -> list[dict[str, Any]]:
+def get_unresolved_stage_vetoes(
+    state: dict[str, Any],
+    stage: Optional[str] = None,
+    *,
+    iteration: Optional[int] = None,
+) -> list[dict[str, Any]]:
     """
-    识别指定阶段中仍未闭环的 VETO_BLOCKER 严审单（兼容多轮审查 R1 VETO → R2 VETO → R3 PASS）：
-    凡已被后续 PASS 覆写（superseded_by 非空，或同阶段同轨道已有更新的 PASS，或全部 findings 已 resolved）均不视为阻塞。
+    识别指定阶段（且匹配当前迭代轮次）中仍未闭环的 VETO_BLOCKER 严审单（兼容多轮审查 R1 VETO → R2 VETO → R3 PASS）：
+    - 按 research_iteration 严格隔离，避免回退进入迭代 #2 后被迭代 #1 的历史废单串台阻塞；
+    - 凡已被后续 PASS 覆写（superseded_by 非空，或同阶段同迭代同轨道已有更新的 PASS，或全部 findings 已 resolved）均不视为阻塞。
     """
     target_stage = stage or state.get("research_stage", "IDLE")
+    target_iter = int(state.get("research_iteration", 1)) if iteration is None else int(iteration)
     audits = list(state.get("audits", []))
-    # state["audits"] 按最新在前存储（insert(0, ...)），先收集同阶段已 PASS 的轨道
     passed_tracks: set[str] = set()
     stage_audits: list[dict[str, Any]] = []
     for a in audits:
-        if _infer_audit_stage(a) == target_stage:
+        a_iter = int(a.get("iteration", 1))
+        if _infer_audit_stage(a) == target_stage and a_iter == target_iter:
             stage_audits.append(a)
             if a.get("verdict") == "PASS":
                 trk = str(a.get("audit_track") or "").strip()
@@ -914,7 +921,6 @@ def get_unresolved_stage_vetoes(state: dict[str, Any], stage: Optional[str] = No
         trk = str(a.get("audit_track") or "").strip()
         if trk and trk in passed_tracks:
             continue
-        # 兼容无 audit_track 的旧单：若全部 findings 明确已 resolved 或同阶段更新记录已签发 PASS，视为已闭环
         findings = a.get("findings") or []
         if findings and all(bool(f.get("resolved")) for f in findings):
             continue
@@ -1055,7 +1061,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.3_strict_stage_isolated_full_governance"
+    state["version"] = "v12.4_strict_stage_isolated_adversarial_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1122,7 +1128,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.3_strict_stage_isolated_full_governance"
+    state["version"] = "v12.4_strict_stage_isolated_adversarial_hardened"
 
     append_log(
         state,
@@ -1312,10 +1318,15 @@ def register_audit(
             f"STAGE_ROLE_ISOLATION_VIOLATION: 审核员 {aud_ag['role_id']} 不属于当前阶段 {curr_stage}！"
         )
 
+    if any(a.get("audit_id") == audit_id for a in state.get("audits", [])):
+        raise ValueError(f"DUPLICATE_AUDIT_ID: 严审单编号 {audit_id} 已存在！")
+
+    curr_iter = int(state.get("research_iteration", 1))
     track = audit_track or audit_type or aud_ag["role_id"]
     rec = {
         "audit_id": audit_id,
         "stage": curr_stage,
+        "iteration": curr_iter,
         "audit_track": track,
         "auditor_id": aud_ag["agent_id"],
         "auditor_role": display_name(aud_ag),
@@ -1332,7 +1343,7 @@ def register_audit(
         "created_at": now_ts(),
     }
 
-    # 多轮严审覆写链：显式 supersedes_audit_id 或同阶段同轨道签发 PASS 自动闭环旧 VETO_BLOCKER
+    # 多轮严审覆写链：显式 supersedes_audit_id 或同阶段同迭代同轨道签发 PASS 自动闭环旧 VETO_BLOCKER
     for old in state.get("audits", []):
         if supersedes_audit_id and old.get("audit_id") == supersedes_audit_id:
             old["superseded_by"] = audit_id
@@ -1340,6 +1351,7 @@ def register_audit(
             verdict == "PASS"
             and old.get("verdict") == "VETO_BLOCKER"
             and _infer_audit_stage(old) == curr_stage
+            and int(old.get("iteration", 1)) == curr_iter
             and (old.get("audit_track") or "") == track
             and not old.get("superseded_by")
         ):
@@ -1392,23 +1404,26 @@ def advance_stage(
             f"STAGE_ORDER_VIOLATION: 当前处于 {curr_stage} (idx={curr_idx})，仅允许顺序推进至下一阶段，严禁跳级进入 {next_stage}！"
         )
 
-    # 当前阶段出口严审闸门（IDLE -> SURVEY 除外）
+    # 当前阶段出口严审闸门（按当前 research_iteration 隔离，杜绝迭代 #1 的旧 PASS 放行迭代 #2 未审新路线！）
+    curr_iter = int(state.get("research_iteration", 1))
     if curr_stage in STAGE_ORDER:
-        unresolved_vetoes = get_unresolved_stage_vetoes(state, curr_stage)
+        unresolved_vetoes = get_unresolved_stage_vetoes(state, curr_stage, iteration=curr_iter)
         if unresolved_vetoes and not (supreme_override_reason or "").strip():
             ids = [a.get("audit_id", "UNKNOWN") for a in unresolved_vetoes]
             raise RuntimeError(
-                f"STAGE_AUDIT_VETO_UNRESOLVED: 阶段 {curr_stage} 仍存在未闭环的 VETO_BLOCKER 严审单 {ids}，未整改重审 PASS 前严禁推进至 {next_stage}！"
+                f"STAGE_AUDIT_VETO_UNRESOLVED: 阶段 {curr_stage}（迭代 #{curr_iter}）仍存在未闭环的 VETO_BLOCKER 严审单 {ids}，未整改重审 PASS 前严禁推进至 {next_stage}！"
             )
         if require_stage_audit_pass and not (supreme_override_reason or "").strip():
             stage_passes = [
                 a for a in state.get("audits", [])
-                if _infer_audit_stage(a) == curr_stage and a.get("verdict") == "PASS"
+                if _infer_audit_stage(a) == curr_stage
+                and int(a.get("iteration", 1)) == curr_iter
+                and a.get("verdict") == "PASS"
             ]
             if not stage_passes:
                 expected_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
                 raise RuntimeError(
-                    f"STAGE_EXIT_AUDIT_PASS_REQUIRED: 阶段 {curr_stage} 尚未取得本阶段独立审核官 {list(expected_auditors)} 的 PASS 放行单，严禁推进至 {next_stage}！"
+                    f"STAGE_EXIT_AUDIT_PASS_REQUIRED: 阶段 {curr_stage}（迭代 #{curr_iter}）尚未取得本轮独立审核官 {list(expected_auditors)} 的 PASS 放行单，严禁推进至 {next_stage}！"
                 )
         if (supreme_override_reason or "").strip():
             append_log(
@@ -1672,7 +1687,8 @@ def rewind_stage(
         )
 
     # 先写入 stage_rewinds 再落盘 checkpoint，确保 CP-XXX.json 快照完整包含本次回退记录！
-    next_cp_id = f"CP-{len(state.get('checkpoints', [])) + 1:03d}"
+    next_cp_seq = max((int(c.get("seq", 0)) for c in state.get("checkpoints", [])), default=0) + 1
+    next_cp_id = f"CP-{next_cp_seq:03d}"
     rewind_rec = {
         "rewind_id": rewind_id,
         "rewind_kind": inferred_kind,
@@ -1760,22 +1776,32 @@ def upsert_agent(
             f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组里程碑实验配 1 套专属子网）！"
         )
 
-    # 严防绕开【工作交接审核员】直接偷开 Gen-2 或同阶段同岗超 70% 替代节点！
+    # 严防绕开【工作交接审核员】直接偷开 Gen-2、重放已消费交接单、或同阶段同岗超 70% 替代节点！
+    consumed_direct_ho: Optional[dict[str, Any]] = None
     if existing is None:
-        approved_handoffs = {
+        all_passed_handoffs = {
             h.get("handoff_id"): h
             for h in state.get("handoffs", [])
             if h.get("role_id") == role_id
             and h.get("audit_history")
             and h["audit_history"][-1].get("verdict") == "PASS"
         }
+        unconsumed_handoffs = {
+            hid: h for hid, h in all_passed_handoffs.items()
+            if h.get("status") != "APPROVED_TRANSFERRED"
+        }
         if int(generation) >= 2:
-            if not handoff_id or handoff_id not in approved_handoffs:
+            if not handoff_id or handoff_id not in unconsumed_handoffs:
+                if handoff_id and handoff_id in all_passed_handoffs:
+                    raise PermissionError(
+                        f"HANDOFF_ALREADY_CONSUMED: 交接单 {handoff_id} 已被换代消费，严禁重放用于创建新的 {role_id} Gen-{generation}！"
+                    )
                 raise PermissionError(
-                    f"HANDOFF_AUDIT_REQUIRED_FOR_NEXT_GEN: 创建 {role_id} Gen-{generation} 必须先经专职「工作交接审核员」(xq_handoff_auditor) 执行 10 闸 6 红线严审 PASS 并走 complete_agent_rotation()（或传入对应 PASS 的 handoff_id），严禁绕开交接审核直接换代！"
+                    f"HANDOFF_AUDIT_REQUIRED_FOR_NEXT_GEN: 创建 {role_id} Gen-{generation} 必须先经专职「工作交接审核员」(xq_handoff_auditor) 执行 10 闸 6 红线严审 PASS 并走 complete_agent_rotation()（或传入未消费的 PASS handoff_id），严禁绕开交接审核直接换代！"
                 )
+            consumed_direct_ho = unconsumed_handoffs[handoff_id]
         else:
-            # 封堵伪装 generation=1 替换同阶段同岗满 70% 退役前任的后门（如 INSPECTOR-LOWBIT-S1 超 70% 未审直退后再开一个同岗纠察员）
+            # 封堵伪装 generation=1 替换同阶段同岗满 70% 退役前任的后门；若前任已退役则支持补审 retroactive handoff 解锁（绝不死锁！）
             prior_unreviewed_70 = [
                 a for a in state.get("archived_agents", [])
                 if a.get("role_id") == role_id
@@ -1784,13 +1810,17 @@ def upsert_agent(
                 and (a.get("scope_tag") or "") == (scope_tag or "")
                 and (a.get("experiment_id") or "") == (experiment_id or "")
                 and float(a.get("context_pct", 0.0)) >= float(a.get("handoff_threshold_pct", 70))
-                and str(a.get("handoff_id") or "") not in approved_handoffs
+                and str(a.get("handoff_id") or "") not in all_passed_handoffs
+                and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
             ]
-            if prior_unreviewed_70 and (not handoff_id or handoff_id not in approved_handoffs):
-                prev_ids = [a.get("agent_id") for a in prior_unreviewed_70]
-                raise PermissionError(
-                    f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！请先补办交接审计（或不同细分赛道调研员请显式传入不同 scope_tag）。"
-                )
+            if prior_unreviewed_70:
+                if handoff_id and handoff_id in unconsumed_handoffs:
+                    consumed_direct_ho = unconsumed_handoffs[handoff_id]
+                else:
+                    prev_ids = [a.get("agent_id") for a in prior_unreviewed_70]
+                    raise PermissionError(
+                        f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（或不同赛道调研员显式传不同 scope_tag）。"
+                    )
 
     eff_cid = conversation_id or (existing.get("conversation_id", "") if existing else "")
     eff_transcript = transcript_uri or (existing.get("transcript_uri", "") if existing else "") or resolve_transcript_path(eff_cid)
@@ -1857,6 +1887,13 @@ def upsert_agent(
         ],
     }
     state["agents"].append(ag)
+    if consumed_direct_ho is not None:
+        ag["handoff_id"] = handoff_id
+        ag["predecessor_id"] = consumed_direct_ho.get("outgoing_agent_id", "")
+        consumed_direct_ho["status"] = "APPROVED_TRANSFERRED"
+        consumed_direct_ho["incoming_agent_id"] = ag["agent_id"]
+        consumed_direct_ho["incoming_label"] = display_name(ag)
+        consumed_direct_ho["completed_at"] = now_ts()
     if role_id == "chief_director":
         state["active_chief_agent_id"] = ag["agent_id"]
         state["active_chief_conversation_id"] = ag.get("conversation_id", "")
@@ -2184,6 +2221,11 @@ def audit_runtime_handoff(
     from models import AgentInstance, AgentStatus, AgentTask, HandoffPackage, LifeSummary, LifeTrajectoryEvent
 
     out_ag = next((a for a in state["agents"] if a["agent_id"] == outgoing_agent_id), None)
+    retroactive_from_vault = False
+    if not out_ag:
+        # 破除死锁：支持对已退役入沉淀库的前任补审 10 闸交接包，让后续合规接棒永远可解！
+        out_ag = next((a for a in state.get("archived_agents", []) if a["agent_id"] == outgoing_agent_id), None)
+        retroactive_from_vault = out_ag is not None
     aud_ag = next((a for a in state["agents"] if a["agent_id"] == auditor_agent_id), None)
     if not out_ag or not aud_ag:
         raise ValueError("OUTGOING_OR_AUDITOR_AGENT_NOT_FOUND")
@@ -2323,6 +2365,7 @@ def audit_runtime_handoff(
             "auditor_agent_id": aud_ag["agent_id"],
             "auditor_label": display_name(aud_ag),
             "trigger_context_pct": out_ag.get("context_pct", 70.0),
+            "retroactive_from_vault": retroactive_from_vault,
             "status": "AUDITING",
             "revisions": [],
             "audit_history": [],

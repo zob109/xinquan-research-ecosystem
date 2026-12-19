@@ -693,6 +693,142 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                     pf.fetch_paper_from_arxiv(arxiv_id="9999.99999", vault_dir=td, fetched_by="test", download_pdf=False)
                 self.assertIn("PAPER_NOT_FOUND_ON_ARXIV", str(ctx_err.exception))
 
+    def test_v12_4_adversarial_deadlock_iteration_bleed_replay_and_edge_cases(self) -> None:
+        """Adversarial regression suite for all 10 v12.4 fixes."""
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            state = lr.create_empty_state(router_conversation_id="router-adv", artifact_dir=td)
+            lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-c1")
+            lr.upsert_agent(state, agent_id="AGT-HO-1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            lr.upsert_agent(state, agent_id="AGT-ARCH-1", role_id="archivist_scribe", conversation_id="cid-ar1")
+            state, _ = lr.advance_stage(state, "SURVEY")
+
+            # 1. Retroactive handoff audit breaks the retired>=70% replacement deadlock AND prevents replaying consumed handoff in upsert_agent!
+            lr.upsert_agent(state, agent_id="AGT-BASE-1", role_id="baseline_inspector", conversation_id="cid-b1")
+            next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
+            real_ls = _good_handoff_pkg()["life_summary"]
+            state, _ = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+
+            # Without retroactive handoff, spawning replacement is blocked
+            with self.assertRaises(PermissionError):
+                lr.upsert_agent(state, agent_id="AGT-BASE-2", role_id="baseline_inspector", generation=1, conversation_id="cid-b2")
+
+            # Retroactive audit on archived AGT-BASE-1 MUST succeed (no deadlock!)
+            retro_res = lr.audit_runtime_handoff(
+                state, handoff_id="HO-RETRO-B1", outgoing_agent_id="AGT-BASE-1", incoming_label="纠察员 Gen-2",
+                auditor_agent_id="AGT-HO-1", pkg_dict=_good_handoff_pkg(), review_round=1,
+            )
+            self.assertEqual(retro_res["verdict"], "PASS")
+            self.assertTrue(state["handoffs"][0]["retroactive_from_vault"])
+
+            # Now spawning Gen-2 with HO-RETRO-B1 succeeds AND immediately consumes HO-RETRO-B1!
+            lr.upsert_agent(state, agent_id="AGT-BASE-2", role_id="baseline_inspector", generation=2, conversation_id="cid-b2", handoff_id="HO-RETRO-B1")
+            # Replaying consumed HO-RETRO-B1 to mint a fake Gen-3 directly in upsert_agent MUST fail!
+            with self.assertRaises(PermissionError) as ctx_rep2:
+                lr.upsert_agent(state, agent_id="AGT-BASE-3", role_id="baseline_inspector", generation=3, conversation_id="cid-b3", handoff_id="HO-RETRO-B1")
+            self.assertIn("HANDOFF_ALREADY_CONSUMED", str(ctx_rep2.exception))
+
+            # 2. Duplicate audit_id blocked; multi-iteration audit isolation prevents Iter#1 PASS from passing Iter#2!
+            lr.register_audit(
+                state, audit_id="AUD-S1-PASS", auditor_agent_id="AGT-BASE-2", target_subject="S1",
+                audit_type="BASELINE_INSPECTION", verdict="PASS", summary="ok",
+            )
+            with self.assertRaises(ValueError) as ctx_dup:
+                lr.register_audit(
+                    state, audit_id="AUD-S1-PASS", auditor_agent_id="AGT-BASE-2", target_subject="S1",
+                    audit_type="BASELINE_INSPECTION", verdict="PASS", summary="dup",
+                )
+            self.assertIn("DUPLICATE_AUDIT_ID", str(ctx_dup.exception))
+
+            state, _ = lr.advance_stage(state, "IDEA_DESIGN")
+            lr.upsert_agent(state, agent_id="AGT-RT-1", role_id="idea_redteam_reviewer", conversation_id="cid-rt1")
+            lr.register_audit(
+                state, audit_id="AUD-S2-ITER1-PASS", auditor_agent_id="AGT-RT-1", target_subject="IDEA-01",
+                audit_type="IDEA_REDTEAM_AUDIT", verdict="PASS", summary="Iter1 pass",
+            )
+            state, _ = lr.advance_stage(state, "EXP_PLAN")
+            # Simulate Iter#1 unresolved VETO in Stage 3, then rewind Stage 3 -> Stage 2 (entering Iteration #2!)
+            lr.upsert_agent(state, agent_id="AGT-FA-1", role_id="plan_fairness_auditor", conversation_id="cid-fa1")
+            lr.register_audit(
+                state, audit_id="AUD-S3-ITER1-VETO", auditor_agent_id="AGT-FA-1", target_subject="PLAN-01",
+                audit_type="PLAN_FAIRNESS_AUDIT", verdict="VETO_BLOCKER", summary="Hardware infeasible",
+            )
+            state, _ = lr.rewind_stage(
+                state, "IDEA_DESIGN", reason="阶段3硬件物理不可行，斩杀 IDEA-01",
+                killed_idea={
+                    "idea_id": "IDEA-01", "codename": "BadIdea",
+                    "triggered_kill_criteria": ["K_HW"], "empirical_metrics_summary": "VRAM 95GB > 48GB",
+                    "root_cause_analysis": "状态内存超限", "do_not_repeat_lessons": ["单卡必须 <= 40GB"],
+                },
+            )
+            self.assertEqual(state["research_iteration"], 2)
+            # Iteration #2 Stage 2 MUST NOT ride on Iteration #1's AUD-S2-ITER1-PASS!
+            with self.assertRaises(RuntimeError) as ctx_iter2:
+                lr.advance_stage(state, "EXP_PLAN")
+            self.assertIn("STAGE_EXIT_AUDIT_PASS_REQUIRED", str(ctx_iter2.exception))
+
+            # Once Iteration #2 gets its own Stage 2 PASS, advancing to Stage 3 succeeds, and Iter#1's dead Stage 3 VETO does NOT block Iter#2!
+            lr.upsert_agent(state, agent_id="AGT-RT-2", role_id="idea_redteam_reviewer", conversation_id="cid-rt2")
+            lr.register_audit(
+                state, audit_id="AUD-S2-ITER2-PASS", auditor_agent_id="AGT-RT-2", target_subject="IDEA-02",
+                audit_type="IDEA_REDTEAM_AUDIT", verdict="PASS", summary="Iter2 pass",
+            )
+            state, _ = lr.advance_stage(state, "EXP_PLAN")
+            self.assertEqual(lr.get_unresolved_stage_vetoes(state, "EXP_PLAN"), [])
+
+            # 3. Non-contiguous checkpoint seq=22 -> next must be CP-023 (not CP-002!)
+            state["checkpoints"] = [{"checkpoint_id": "CP-022", "seq": 22, "label": "mig", "file": "x"}]
+            cp_next = lr.create_checkpoint(state, label="after mig")
+            self.assertEqual(cp_next["checkpoint_id"], "CP-023")
+
+            # 4. paper_fetcher: affirmative accept with "unpublished preprint" MUST classify as ACCEPTED, and leading-whitespace PDF saves as .pdf!
+            acc_ok = pf.infer_acceptance_from_arxiv(comment="Accepted at NeurIPS 2025; supersedes earlier unpublished preprint")
+            self.assertEqual(acc_ok["acceptance_status"], "ACCEPTED")
+            self.assertIn("NeurIPS 2025", acc_ok["accepted_venue"])
+            p_ws = pf.archive_verified_paper_local(
+                vault_dir=td, arxiv_id="2612.88888v2", title="WS PDF", authors=["A"], venue_year="NeurIPS 2025",
+                abstract_excerpt="x", extracted_metrics=["m"], key_hyperparams=["h"], fetched_by="test",
+                raw_content=b"\n%PDF-1.5\n" + b"0" * 1024, acceptance_status="ACCEPTED", accepted_venue="NeurIPS 2025",
+            )
+            self.assertTrue(p_ws.local_path.endswith("arxiv_2612.88888.pdf"))
+            self.assertEqual(p_ws.arxiv_id, "2612.88888")
+
+            # 5. handoff_auditor rejects empty claim="" in G1, [""] in G10, and survives None/dict inside lists without TypeError!
+            import handoff_auditor as ha
+            from models import AgentInstance, AgentStatus, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+            sneaky_pkg = HandoffPackage(
+                revision=1,
+                verified_facts=[{"claim": "   ", "evidence": "CP-001", "protocol": "seed=42"}],
+                disputed_or_unverified=[{"item": "", "risk": "r", "evidence": "CP-001"}],
+                open_hypotheses=[{"hypothesis": ""}],
+                known_pitfalls_and_failures=[{"pitfall": "p", "evidence": "CP-001", "prohibition": "no"}],
+                exact_resume_breakpoint={"current_state": None, "first_atomic_action": "a" * 12, "precheck_gate": "b" * 12, "blockers": "c" * 12},  # type: ignore[dict-item]
+                redline_checklist=[{"redline": "r1", "status": "OK"}, {"redline": "r2", "status": "OK"}, {"redline": "r3", "status": "OK"}],
+                inter_agent_commitments=[{"peer": "p", "item": "i", "status": "s"}],
+                unresolved_blockers=[None, {"nested": "b"}],  # type: ignore[list-item]
+                life_trajectory_snapshot=[LifeTrajectoryEvent("2026-12-19", "P", "S", None, 10.0)],  # type: ignore[arg-type]
+                life_summary=LifeSummary(["  "], [], [""], ["", "  "], 70.0, 1, 0),
+            )
+            res_sneaky = ha.audit_handoff_package(
+                sneaky_pkg,
+                outgoing=AgentInstance("A1", "chief_director", "主管", 1, AgentStatus.HANDOFF_AUDITING, 90000),
+                auditor=AgentInstance("A2", "handoff_auditor", "审稿", 1, AgentStatus.ACTIVE, 1000),
+            )
+            self.assertEqual(res_sneaky.verdict.value, "REJECT")
+            g_map = {g.gate_id: g for g in res_sneaky.gate_scores}
+            self.assertFalse(g_map["G1"].passed)
+            self.assertFalse(g_map["G4"].passed)
+            self.assertFalse(g_map["G9"].passed)
+            self.assertFalse(g_map["G10"].passed)
+
+            # 6. Dashboard UI checks: IME isComposing, clipVisual, rose CIRCUIT_BREAKER_ALERT, standby chief label when gen=0
+            idle_st = lr.create_empty_state(router_conversation_id="r0", artifact_dir=td)
+            html_idle = pathlib.Path(lr.render_dashboard(idle_st)).read_text(encoding="utf-8")
+            self.assertIn("isComposing", html_idle)
+            self.assertIn("clipVisual", html_idle)
+            self.assertIn("CIRCUIT_BREAKER_ALERT", html_idle)
+            self.assertIn("主管待命", html_idle)
+
     def test_skill_md_sha256_manifest_parity(self) -> None:
         """Ensure all 9 core files match exact byte sizes and SHA-256 prefixes declared in SKILL.md."""
         skill_md = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")

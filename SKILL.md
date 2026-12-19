@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.3」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 六道代码硬锁（含防绕开工作交接审核员偷开 Gen-2 与波次退役必经学术档案与沉淀编纂员核验） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
+description: 运行「心泉科研生态系统 v12.4」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 六道代码硬锁（含防绕开工作交接审核员偷开 Gen-2/防重放、跨迭代严审隔离与波次退役必经学术档案与沉淀编纂员核验） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
 ---
-# 心泉科研生态系统 v12.3（Antigravity 原生 · 五阶段严格专职隔离 + 全闭环治理硬锁 + 斩杀回退版）
+# 心泉科研生态系统 v12.4（Antigravity 原生 · 五阶段严格专职隔离 + 对抗加固版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -74,13 +74,13 @@ description: 运行「心泉科研生态系统 v12.3」（自包含跨会话同�
 | :--- | :--- | ---: | :--- |
 | `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28497 | `b777e1fe9fc4` |
 | `models.py` | `models.py` | 15089 | `ed5ff7a68fbc` |
-| `paper_fetcher.py` | `paper_fetcher.py` | 18638 | `fa03842b8381` |
-| `handoff_auditor.py` | `handoff_auditor.py` | 17642 | `81fe7af9849b` |
-| `live_runtime.py` | `live_runtime.py` | 119393 | `6fcc52167227` |
+| `paper_fetcher.py` | `paper_fetcher.py` | 18979 | `0bf70ad084b4` |
+| `handoff_auditor.py` | `handoff_auditor.py` | 18656 | `a13b7b68b187` |
+| `live_runtime.py` | `live_runtime.py` | 122165 | `002f85adf534` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8020 | `9c157d486036` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 36329 | `babfc726799f` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 26898 | `6763fa509ade` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 17771 | `e640e91d87c2` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 36599 | `9458a5d8fac6` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 27196 | `53869079aa1e` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 18007 | `192eec00b3a8` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 9 个核心文件并校验 SHA-256；

@@ -57,11 +57,11 @@ _UNDER_REVIEW_RE = re.compile(
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(
-    r"\b(?:(?:not|never|un|non[-\s]?)\s*(?:accepted|published)|rejected|withdrawn|desk[- ]?rejected)\b",
+    r"\b(?:(?:not|never)\s+(?:been\s+)?(?:accepted|published)|(?:rejected|withdrawn|desk[- ]?rejected)\s+(?:from|at|by)?)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_ACCEPT_RE = re.compile(
-    r"\b(?:accepted\s+(?:at|to|by|in|for)|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
+    r"(?<!\bnot\s)(?<!\bnever\s)\b(?:accepted\s+(?:at|to|by|in|for)|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
     re.IGNORECASE,
 )
 _VENUE_YEAR_RE = re.compile(
@@ -93,7 +93,19 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:journal_ref> 声明：{j}",
         }
 
-    # 优先拦截否定/撤稿/拒稿表述（防止 "Not accepted at ICLR 2026" 误命中 accepted at！）
+    # 优先判定明确无否定的录用声明（允许如 "Accepted at NeurIPS 2025; supersedes earlier unpublished preprint" 正确判为 ACCEPTED！）
+    if c and _EXPLICIT_ACCEPT_RE.search(c):
+        vm = _VENUE_YEAR_RE.search(c)
+        venue = vm.group(1) if vm else c[:100]
+        return {
+            "acceptance_status": "ACCEPTED",
+            "accepted_venue": venue,
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 声明已接收/发表：{c}",
+        }
+
+    # 拦截明确否定/撤稿/拒稿表述（如 "Not accepted at ICLR 2026" / "Withdrawn from NeurIPS 2025"）
     if c and _NEGATED_ACCEPT_RE.search(c):
         return {
             "acceptance_status": "PREPRINT_UNREVIEWED",
@@ -104,24 +116,13 @@ def infer_acceptance_from_arxiv(
         }
 
     # 先判断明确写明在审/投稿中（防止把 "Submitted to NeurIPS 2026" 误判为已接收！）
-    if c and _UNDER_REVIEW_RE.search(c) and not _EXPLICIT_ACCEPT_RE.search(c):
+    if c and _UNDER_REVIEW_RE.search(c):
         return {
             "acceptance_status": "UNDER_REVIEW",
             "accepted_venue": "投稿在审（尚未接收）",
             "arxiv_comment": c,
             "journal_ref": j,
             "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标明在审：{c}",
-        }
-
-    if c and _EXPLICIT_ACCEPT_RE.search(c):
-        vm = _VENUE_YEAR_RE.search(c)
-        venue = vm.group(1) if vm else c[:100]
-        return {
-            "acceptance_status": "ACCEPTED",
-            "accepted_venue": venue,
-            "arxiv_comment": c,
-            "journal_ref": j,
-            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 声明已接收/发表：{c}",
         }
 
     # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含 preprint/rejected/withdrawn/submitted
@@ -174,8 +175,8 @@ def archive_verified_paper_local(
     journal_ref: str = "",
     acceptance_evidence: str = "",
 ) -> FetchedPaper:
-    """将目标论文原文或经核验元数据落盘至本地论文实证库并生成 SHA-256 校验指纹（含接收状态字段）。"""
-    clean_id = normalize_arxiv_id(arxiv_id)
+    """将目标论文原文或经核验元数据原子落盘至本地论文实证库并生成 SHA-256 校验指纹（统一去版本号键与含接收状态字段）。"""
+    clean_id = re.sub(r"v\d+$", "", normalize_arxiv_id(arxiv_id), flags=re.IGNORECASE)
     os.makedirs(vault_dir, exist_ok=True)
     source_url = f"https://arxiv.org/abs/{clean_id}"
     pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
@@ -183,7 +184,7 @@ def archive_verified_paper_local(
         acceptance_status = "STATUS_UNVERIFIED"
 
     if raw_content is not None:
-        ext = "pdf" if raw_content.startswith(b"%PDF") else "txt"
+        ext = "pdf" if raw_content.lstrip()[:5].startswith(b"%PDF-") else "txt"
         local_path = os.path.join(vault_dir, f"arxiv_{clean_id}.{ext}")
         payload = raw_content
     else:
@@ -210,8 +211,10 @@ def archive_verified_paper_local(
             indent=2,
         ).encode("utf-8")
 
-    with open(local_path, "wb") as f:
+    tmp_path = f"{local_path}.{os.getpid()}.tmp"
+    with open(tmp_path, "wb") as f:
         f.write(payload)
+    os.replace(tmp_path, local_path)
 
     digest = sha256_bytes(payload)
     return FetchedPaper(

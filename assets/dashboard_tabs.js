@@ -74,7 +74,7 @@
                 ${renderRoleSVG("chief_director", 36, "cyan")}
                 <div>
                   <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="font-semibold">极简守护壳 ↔ 独立科研主管 Gen-${STATE.chief_generation || 1}</span>
+                    <span class="font-semibold">极简守护壳 ↔ ${STATE.chief_generation ? `独立科研主管 Gen-${STATE.chief_generation}` : "独立科研主管（待命）"}</span>
                     <span class="pill pill-emerald">⚡ 独立真会话 · 可 70% 无感换代</span>
                     <span class="pill pill-cyan mono">同级平铺防误杀</span>
                     <span class="pill pill-xhigh mono">${esc(STATE.default_model || "Gemini 4 Neon")}</span>
@@ -293,7 +293,12 @@
             <input id="log-q-in" class="xq-input flex-1 min-w-[160px]" value="${esc(ui.logSearch)}" placeholder="按会话、角色、论文号或关键字检索真实日志..." />
             <select id="log-cat-sel" class="xq-input w-44">${cats.map(c => `<option value="${c}" ${ui.logCat === c ? "selected" : ""}>类别：${c}</option>`).join("")}</select>
           </div>
-          ${logs.map(l => `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${l.seq}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK","KILLED_REWOUND","REWOUND","FROZEN"].includes(l.verdict) ? "pill-rose" : "pill-emerald"}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${l.actor_context_pct}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`).join("")}
+          ${logs.map(l => {
+            const vCls = ["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK","KILLED_REWOUND","KILLED_BRANCH","REWOUND","FROZEN","COMPACTION_ALERT","CIRCUIT_BREAKER_ALERT"].includes(l.verdict)
+              ? "pill-rose"
+              : ["THRESHOLD_HIT","SUPREME_OVERRIDE","SANITIZED"].includes(l.verdict) ? "pill-amber" : "pill-emerald";
+            return `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${l.seq}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${vCls}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${l.actor_context_pct}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`;
+          }).join("")}
         </div>`;
     }
 

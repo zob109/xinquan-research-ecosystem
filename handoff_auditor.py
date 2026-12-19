@@ -92,11 +92,11 @@ def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
         + _flatten_strings(pkg.exact_resume_breakpoint)
         + _flatten_strings(pkg.redline_checklist)
         + _flatten_strings(pkg.inter_agent_commitments)
-        + list(pkg.unresolved_blockers)
-        + list(pkg.life_summary.core_contributions)
-        + list(pkg.life_summary.defects_intercepted)
-        + list(pkg.life_summary.mistakes_and_reflections)
-        + list(pkg.life_summary.advice_to_successor)
+        + _flatten_strings(pkg.unresolved_blockers)
+        + _flatten_strings(pkg.life_summary.core_contributions)
+        + _flatten_strings(pkg.life_summary.defects_intercepted)
+        + _flatten_strings(pkg.life_summary.mistakes_and_reflections)
+        + _flatten_strings(pkg.life_summary.advice_to_successor)
     )
     full_text = "\n".join(blob_parts)
     full_lower = full_text.lower()
@@ -130,11 +130,21 @@ def audit_handoff_package(
         g1_issues.append("缺少【存疑/未验真风险项】独立分栏（科研交接严禁零风险粉饰）")
     if len(pkg.open_hypotheses) == 0:
         g1_issues.append("缺少【尚未验证假设与证伪计划】独立分栏")
-    # 检查已验证事实中是否混入了未经证实措辞
-    for f in pkg.verified_facts:
-        claim = str((f.get("claim") if isinstance(f, dict) else f) or "")
-        if any(w in claim for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
+    # 检查已验证事实/存疑/假设不得为空条目或混入未经证实措辞
+    for idx, f in enumerate(pkg.verified_facts, 1):
+        claim = str((f.get("claim") if isinstance(f, dict) else f) or "").strip()
+        if not claim:
+            g1_issues.append(f"已验证事实#{idx}正文(claim)为空")
+        elif any(w in claim for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
             g1_issues.append(f"已验证事实中混入推测/夸大措辞：{claim[:40]}")
+    for idx, d in enumerate(pkg.disputed_or_unverified, 1):
+        item_s = str((d.get("item") if isinstance(d, dict) else d) or "").strip()
+        if not item_s:
+            g1_issues.append(f"存疑/未验真风险项#{idx}内容(item)为空")
+    for idx, h in enumerate(pkg.open_hypotheses, 1):
+        hyp_s = str((h.get("hypothesis") if isinstance(h, dict) else h) or "").strip()
+        if not hyp_s:
+            g1_issues.append(f"尚未验证假设#{idx}内容(hypothesis)为空")
     g1_pass = len(g1_issues) == 0
     g1_score = 15 if g1_pass else max(0, 15 - 6 * len(g1_issues))
     gates.append(HandoffGateScore(
@@ -196,7 +206,7 @@ def audit_handoff_package(
         revisions.extend([f"[G3红线] {x}" for x in g3_issues])
 
     # G4 (12分, 红线): 精确断点与可冷启动下一步
-    bp = pkg.exact_resume_breakpoint or {}
+    bp = pkg.exact_resume_breakpoint if isinstance(pkg.exact_resume_breakpoint, dict) else {}
     g4_issues: list[str] = []
     for k, label in (
         ("current_state", "当前精确状态"),
@@ -204,7 +214,7 @@ def audit_handoff_package(
         ("precheck_gate", "执行前硬性校验闸门"),
         ("blockers", "当前阻塞点说明"),
     ):
-        val = str(bp.get(k, "")).strip()
+        val = str(bp.get(k) or "").strip()
         if len(val) < 10:
             g4_issues.append(f"断点字段【{label}({k})】过短或缺失（需 >=10 字且具体可执行）")
     g4_pass = len(g4_issues) == 0
@@ -312,7 +322,7 @@ def audit_handoff_package(
         g9_issues.append("人生轨迹事件少于 3 条，无法还原完整工作演化脉络")
     else:
         for ev in pkg.life_trajectory_snapshot:
-            if not ev.timestamp or not ev.summary or len(ev.detail) < 8:
+            if not str(ev.timestamp or "").strip() or not str(ev.summary or "").strip() or len(str(ev.detail or "").strip()) < 8:
                 g9_issues.append("人生轨迹中存在缺时间戳或描述含糊的条目")
                 break
     g9_pass = len(g9_issues) == 0
@@ -328,11 +338,14 @@ def audit_handoff_package(
     # G10 (6分, 重要): 人生总结 Life Summary 反思与忠告深度
     ls = pkg.life_summary
     g10_issues: list[str] = []
-    if len(ls.core_contributions) < 1:
+    cc_valid = [s for s in _flatten_strings(ls.core_contributions) if s.strip()]
+    mr_valid = [s for s in _flatten_strings(ls.mistakes_and_reflections) if s.strip()]
+    ad_valid = [s for s in _flatten_strings(ls.advice_to_successor) if s.strip()]
+    if len(cc_valid) < 1:
         g10_issues.append("人生总结缺少核心贡献清单")
-    if len(ls.mistakes_and_reflections) < 1:
+    if len(mr_valid) < 1:
         g10_issues.append("人生总结缺少踩坑/误判反思（严禁只写功劳不写反思）")
-    if len(ls.advice_to_successor) < 2:
+    if len(ad_valid) < 2:
         g10_issues.append("给下一代同型智能体的避坑忠告少于 2 条")
     g10_pass = len(g10_issues) == 0
     g10_score = 6 if g10_pass else max(0, 6 - 2 * len(g10_issues))
