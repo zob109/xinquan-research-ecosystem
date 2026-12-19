@@ -79,8 +79,8 @@ description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 22950 | `8dcba85e4d4d` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21262 | `8b843a267fbc` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 41669 | `23c0b3b99165` |
-| `live_runtime.py` | `live_runtime.py` | 203730 | `a955a1dfeed1` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 42261 | `be67be5156e4` |
+| `live_runtime.py` | `live_runtime.py` | 204958 | `91ccfa1373d9` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 53714 | `7342f52c4dba` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 35134 | `ea8ed8c1e787` |

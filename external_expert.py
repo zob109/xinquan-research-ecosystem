@@ -737,7 +737,13 @@ def run_codex_consultation(
         raise ValueError("INVALID_CONSULT_TITLE: 会诊标题不能为空！")
     if not clean_q:
         raise ValueError("INVALID_CONSULT_QUESTION: 会诊问题不能为空！")
-    if isinstance(timeout_sec, bool) or int(timeout_sec or 0) <= 0:
+    if isinstance(timeout_sec, bool) or timeout_sec is None:
+        raise ValueError(f"INVALID_TIMEOUT: timeout_sec 必须为正整数（当前 {timeout_sec!r}）！")
+    try:
+        clean_timeout = int(timeout_sec)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"INVALID_TIMEOUT: timeout_sec 必须为正整数（当前 {timeout_sec!r}）！") from exc
+    if clean_timeout <= 0:
         raise ValueError(f"INVALID_TIMEOUT: timeout_sec 必须大于 0（当前 {timeout_sec!r}）！")
 
     wd = Path(workdir).resolve()
@@ -799,7 +805,7 @@ def run_codex_consultation(
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=int(timeout_sec),
+                timeout=clean_timeout,
                 shell=False,
             )
             parsed = parse_codex_jsonl(proc.stdout or "")
@@ -841,7 +847,13 @@ def run_codex_consultation(
             status = "TIMEOUT"
             verdict = "ERROR"
             raw_verdict = "ERROR"
-            error_msg = f"CODEX_TIMEOUT: 超过 {int(timeout_sec)} 秒未完成"
+            error_msg = f"CODEX_TIMEOUT: 超过 {clean_timeout} 秒未完成"
+            summary = error_msg
+        except (OSError, subprocess.SubprocessError) as exc:
+            status = "FAILED"
+            verdict = "ERROR"
+            raw_verdict = "ERROR"
+            error_msg = f"CODEX_EXEC_ERROR: {type(exc).__name__}: {exc}"
             summary = error_msg
 
     duration_sec = round(time.monotonic() - t0, 2)

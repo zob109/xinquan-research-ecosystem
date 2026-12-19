@@ -2066,7 +2066,7 @@ def build_stage_evidence_pack(
     if killed and stage in ("IDEA_DESIGN", "EXP_PLAN"):
         lines.append(f"- 历史已斩杀 Idea 避坑清单（{len(killed)} 项）：")
         for k in killed:
-            lessons = "；".join(str(x) for x in (k.get("do_not_repeat_lessons") or [])[:4])
+            lessons = "；".join(_as_str_list(k.get("do_not_repeat_lessons"))[:4])
             lines.append(f"  - `{k.get('kill_id', '')}` {k.get('idea_id', '')}: {lessons}")
             vf = str(k.get("vault_file") or "").strip()
             if vf:
@@ -3715,6 +3715,20 @@ def consult_external_expert(
         state["external_expert_threads"] = {}
 
     if eff_mode == "GATE_REVIEW":
+        if curr_stage == "EXP_EXECUTION" and clean_eid:
+            matched_exp = next(
+                (
+                    e for e in state.get("experiments", [])
+                    if isinstance(e, dict)
+                    and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
+                    and str(e.get("exp_id") or "").strip() == clean_eid
+                ),
+                None,
+            )
+            if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
+                raise RuntimeError(
+                    f"EXPERIMENT_ALREADY_KILLED: 实验组 {clean_eid} 状态为 {matched_exp.get('status')}，严禁对已斩杀分支发起正式外援放行审核（自由复盘请传 mode='DISCUSSION'）！"
+                )
         if auto_pack_evidence:
             pack_ctx, auto_files = build_stage_evidence_pack(state, curr_stage, eff_wd, experiment_id=clean_eid)
             if pack_ctx:
@@ -3879,19 +3893,25 @@ def resolve_external_arbitration(
     target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
     target_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     clean_eid = str(experiment_id or "").strip()
-    if target_stage == "EXP_EXECUTION" and not clean_eid:
-        active_exps = [
-            str(e.get("exp_id") or "").strip()
-            for e in state.get("experiments", [])
+    if target_stage == "EXP_EXECUTION":
+        iter_exps = [
+            e for e in state.get("experiments", [])
             if isinstance(e, dict)
             and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == target_iter
-            and e.get("status") not in KILLED_EXPERIMENT_STATUSES
             and str(e.get("exp_id") or "").strip()
         ]
-        if active_exps:
-            raise ValueError(
-                f"ARBITRATION_EXPERIMENT_ID_REQUIRED: 阶段 4 存在活跃实验组 {active_exps}，仲裁必须显式指定 experiment_id，严禁空目标误写！"
-            )
+        if not clean_eid:
+            active_exps = [str(e["exp_id"]).strip() for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
+            if active_exps:
+                raise ValueError(
+                    f"ARBITRATION_EXPERIMENT_ID_REQUIRED: 阶段 4 存在活跃实验组 {active_exps}，仲裁必须显式指定 experiment_id，严禁空目标误写！"
+                )
+        else:
+            matched_exp = next((e for e in iter_exps if str(e.get("exp_id") or "").strip() == clean_eid), None)
+            if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
+                raise RuntimeError(
+                    f"EXPERIMENT_ALREADY_KILLED: 实验组 {clean_eid} 状态为 {matched_exp.get('status')}，严禁对已斩杀分支执行仲裁！"
+                )
     target_key = _external_target_key(target_stage, target_iter, clean_eid)
 
     if not isinstance(state.get("external_expert_threads"), dict):

@@ -3018,6 +3018,30 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st["checkpoints"].append(None)  # type: ignore[arg-type]
             lr.rewind_stage(st, "SURVEY", reason="pass-3 null cp safety", rewind_kind="SCOPE_RESET")
 
+            # 7. Pass-4 fixes: bare string do_not_repeat_lessons, OSError recorded cleanly, killed experiment blocks GATE_REVIEW & arbitration
+            st["killed_ideas"].append({"kill_id": "K-STR", "idea_id": "I-STR", "do_not_repeat_lessons": "禁用零地板缩放"})
+            ev_txt, _ = lr.build_stage_evidence_pack(st, "IDEA_DESIGN", tmp)
+            self.assertIn("禁用零地板缩放", ev_txt)
+            self.assertNotIn("禁；用；零；地", ev_txt)
+
+            def _oserr_runner(cmd, **kw):
+                raise FileNotFoundError("codex vanished")
+            rec_os = ee.run_codex_consultation(kind="CODE_REVIEW", title="t", question="q", workdir=tmp, codex_bin="c", runner=_oserr_runner)
+            self.assertEqual(rec_os["status"], "FAILED")
+            self.assertEqual(rec_os["verdict"], "ERROR")
+            self.assertIn("CODEX_EXEC_ERROR", rec_os["error"])
+
+            st_k = lr.create_empty_state(router_conversation_id="r-k", artifact_dir=td)
+            st_k["research_stage"] = "EXP_EXECUTION"
+            lr.register_experiment(st_k, exp_id="EXP-K", name="Killed")
+            lr.kill_experiment(st_k, "EXP-K", reason="bad")
+            with self.assertRaises(RuntimeError) as ctx_kg:
+                lr.consult_external_expert(st_k, kind="CODE_REVIEW", experiment_id="EXP-K", title="t", question="q", codex_bin="c", runner=_mk_runner('{"verdict":"APPROVE"}'))
+            self.assertIn("EXPERIMENT_ALREADY_KILLED", str(ctx_kg.exception))
+            with self.assertRaises(RuntimeError) as ctx_ka:
+                lr.resolve_external_arbitration(st_k, decision="ACCEPT_APPROVE", experiment_id="EXP-K", reason="revive")
+            self.assertIn("EXPERIMENT_ALREADY_KILLED", str(ctx_ka.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
