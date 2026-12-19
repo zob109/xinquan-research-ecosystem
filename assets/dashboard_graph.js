@@ -152,7 +152,16 @@
       const t2 = agents
         .filter(a => stageSpecialistOrder.includes(a.role_id) && (!a.experiment_id || !activeExpIds.has(a.experiment_id)))
         .sort((a, b) => stageSpecialistOrder.indexOf(a.role_id) - stageSpecialistOrder.indexOf(b.role_id));
-      const colW = 360, killedColW = 260, scoutStep = 195, t2Step = 215;
+      const maxAudRow = exps.reduce((mx, exp) => {
+        const expId = asStr(exp.exp_id).trim();
+        if (!expId) return mx;
+        const mems = agents.filter(a => asStr(a.experiment_id) === expId);
+        const audCnt = mems.filter(a => a.role_id === "code_auditor" || a.role_id === "experiment_auditor").length;
+        const engCnt = mems.filter(a => a.role_id === "research_engineer").length;
+        const verCnt = mems.filter(a => a.role_id === "result_verifier").length;
+        return Math.max(mx, audCnt, engCnt, verCnt, 2);
+      }, 2);
+      const colW = Math.max(360, maxAudRow * 168 + 44), killedColW = 260, scoutStep = 195, t2Step = 215;
       const canvasW = Math.max(
         1060,
         Math.max(1, exps.length) * colW + 240,
@@ -262,15 +271,15 @@
             addEdge(chiefNodeId, agId, "command", expId, true);
           });
           const audY = engs.length ? expBaseY + 128 : expBaseY + 44;
-          cAuds.forEach((ag, idx) => {
+          const audRow = [
+            ...cAuds.map(ag => ({ ag, edgeLabel: "代码送审", anim: true })),
+            ...eAuds.map(ag => ({ ag, edgeLabel: "公平送审", anim: false })),
+          ];
+          audRow.forEach(({ ag, edgeLabel, anim }, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex - 82, idx, cAuds.length, 158), baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
-            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", "代码送审", true));
-          });
-          eAuds.forEach((ag, idx) => {
-            const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex + 82, idx, eAuds.length, 158), baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
-            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", "公平送审", false));
+            const ax = audRow.length === 1 ? (ag.role_id === "code_auditor" ? ex - 82 : ex + 82) : spreadX(ex, idx, audRow.length, 168);
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", edgeLabel, anim));
           });
           vers.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
@@ -405,9 +414,11 @@
       }).join("");
 
       const nodeMarkup = g.nodes.map(n => {
+        const agSt = asStr(n.agent?.status);
+        const isHandoffLock = ["HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION"].includes(agSt);
         const isDimmedKilled = Boolean(n.dimmedTone);
-        const isDanger = !isDimmedKilled && ((n.ctx || 0) >= 70 || n.agent?.status === "HANDOFF_REQUIRED" || n.live_state === "killed" || n.live_state === "errored");
-        const isWarn = !isDimmedKilled && !isDanger && ((n.ctx || 0) >= 60 || n.live_state === "stopped");
+        const isDanger = !isDimmedKilled && ((n.ctx || 0) >= 70 || isHandoffLock || n.live_state === "killed" || n.live_state === "errored");
+        const isWarn = !isDimmedKilled && !isDanger && ((n.ctx || 0) >= 60 || n.live_state === "stopped" || agSt === "PAUSED_BY_USER");
         const isRun = n.kind === "agent" && n.live_state === "running";
         const isChief = n.role_id === "chief_director";
         const ringCol = isDimmedKilled ? "#64748b" : isDanger ? "#fb7185" : isWarn ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
@@ -418,7 +429,7 @@
         const sc = (n.r * 1.48) / 64;
         const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
         const effCol = n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
-        const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && n.agent?.status === "HANDOFF_REQUIRED" ? "⚠ 待70%换代" : (n.subtag || "")));
+        const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && agSt === "PAUSED_BY_USER" ? "⏸ 已挂起" : (n.kind === "agent" && isHandoffLock ? "⚠ 待70%换代" : (n.subtag || ""))));
         return `
           <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})" ${isDimmedKilled ? 'opacity="0.62"' : ""}>
             ${(isChief || isRun) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : "0.1"}"/>` : ""}

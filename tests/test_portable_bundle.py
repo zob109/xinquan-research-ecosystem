@@ -1,4 +1,4 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12.7."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.8."""
 from __future__ import annotations
 
 import hashlib
@@ -1578,6 +1578,146 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.emergency_stop(st3, reason="stop")
             with self.assertRaises(RuntimeError):
                 lr.record_agent_io(st3, agent_id="C-LIVE", title="ghost", input_from="u", input_prompt="p", output_to="u", output_verdict="DELIVERED", output_summary="s", output_deliverable="d")
+
+    def test_v12_8_deep_security_and_layout_fixes(self) -> None:
+        """Regression suite for all 18 v12.8 deep bugs across paper_fetcher and live_runtime."""
+        import copy
+
+        # 1. paper_fetcher: "has been accepted" restored, "will not / would not / not likely to be accepted" blocked, arXiv journal_ref blocked
+        for cmt in (
+            "This paper has been accepted at IEEE TPAMI",
+            "This paper has been accepted for publication",
+            "Has been accepted to ICML 2026",
+            "Accepted at NeurIPS 2025; supersedes arXiv:2401.00001",
+        ):
+            self.assertEqual(pf.infer_acceptance_from_arxiv(comment=cmt)["acceptance_status"], "ACCEPTED", cmt)
+        for cmt in (
+            "Will not be accepted at ICLR 2026",
+            "Is not likely to be accepted at ICML 2026",
+            "Would not be accepted at NeurIPS 2025",
+        ):
+            self.assertEqual(pf.infer_acceptance_from_arxiv(comment=cmt)["acceptance_status"], "PREPRINT_UNREVIEWED", cmt)
+        self.assertEqual(pf.infer_acceptance_from_arxiv(journal_ref="arXiv:2501.00001")["acceptance_status"], "PREPRINT_UNREVIEWED")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+
+            # 2. load_state normalizes JSON null arrays cleanly
+            (tmp / "runtime_state").mkdir(parents=True, exist_ok=True)
+            (tmp / "runtime_state/state.json").write_text(
+                json.dumps({"research_stage": "IDLE", "research_iteration": None, "agents": None, "papers": None}),
+                encoding="utf-8",
+            )
+            s_null = lr.load_state()
+            self.assertEqual(s_null["agents"], [])
+            self.assertEqual(s_null["papers"], [])
+            self.assertEqual(s_null["research_iteration"], 1)
+
+            # 3. Retired archived agent conversation_id cannot be reused in rotation or new upsert_agent
+            st = lr.create_empty_state(router_conversation_id="r-1", artifact_dir=td)
+            lr.upsert_agent(st, agent_id="C1", role_id="chief_director", conversation_id="cid-c1")
+            lr.upsert_agent(st, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            gp = _good_handoff_pkg()
+            lr.audit_runtime_handoff(st, handoff_id="HO-1", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            lr.complete_agent_rotation(st, handoff_id="HO-1", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id="cid-c2", life_summary=gp["life_summary"])
+            lr.audit_runtime_handoff(st, handoff_id="HO-2", outgoing_agent_id="C2", incoming_label="C3", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            with self.assertRaises(ValueError) as ctx_ret_cid:
+                lr.complete_agent_rotation(st, handoff_id="HO-2", outgoing_agent_id="C2", incoming_agent_id="C3", incoming_conversation_id="cid-c1", life_summary=gp["life_summary"])
+            self.assertIn("RETIRED_CONVERSATION_ID_REUSE_VIOLATION", str(ctx_ret_cid.exception))
+            with self.assertRaises(ValueError) as ctx_ret_up:
+                lr.upsert_agent(st, agent_id="HO-DUP", role_id="handoff_auditor", conversation_id="cid-c1")
+            self.assertIn("RETIRED_CONVERSATION_ID_REUSE_VIOLATION", str(ctx_ret_up.exception))
+
+            # 4. audit_runtime_handoff: swap outgoing blocked, dead auditor blocked, blank handoff_id blocked, revision key protected
+            st_sw = lr.create_empty_state(router_conversation_id="r-sw", artifact_dir=td)
+            st_sw["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_sw, agent_id="C1", role_id="chief_director", conversation_id="c1")
+            lr.upsert_agent(st_sw, agent_id="S1", role_id="survey_synthesizer", conversation_id="s1")
+            lr.upsert_agent(st_sw, agent_id="HO1", role_id="handoff_auditor", conversation_id="ho1")
+            bad_gp = copy.deepcopy(gp)
+            bad_gp["verified_facts"] = []
+            lr.audit_runtime_handoff(st_sw, handoff_id="HO-SWAP", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=bad_gp, auto_inject_blockers=False)
+            with self.assertRaises(PermissionError) as ctx_sw:
+                lr.audit_runtime_handoff(st_sw, handoff_id="HO-SWAP", outgoing_agent_id="S1", incoming_label="S2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            self.assertIn("HANDOFF_TARGET_MISMATCH", str(ctx_sw.exception))
+            with self.assertRaises(ValueError):
+                lr.audit_runtime_handoff(st_sw, handoff_id="   ", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            lr.audit_runtime_handoff(st_sw, handoff_id="HO-REV", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict={**gp, "revision": 999}, review_round=1, auto_inject_blockers=False)
+            self.assertEqual(next(h for h in st_sw["handoffs"] if h["handoff_id"] == "HO-REV")["revisions"][-1]["revision"], 1)
+            lr.emergency_stop(st_sw, reason="stop")
+            st_sw["global_frozen"] = False
+            with self.assertRaises(RuntimeError) as ctx_da:
+                lr.audit_runtime_handoff(st_sw, handoff_id="HO-DA", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            self.assertIn("AGENT_INACTIVE_OR_KILLED", str(ctx_da.exception))
+
+            # 5. retire_completed_agent tagging another agent's passed handoff_id cannot bypass replacement audit lock
+            st_b6 = lr.create_empty_state(router_conversation_id="r-6", artifact_dir=td)
+            st_b6["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_b6, agent_id="LS1", role_id="literature_scout", scope_tag="A", conversation_id="ls1")
+            lr.upsert_agent(st_b6, agent_id="LS2", role_id="literature_scout", scope_tag="A", conversation_id="ls2")
+            lr.upsert_agent(st_b6, agent_id="HO1", role_id="handoff_auditor", conversation_id="ho1")
+            lr.upsert_agent(st_b6, agent_id="AR1", role_id="archivist_scribe", conversation_id="ar1")
+            st_b6["agents"][0]["context_pct"] = 75.0
+            st_b6["agents"][1]["context_pct"] = 75.0
+            lr.audit_runtime_handoff(st_b6, handoff_id="HO-LS1-PASS", outgoing_agent_id="LS1", incoming_label="LS1-G2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            lr.retire_completed_agent(st_b6, agent_id="LS1", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS")
+            lr.retire_completed_agent(st_b6, agent_id="LS2", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS")
+            with self.assertRaises(PermissionError) as ctx_b6:
+                lr.upsert_agent(st_b6, agent_id="LS3", role_id="literature_scout", scope_tag="A", generation=1, conversation_id="ls3")
+            self.assertIn("HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT", str(ctx_b6.exception))
+
+            # 6. HANDOFF_AUDITING & PAUSED_BY_USER block research dispatch even when ctx < 70%
+            st_b7 = lr.create_empty_state(router_conversation_id="r-7", artifact_dir=td)
+            st_b7["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_b7, agent_id="LS1", role_id="literature_scout", conversation_id="ls1")
+            st_b7["agents"][0]["status"] = "HANDOFF_AUDITING"
+            st_b7["agents"][0]["context_pct"] = 30.0
+            with self.assertRaises(RuntimeError) as ctx_ha:
+                lr.record_dispatch_started(st_b7, agent_id="LS1", title="Sneak", input_from="Chief", input_prompt="Work")
+            self.assertIn("CONTEXT_70PCT_HARD_LOCK", str(ctx_ha.exception))
+            st_b7["agents"][0]["status"] = "PAUSED_BY_USER"
+            with self.assertRaises(RuntimeError) as ctx_pu:
+                lr.record_dispatch_started(st_b7, agent_id="LS1", title="Sneak", input_from="Chief", input_prompt="Work")
+            self.assertIn("AGENT_PAUSED_BY_USER", str(ctx_pu.exception))
+
+            # 7. adopt_workspace_in_new_session deduplicates chiefs, excludes ARCHIVED, and rejects blank router cid
+            st_b8 = lr.create_empty_state(router_conversation_id="r-8", artifact_dir=td)
+            with self.assertRaises(ValueError):
+                lr.adopt_workspace_in_new_session(st_b8, router_conversation_id="   ")
+            st_b8["agents"] = [
+                {"agent_id": "C1", "role_id": "chief_director", "role_name": "主管", "generation": 1, "conversation_id": "c1", "status": "ACTIVE", "live_state": "idle"},
+                {"agent_id": "C2", "role_id": "chief_director", "role_name": "主管", "generation": 2, "conversation_id": "c2", "status": "ACTIVE", "live_state": "idle"},
+                {"agent_id": "C3", "role_id": "chief_director", "role_name": "主管", "generation": 3, "conversation_id": "c3", "status": "ARCHIVED", "live_state": "archived"},
+            ]
+            lr.adopt_workspace_in_new_session(st_b8, router_conversation_id="new-r", live_subagents=[{"conversationId": "c1"}, {"conversationId": "c2"}, {"conversationId": "c3"}])
+            self.assertEqual([a["agent_id"] for a in st_b8["agents"]], ["C2"])
+
+            # 8. register_paper enforces real disk size_bytes
+            pdf = tmp / "real.pdf"
+            pdf_bytes = b"%PDF-1.7\nreal bytes\n"
+            pdf.write_bytes(pdf_bytes)
+            rec = lr.register_paper(st_b8, {
+                "paper_id": "P1", "arxiv_id": "2501.00001", "title": "T",
+                "local_path": str(pdf), "sha256": hashlib.sha256(pdf_bytes).hexdigest(), "size_bytes": 999999,
+                "fetch_status": "VERIFIED_LOCAL", "acceptance_status": "ACCEPTED", "accepted_venue": "ICML 2025",
+            })
+            self.assertEqual(rec["size_bytes"], len(pdf_bytes))
+
+            # 9. conclude_research rejects stale Gate 2 FINAL_MANUSCRIPT_AUDIT signed before newer Gate 1 PASS
+            st_b10 = lr.create_empty_state(router_conversation_id="r-10", artifact_dir=td)
+            st_b10["research_stage"] = "VERIFY_CONCLUDE"
+            lr.upsert_agent(st_b10, agent_id="RV1", role_id="result_verifier", conversation_id="rv1")
+            lr.register_audit(st_b10, audit_id="AUD-G1-1", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="PASS", summary="ok1")
+            lr.register_audit(st_b10, audit_id="AUD-G2-STALE", auditor_agent_id="RV1", target_subject="ms", audit_type="FINAL_MANUSCRIPT_AUDIT", verdict="PASS", summary="ok-ms")
+            lr.register_audit(st_b10, audit_id="AUD-G1-VETO", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="VETO_BLOCKER", summary="changed")
+            lr.register_audit(st_b10, audit_id="AUD-G1-2", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="PASS", summary="ok2")
+            with self.assertRaises(RuntimeError) as ctx_st:
+                lr.conclude_research(st_b10, summary="stale g2")
+            self.assertIn("STAGE5_STALE_MANUSCRIPT_AUDIT", str(ctx_st.exception))
+            lr.register_audit(st_b10, audit_id="AUD-G2-FRESH", auditor_agent_id="RV1", target_subject="ms", audit_type="FINAL_MANUSCRIPT_AUDIT", verdict="PASS", summary="fresh ok")
+            lr.conclude_research(st_b10, summary="fresh dual gate")
+            self.assertEqual(st_b10["stage_gate"]["status"], "CONCLUDED")
 
 
 if __name__ == "__main__":

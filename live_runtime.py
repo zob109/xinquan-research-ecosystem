@@ -528,7 +528,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.7_strict_stage_isolated_systematic_hardened",
+        "version": "v12.8_strict_stage_isolated_deep_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -565,9 +565,13 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
     ensure_dirs()
     if STATE_FILE.is_file():
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-        st.setdefault("research_iteration", 1)
+        if not isinstance(st, dict):
+            st = create_empty_state()
+        if st.get("research_iteration") is None:
+            st["research_iteration"] = 1
         for list_k in ("agents", "experiments", "papers", "audits", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
-            st.setdefault(list_k, [])
+            if not isinstance(st.get(list_k), list):
+                st[list_k] = []
         if auto_sanitize:
             curr_stage = st.get("research_stage", "IDLE")
             allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
@@ -1142,7 +1146,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.7_strict_stage_isolated_systematic_hardened"
+    state["version"] = "v12.8_strict_stage_isolated_deep_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1177,16 +1181,32 @@ def adopt_workspace_in_new_session(
     3. 升级账本至 v12.2 并落盘检查点，保证新会话大屏 0 历史幽灵节点，干净起手拉起本会话主管与当前阶段专职团队！
     """
     ensure_dirs()
+    clean_router_cid = str(router_conversation_id or "").strip()
+    if not clean_router_cid:
+        raise ValueError("INVALID_ROUTER_CONVERSATION_ID: 新会话接管必须提供真实非空的 router_conversation_id！")
     live_cids = {str(x.get("conversationId") or "") for x in (live_subagents or []) if x.get("conversationId")}
     curr_stage = state.get("research_stage", "IDLE")
     allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
 
-    state["router_conversation_id"] = router_conversation_id
+    state["router_conversation_id"] = clean_router_cid
     if artifact_dir:
         state["artifact_dir"] = artifact_dir
     if unfreeze:
         state["global_frozen"] = False
         state["freeze_reason"] = ""
+
+    best_singleton_id: dict[str, str] = {}
+    for srole in SINGLETON_ROLES:
+        cands = [
+            a for a in state.get("agents", [])
+            if a.get("role_id") == srole
+            and str(a.get("conversation_id") or "") in live_cids
+            and a.get("status") not in ("FROZEN_KILLED", "ARCHIVED")
+            and a.get("live_state") not in ("killed", "archived")
+        ]
+        if cands:
+            cands.sort(key=lambda x: int(x.get("generation") or 1), reverse=True)
+            best_singleton_id[srole] = cands[0]["agent_id"]
 
     kept: list[dict[str, Any]] = []
     archived_ids: list[str] = []
@@ -1195,21 +1215,22 @@ def adopt_workspace_in_new_session(
         cid = str(ag.get("conversation_id") or "")
         rid = ag.get("role_id", "")
         is_live_here = bool(cid and cid in live_cids)
-        is_dead = ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed"
-        if is_live_here and (rid in allowed) and not is_dead:
+        is_dead = ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived")
+        is_dup_singleton = rid in SINGLETON_ROLES and best_singleton_id.get(rid) != ag.get("agent_id")
+        if is_live_here and (rid in allowed) and not is_dead and not is_dup_singleton:
             kept.append(ag)
             continue
         _archive_agent_to_vault(
             state,
             ag,
-            reason=f"新 Antigravity 会话 ({router_conversation_id[:12]}…) 接管工作区，原会话历史节点自动无损归档入沉淀库",
+            reason=f"新 Antigravity 会话 ({clean_router_cid[:12]}…) 接管工作区，原会话历史节点自动无损归档入沉淀库",
             handoff_id=tag,
         )
         archived_ids.append(ag["agent_id"])
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.6_strict_stage_isolated_full_zero_bypass"
+    state["version"] = "v12.8_strict_stage_isolated_deep_hardened"
 
     append_log(
         state,
@@ -1294,12 +1315,7 @@ def register_paper(
     2. 按标准化去版本号 arxiv_id 自动去重更新，防止同一篇论文重复入库污染白名单。
     """
     if state.get("global_frozen"):
-        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行 10 闸交接审计！")
-    existing_ho = next((h for h in state.get("handoffs", []) if h.get("handoff_id") == handoff_id), None)
-    if existing_ho and existing_ho.get("status") == "APPROVED_TRANSFERRED":
-        raise PermissionError(
-            f"HANDOFF_ALREADY_CONSUMED: 交接单 {handoff_id} 已完成换代消费，严禁重审覆盖状态后二次重放！"
-        )
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁入库新论文！")
     import sys
     from dataclasses import asdict, is_dataclass
 
@@ -1309,17 +1325,21 @@ def register_paper(
     from paper_fetcher import normalize_arxiv_id, verify_paper_grounding
 
     p_dict = asdict(paper) if is_dataclass(paper) else dict(paper)
+    try:
+        raw_sz = int(p_dict.get("size_bytes") or 0)
+    except (TypeError, ValueError):
+        raw_sz = 0
     fp = FetchedPaper(
         paper_id=str(p_dict.get("paper_id") or mk_id("PAPER")),
         arxiv_id=re.sub(r"v\d+$", "", normalize_arxiv_id(str(p_dict.get("arxiv_id") or "")), flags=re.IGNORECASE),
         title=str(p_dict.get("title") or ""),
-        authors=list(p_dict.get("authors") or []) if isinstance(p_dict.get("authors"), list) else [str(p_dict.get("authors") or "")],
+        authors=_as_str_list(p_dict.get("authors")),
         venue_year=str(p_dict.get("venue_year") or ""),
         source_url=str(p_dict.get("source_url") or ""),
         pdf_url=str(p_dict.get("pdf_url") or ""),
         local_path=str(p_dict.get("local_path") or ""),
         sha256=str(p_dict.get("sha256") or ""),
-        size_bytes=int(p_dict.get("size_bytes") or 0),
+        size_bytes=raw_sz,
         fetched_by=str(p_dict.get("fetched_by") or ""),
         fetched_at=str(p_dict.get("fetched_at") or now_ts()),
         fetch_status=str(p_dict.get("fetch_status") or "VERIFIED_LOCAL"),
@@ -1336,6 +1356,8 @@ def register_paper(
     ok, msg = verify_paper_grounding(fp, require_acceptance_verified=require_acceptance_verified)
     if not ok:
         raise ValueError(f"PAPER_GROUNDING_FAILED: {msg}")
+    # 强制用磁盘真实文件字节数覆盖外部传入值，杜绝大屏显示伪造体积！
+    fp.size_bytes = os.path.getsize(fp.local_path)
 
     out_rec = asdict(fp)
     for k, v in p_dict.items():
@@ -1784,18 +1806,26 @@ def conclude_research(
             raise RuntimeError(
                 f"STAGE5_VETO_UNRESOLVED: 阶段 5 存在未闭环 VETO_BLOCKER {[a.get('audit_id') for a in vetoes]}，严禁结题！"
             )
-        s5_passes = [
-            a for a in state.get("audits", [])
+        s5_iter_audits = [
+            (idx, a)
+            for idx, a in enumerate(state.get("audits", []))
             if _infer_audit_stage(a) == "VERIFY_CONCLUDE"
             and int(a.get("iteration") or 1) == curr_iter
             and a.get("verdict") == "PASS"
             and _infer_auditor_role_id(a) == "result_verifier"
         ]
-        pass_types = {str(a.get("audit_type") or "").upper() for a in s5_passes}
+        pass_types = {str(a.get("audit_type") or "").upper() for _, a in s5_iter_audits}
         missing_gates = [g for g in ("RESULT_VERIFICATION", "FINAL_MANUSCRIPT_AUDIT") if g not in pass_types]
         if missing_gates:
             raise RuntimeError(
                 f"STAGE5_DUAL_GATE_INCOMPLETE: 阶段 5 结题必须同时取得统计与结果验真员 (xq_result_verifier) 的前后双闸 PASS，当前缺少 {missing_gates}！"
+            )
+        # state["audits"] 按最新在前 (index 0) 存储：终稿二审 FINAL_MANUSCRIPT_AUDIT PASS 必须不早于最新 RESULT_VERIFICATION PASS！
+        latest_g1_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").upper() == "RESULT_VERIFICATION")
+        latest_g2_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").upper() == "FINAL_MANUSCRIPT_AUDIT")
+        if latest_g2_idx > latest_g1_idx:
+            raise RuntimeError(
+                "STAGE5_STALE_MANUSCRIPT_AUDIT: 检测到最新的第一闸 RESULT_VERIFICATION PASS 晚于第二闸 FINAL_MANUSCRIPT_AUDIT PASS，原始验真数据更新后必须重新完成终稿一致性二审方可结题！"
             )
     else:
         append_log(
@@ -2142,6 +2172,15 @@ def upsert_agent(
             raise ValueError(
                 f"DUPLICATE_CONVERSATION_ID_VIOLATION: 会话 ID {clean_cid} 已被活跃节点 {dup_holder['agent_id']} ({dup_holder['role_id']}) 占用，严禁两个角色复用同一真实子会话伪装独立审稿！"
             )
+        if existing is None:
+            arch_holder = next(
+                (a for a in state.get("archived_agents", []) if str(a.get("conversation_id") or "").strip() == clean_cid),
+                None,
+            )
+            if arch_holder is not None:
+                raise ValueError(
+                    f"RETIRED_CONVERSATION_ID_REUSE_VIOLATION: 会话 ID {clean_cid} 属于已退役归档节点 {arch_holder['agent_id']}，严禁新建节点复用已退役旧会话！"
+                )
 
     # 严格单例锁（唯一独立科研主管绝不允许并存两个活跃实例，必须经 complete_agent_rotation 换代！）
     if existing is None and role_id in SINGLETON_ROLES:
@@ -2226,7 +2265,10 @@ def upsert_agent(
                 and (a.get("scope_tag") or "") == (scope_tag or "")
                 and (a.get("experiment_id") or "") == (experiment_id or "")
                 and float(a.get("context_pct") or 0.0) >= float(a.get("handoff_threshold_pct") or 70)
-                and str(a.get("handoff_id") or "") not in all_passed_handoffs
+                and (
+                    str(a.get("handoff_id") or "") not in all_passed_handoffs
+                    or all_passed_handoffs[str(a.get("handoff_id") or "")].get("outgoing_agent_id") != a.get("agent_id")
+                )
                 and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
             ]
             if prior_unreviewed_70:
@@ -2377,12 +2419,18 @@ def record_dispatch_started(
                 "STAGE5_VERIFIER_GATE1_REQUIRED: 阶段 5 尚未取得统计与结果验真员 (xq_result_verifier) 的有效第一闸 RESULT_VERIFICATION PASS（或后续被新 VETO 推翻），严禁提前派发顶会论文编纂员 (xq_paper_writer) 成文！"
             )
 
-    threshold = float(ag.get("handoff_threshold_pct", 70))
-    ctx_pct = float(ag.get("context_pct", 0.0))
-    if (ag.get("status") == "HANDOFF_REQUIRED" or ctx_pct >= threshold) and not is_handoff_draft_task:
-        ag["status"] = "HANDOFF_REQUIRED"
+    threshold = float(ag.get("handoff_threshold_pct") or 70)
+    ctx_pct = float(ag.get("context_pct") or 0.0)
+    ag_status = str(ag.get("status") or "ACTIVE")
+    if ag_status == "PAUSED_BY_USER" and not is_handoff_draft_task:
         raise RuntimeError(
-            f"CONTEXT_70PCT_HARD_LOCK: 节点 {display_name(ag)} 上下文已达 {ctx_pct}% >= {threshold}%，已触发 70% 强制换代硬锁，严禁继续派发科研业务任务！仅允许传 is_handoff_draft_task=True 令其起草 10 闸交接包。"
+            f"AGENT_PAUSED_BY_USER: 节点 {display_name(ag)} 当前被最高权限用户挂起 (PAUSED_BY_USER)，未恢复前严禁派发任务！"
+        )
+    if (ag_status in ("HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION") or ctx_pct >= threshold) and not is_handoff_draft_task:
+        if ctx_pct >= threshold and ag_status == "ACTIVE":
+            ag["status"] = "HANDOFF_REQUIRED"
+        raise RuntimeError(
+            f"CONTEXT_70PCT_HARD_LOCK: 节点 {display_name(ag)} 当前处于交接锁定态 ({ag['status']}, ctx={ctx_pct}% / {threshold}%)，严禁继续派发科研业务任务！仅允许传 is_handoff_draft_task=True 令其起草 10 闸交接包。"
         )
 
     refs_list = list(context_refs or [])
@@ -2658,10 +2706,22 @@ def audit_runtime_handoff(
     """
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行 10 闸交接审计！")
+    clean_hid = str(handoff_id or "").strip()
+    if not clean_hid:
+        raise ValueError("INVALID_HANDOFF_ID: handoff_id 不能为空或纯空白！")
+    if int(review_round or 0) < 1:
+        raise ValueError(f"INVALID_REVIEW_ROUND: review_round 必须 >= 1（当前 {review_round!r}）！")
+    if not isinstance(pkg_dict, dict):
+        raise ValueError("INVALID_HANDOFF_PACKAGE: pkg_dict 必须为结构化字典！")
+    handoff_id = clean_hid
     existing_ho = next((h for h in state.get("handoffs", []) if h.get("handoff_id") == handoff_id), None)
     if existing_ho and existing_ho.get("status") == "APPROVED_TRANSFERRED":
         raise PermissionError(
             f"HANDOFF_ALREADY_CONSUMED: 交接单 {handoff_id} 已完成换代消费，严禁重审覆盖状态后二次重放！"
+        )
+    if existing_ho and (existing_ho.get("outgoing_agent_id") != outgoing_agent_id):
+        raise PermissionError(
+            f"HANDOFF_TARGET_MISMATCH: 交接单 {handoff_id} 已绑定待交接对象 {existing_ho.get('outgoing_agent_id')}，严禁改写为 {outgoing_agent_id} 冒名过审！"
         )
     import sys
 
@@ -2679,6 +2739,8 @@ def audit_runtime_handoff(
     aud_ag = next((a for a in state["agents"] if a["agent_id"] == auditor_agent_id), None)
     if not out_ag or not aud_ag:
         raise ValueError("OUTGOING_OR_AUDITOR_AGENT_NOT_FOUND")
+    if aud_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or aud_ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(f"AGENT_INACTIVE_OR_KILLED: 交接审核员 {auditor_agent_id} 已停止/归档，严禁执行 10 闸审核！")
     if out_ag["agent_id"] == aud_ag["agent_id"] or (
         out_ag.get("conversation_id") and out_ag.get("conversation_id") == aud_ag.get("conversation_id")
     ):
@@ -2825,7 +2887,7 @@ def audit_runtime_handoff(
             "created_at": now_ts(),
         }
         state["handoffs"].insert(0, ho)
-    ho["revisions"].append({"revision": review_round, **pkg_dict})
+    ho["revisions"].append({**pkg_dict, "revision": int(review_round)})
     ho["audit_history"].append(audit_dict)
     ho["status"] = "APPROVED_READY_TRANSFER" if audit_dict["verdict"] == "PASS" else "REJECTED_REVISING"
 
@@ -2873,6 +2935,8 @@ def complete_agent_rotation(
     out_ag = next((a for a in state["agents"] if a["agent_id"] == outgoing_agent_id), None)
     if not out_ag:
         raise ValueError(f"OUTGOING_AGENT_NOT_FOUND: {outgoing_agent_id}")
+    if out_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or out_ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(f"AGENT_INACTIVE_OR_KILLED: 待换代旧节点 {outgoing_agent_id} 已终止或归档，严禁重复换代！")
     if ho.get("outgoing_agent_id") != outgoing_agent_id or ho.get("role_id") != out_ag.get("role_id"):
         raise PermissionError(
             f"HANDOFF_TARGET_MISMATCH: 交接单 {handoff_id} 归属 {ho.get('outgoing_agent_id')}/{ho.get('role_id')}，与待换代对象 {outgoing_agent_id}/{out_ag.get('role_id')} 不匹配！"
@@ -2920,6 +2984,14 @@ def complete_agent_rotation(
         if dup_holder is not None:
             raise ValueError(
                 f"DUPLICATE_CONVERSATION_ID_VIOLATION: 会话 ID {inc_cid_clean} 已被活跃节点 {dup_holder['agent_id']} ({dup_holder['role_id']}) 占用，严禁复用！"
+            )
+        arch_holder = next(
+            (a for a in state.get("archived_agents", []) if str(a.get("conversation_id") or "").strip() == inc_cid_clean),
+            None,
+        )
+        if arch_holder is not None:
+            raise ValueError(
+                f"RETIRED_CONVERSATION_ID_REUSE_VIOLATION: 会话 ID {inc_cid_clean} 属于已退役归档节点 {arch_holder['agent_id']}，严禁换代复用旧会话！"
             )
 
     next_gen = int(out_ag.get("generation") or 1) + 1

@@ -57,11 +57,11 @@ _UNDER_REVIEW_RE = re.compile(
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(
-    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t)\s+(?:yet\s+|been\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|(?:rejected|withdrawn|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
+    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t|won['’]t|wouldn['’]t)\s+(?:yet\s+|been\s+|be\s+|likely\s+to\s+be\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|(?:rejected|withdrawn|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_ACCEPT_RE = re.compile(
-    r"(?<!\bnot\s)(?<!\bnever\s)(?<!\byet\s)(?<!\bbeen\s)\b(?:accepted\s+(?:at|to|by|in|for(?!\s+review\b))|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
+    r"(?<!\bnot\s)(?<!\bnever\s)(?<!\byet\s)\b(?:accepted\s+(?:at|to|by|in|for(?!\s+review\b))|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
     re.IGNORECASE,
 )
 _VENUE_YEAR_RE = re.compile(
@@ -84,7 +84,7 @@ def infer_acceptance_from_arxiv(
     j = " ".join((journal_ref or "").split())
     d = " ".join((doi or "").split())
 
-    if j and not re.search(r"\b(?:arxiv\s+preprint|preprint|withdrawn|rejected|under\s+review|submitted|submission)\b", j, re.IGNORECASE):
+    if j and not re.search(r"\b(?:arxiv|preprint|withdrawn|rejected|under\s+review|submitted|submission)\b", j, re.IGNORECASE):
         return {
             "acceptance_status": "ACCEPTED",
             "accepted_venue": j[:120],
