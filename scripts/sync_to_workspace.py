@@ -16,6 +16,7 @@ CORE_FILES = [
     "models.py",
     "paper_fetcher.py",
     "handoff_auditor.py",
+    "external_expert.py",
     "live_runtime.py",
     "assets/dashboard_shell.html",
     "assets/dashboard_graph.js",

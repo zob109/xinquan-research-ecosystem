@@ -115,6 +115,7 @@
         archivist_scribe: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 19 36, 26 36 C33 36, 37 41, 38 53" stroke="${stroke}"/><rect x="41" y="26" width="14" height="25" rx="2" stroke="${sub}"/><line x1="45" y1="33" x2="51" y2="33" stroke="${stroke}"/><line x1="45" y1="39" x2="51" y2="39" stroke="${stroke}"/>`,
         paper_vault: `<rect x="14" y="16" width="22" height="30" rx="2.5" stroke="${stroke}" fill="rgba(45,212,191,0.1)"/><rect x="28" y="20" width="22" height="30" rx="2.5" stroke="${sub}" fill="#050c13"/><line x1="33" y1="29" x2="45" y2="29" stroke="${stroke}"/><line x1="33" y1="35" x2="45" y2="35" stroke="${stroke}"/><path d="M33 42 L36.5 45 L44 39" stroke="${sub}"/>`,
         vault_node: `<rect x="14" y="17" width="36" height="32" rx="4" stroke="${stroke}" fill="rgba(45,212,191,0.08)"/><circle cx="32" cy="33" r="6" stroke="${sub}"/><line x1="32" y1="27" x2="32" y2="39" stroke="${sub}"/>`,
+        external_expert: `<circle cx="28" cy="23" r="8" stroke="${stroke}"/><rect x="21.5" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><rect x="29" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><path d="M47 17 L50 23 L56 26 L50 29 L47 35 L44 29 L38 26 L44 23 Z" stroke="${sub}" fill="rgba(251,191,36,0.22)"/><circle cx="48" cy="43" r="5" stroke="${sub}"/><path d="M45 43 H51 M48 40 V46" stroke="${stroke}"/>`,
         killed_branch: `<path d="M22 49 V26 C22 18, 42 18, 42 26 V49 Z" stroke="${stroke}" fill="rgba(148,163,184,0.08)"/><line x1="16" y1="49" x2="48" y2="49" stroke="${stroke}"/><path d="M27 31 L37 41 M37 31 L27 41" stroke="${sub}" stroke-width="2.2"/>`
       };
       return hasOwn(map, roleId) ? map[roleId] : map.literature_scout;
@@ -180,6 +181,23 @@
       addNode({ id: "NODE_USER", kind: "user", role_id: "user_supreme", title: "最高权限用户（你）", effort: "", subtag: "主聊天框发令", r: 22, baseX: cx, baseY: 42, ctx: 0 });
       addNode({ id: "NODE_GUARDIAN", kind: "guardian", role_id: "router_guardian", title: "极简守护与换代外壳", effort: "", subtag: "同级平铺·防误杀", r: 22, baseX: cx, baseY: 158, ctx: 0 });
       addEdge("NODE_USER", "NODE_GUARDIAN", "command", "主聊天框直达", true);
+
+      const extList = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const extCnt = extList.length;
+      addNode({
+        id: "NODE_EXTERNAL_CODEX",
+        kind: "external_expert",
+        role_id: "external_expert",
+        title: extCnt ? `外援·Codex(${extCnt}次)` : "外援·Codex（待命）",
+        effort: "max",
+        subtag: "gpt-6.3-astra",
+        r: 22,
+        baseX: cx + 258,
+        baseY: 158,
+        ctx: 0,
+        dimmedTone: extCnt === 0
+      });
+      addEdge("NODE_GUARDIAN", "NODE_EXTERNAL_CODEX", extCnt ? "external" : "killed", extCnt ? "外援会诊" : "按需呼请", false);
 
       const chief = agents.find(a => a.role_id === "chief_director");
       const chiefNodeId = chief ? asStr(chief.agent_id) : "NODE_CHIEF_IDLE";
@@ -399,6 +417,7 @@
         command: { stroke: "#14b8a6", opacity: 0.72, width: 1.8, dash: "", marker: "arrow-teal" },
         audit:   { stroke: "#22d3ee", opacity: 0.76, width: 1.7, dash: "", marker: "arrow-cyan" },
         paper:   { stroke: "#34d399", opacity: 0.85, width: 1.8, dash: "", marker: "arrow-emerald" },
+        external:{ stroke: "#fbbf24", opacity: 0.78, width: 1.7, dash: "5 3", marker: "arrow-amber" },
         peer:    { stroke: "#38bdf8", opacity: 0.44, width: 1.4, dash: "4 4", marker: "" },
         archive: { stroke: "#34d399", opacity: 0.56, width: 1.5, dash: "4 3", marker: "arrow-emerald" },
         feedback:{ stroke: "#34d399", opacity: 0.5,  width: 1.4, dash: "5 4", marker: "arrow-emerald" },
@@ -427,15 +446,16 @@
         const isWarn = !isDimmedKilled && !isDanger && ((n.ctx || 0) >= 60 || n.live_state === "stopped" || agSt === "PAUSED_BY_USER");
         const isRun = n.kind === "agent" && n.live_state === "running";
         const isChief = n.role_id === "chief_director";
-        const ringCol = isDimmedKilled ? "#64748b" : isDanger ? "#fb7185" : isWarn ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
-        const subCol = isDimmedKilled ? "#94a3b8" : isDanger ? "#fda4af" : isWarn ? "#fde68a" : "#67e8f9";
+        const isExt = n.kind === "external_expert";
+        const ringCol = isDimmedKilled ? "#64748b" : isDanger ? "#fb7185" : (isWarn || isExt) ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
+        const subCol = isDimmedKilled ? "#94a3b8" : isDanger ? "#fda4af" : (isWarn || isExt) ? "#fde68a" : "#67e8f9";
         const ctxPct = Math.max(0, Math.min(100, safeNum(n.ctx, 0)));
         const circ = 2 * Math.PI * (n.r + 4), dashOff = circ * (1 - ctxPct / 100);
         const a70 = (-90 + 252) * Math.PI / 180;
         const m1x = Math.cos(a70) * (n.r + 1), m1y = Math.sin(a70) * (n.r + 1), m2x = Math.cos(a70) * (n.r + 8), m2y = Math.sin(a70) * (n.r + 8);
         const sc = (n.r * 1.48) / 64;
-        const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
-        const effCol = n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
+        const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : (n.effort === "max" && !isDimmedKilled ? "rgba(251,191,36,0.18)" : "rgba(45,212,191,0.12)");
+        const effCol = n.effort === "xhigh" ? "#67e8f9" : (n.effort === "max" && !isDimmedKilled ? "#fde68a" : "#5eead4");
         const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && agSt === "PAUSED_BY_USER" ? "⏸ 已挂起" : (n.kind === "agent" && isHandoffLock ? "⚠ 待70%换代" : (n.subtag || ""))));
         const isAgentCtx = n.kind === "agent";
         const tokLabel = isAgentCtx ? `${fmtTok(n.ctx_used)} / ${fmtTok(n.ctx_limit || 512000)} tok` : "";
@@ -463,6 +483,7 @@
             <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#14b8a6"/></marker>
             <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22d3ee"/></marker>
             <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34d399"/></marker>
+            <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fbbf24"/></marker>
           </defs>
           ${g.clusters.map(c => {
             const cname = asStr(c.name || c.exp_id);

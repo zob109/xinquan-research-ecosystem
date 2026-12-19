@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.17」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 零绕过全链路运行时硬锁（含阶段审稿官 RBAC/禁子审稿员自签 SUPREME_OVERRIDE/禁跨实验组越权与跨角色覆写 VETO、阶段 4 逐存活实验组双审与全斩杀拦路、阶段 5 验真前后双闸与结题闸门 `conclude_research`、真实会话 ID 强隔离与防复用旧代/篡改 `conversation_id` 假换代、防绕开工作交接审核员偷开 Gen-2/跨分支偷单/重审覆盖重放、G6 精确 ID 边界与 G8 量化口径词边界、`infer_acceptance_from_arxiv` 否定撤稿与 submission 严判、渐进式平台压缩检测与假工具过滤、按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K）、波次退役必经学术档案与沉淀编纂员核验、论文验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 预检） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（空值/畸形数据与原型链全免疫 + 紧凑网络图 + 节点与抽屉/沉淀库显式展示「当前已用 / 总长 tok」 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
+description: 运行「心泉科研生态系统 v12.18」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 本地 Codex 外援专家只读会诊（默认 `gpt-6.3-astra` / `max`，协助审实验方案、审代码、审参数配置与讨论 Idea，不替代内部一票否决硬锁） + 零绕过全链路运行时硬锁 + 按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产（节点/抽屉/沉淀库显式展示「当前已用 / 总长 tok」 + 主图「外援·Codex」节点与会诊抽屉/台账），严禁另行手写前端。
 ---
-# 心泉科研生态系统 v12.17（Antigravity 原生 · 五阶段严格专职隔离 + 512K 自适应与上下文显式可视版）
+# 心泉科研生态系统 v12.18（Antigravity 原生 · 五阶段严格专职隔离 + 本地 Codex 外援专家版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -67,26 +67,27 @@ description: 运行「心泉科研生态系统 v12.17」（自包含跨会话同
 > else
 >   git clone https://github.com/zob109/xinquan-research-ecosystem.git ~/.gemini/config/skills/xinquan-research-ecosystem
 > fi
-> # 无损同步全部 9 个官方文件到工作区（100% 保留已有 runtime_state/ 论文、子会话与检查点！）
+> # 无损同步全部 10 个官方文件到工作区（100% 保留已有 runtime_state/ 论文、子会话与检查点！）
 > python3 ~/.gemini/config/skills/xinquan-research-ecosystem/scripts/sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem
 > ```
 
-本技能内置 9 个模块化核心文件（均零硬编码会话 ID、LF 换行），同步后必须核对字节数/SHA-256 前缀完全一致（严禁私自篡改）：
+本技能内置 10 个模块化核心文件（均零硬编码会话 ID / 用户名、LF 换行），同步后必须核对字节数/SHA-256 前缀完全一致（严禁私自篡改）：
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28911 | `4c3fdf2c1ecd` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28454 | `ded6c8093469` |
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 22950 | `8dcba85e4d4d` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21262 | `8b843a267fbc` |
-| `live_runtime.py` | `live_runtime.py` | 167673 | `f1a7de9d2385` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 22059 | `358bdad9b7e0` |
+| `live_runtime.py` | `live_runtime.py` | 171087 | `83c9cf829566` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8020 | `9c157d486036` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 41564 | `263a20843064` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 28869 | `ba6ae1aa25ae` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 19281 | `4d3b18f831fe` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 43222 | `701f3fbb314c` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 31801 | `4abf06ec4112` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 23775 | `d0676be3106d` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
-1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 9 个核心文件并校验 SHA-256；
+1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
 2. 按 `references/subagent_specs.json` 调用 `define_subagent` 注册当前阶段所需角色（也可一次性注册全部 15 个角色，但运行时必须严格服从 `live_runtime.upsert_agent()` 的**单阶段专职隔离闸门**，绝不在非所属阶段调用 `invoke_subagent`！）；
 3. **分支 A（全新项目）**：用 `live_runtime.create_empty_state(...)` + `create_checkpoint()` + `save_state()` + `render_dashboard()` 初始化大屏并首次以 `ArtifactMetadata(UserFacing=True, RequestFeedback=False)` 写入 `<Current Artifact Directory Path>/xinquan_research_ecosystem.html`；
 4. **分支 B（新会话接管已有工作区 / 从旧 v10/v11 快照恢复 — 必做，杜绝旧基线纠察员与旧侦察员残留！）**：
@@ -163,3 +164,26 @@ description: 运行「心泉科研生态系统 v12.17」（自包含跨会话同
 - **打断 / 全局急停 / 恢复**：用户发令即调用 `live_runtime.emergency_stop(state, reason=...)` 原子冻结全部状态、将全池节点标为 `FROZEN_KILLED` 并返回 `cids_to_kill` 供 `manage_subagents(kill_all / kill)` 清理；获批恢复时调用 `live_runtime.resume_ecosystem(state)`（必要时辅以 `live_runtime.sanitize_stage_agents(state)` 清理历史遗留僵尸节点）。
 - **时间节点快照硬回溯**（用于流程误操作硬撤回，支持跨 OS 相对回退路径，区别于保留知识资产的 `rewind_stage`）：调用 `live_runtime.rollback_checkpoint(state, "CP-XXX")` 还原磁盘快照，对返回的 `cids_to_kill` 调用 `manage_subagents(kill)`，随后重渲染大屏。
 - **术语规范**：常规非 MoE 模型一律称「常规全参模型」或「非 MoE 主干」。
+
+---
+
+## 五、外援专家独立只读会诊（本地 Codex CLI · `gpt-6.3-astra` / `max`）
+
+当用户要求「请外援专家帮忙审核实验方案 / 审核代码 / 审核实验参数配置 / 讨论 Idea」时，通过 `live_runtime.consult_external_expert()`（底层调用 `external_expert.py`）呼请本机 Codex CLI：
+- **默认模型与思考强度**：`model="gpt-6.3-astra"`、`effort="max"`（单次通过 `-c model_reasoning_effort=max` 覆盖，不改动用户 `~/.codex/config.toml`）；
+- **安全边界**：强制 `-s read-only` 只读沙箱 + `shell=False` 列表调用 + 敏感凭据文件自动跳过（`.env` / `auth.json` / `*.pem` / `*.key` 等）；全局急停冻结态下禁止发起会诊；
+- **治理隔离**：外援结果**仅记入 `state["external_consults"]` 与 `runtime_state/deliverables/external_consults/*.md`**（`advisory_only=True`），**绝不篡改 `state["audits"]` 或绕过内部五阶段 15 角色一票否决硬锁**；
+- **支持 5 类会诊与多轮续聊**：`PLAN_REVIEW` / `CODE_REVIEW` / `CONFIG_REVIEW` / `IDEA_DISCUSSION` / `CUSTOM`，传入 `resume_session_id` 可走 `codex exec resume` 继续追问；
+- **调用示例**：
+  ```python
+  rec = lr.consult_external_expert(
+      state,
+      kind="PLAN_REVIEW",  # 或 CODE_REVIEW / CONFIG_REVIEW / IDEA_DISCUSSION / CUSTOM
+      title="阶段 3 实验矩阵复核",
+      question="请重点检查单变量控制、超参预算与 Kill Criteria 是否存在漏洞",
+      attached_files=["plan.md", "config.yaml"],
+      workdir=WORKSPACE_DIR,
+  )
+  lr.render_dashboard(state)
+  ```
+- **大屏可视**：主图右上角常驻「`外援·Codex`」节点（点击打开右侧抽屉直看全部会诊全文、裁定、耗时、附件与续聊指令），`🛡 严审台账` 页签底部同步展示外援会诊台账。

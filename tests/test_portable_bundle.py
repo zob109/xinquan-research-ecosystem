@@ -830,10 +830,10 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("主管待命", html_idle)
 
     def test_skill_md_sha256_manifest_parity(self) -> None:
-        """Ensure all 9 core files match exact byte sizes and SHA-256 prefixes declared in SKILL.md."""
+        """Ensure all 10 core files match exact byte sizes and SHA-256 prefixes declared in SKILL.md."""
         skill_md = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
         rows = re.findall(r"\|\s*`([^`]+)`\s*\|[^|]+\|\s*(\d+)\s*\|\s*`([0-9a-f]{12})`\s*\|", skill_md)
-        self.assertEqual(len(rows), 9, f"Expected 9 core asset rows in SKILL.md, got {len(rows)}")
+        self.assertEqual(len(rows), 10, f"Expected 10 core asset rows in SKILL.md, got {len(rows)}")
         for rel, size_str, expected_sha in rows:
             p = REPO_ROOT / rel
             self.assertTrue(p.is_file(), f"Missing core file: {rel}")
@@ -2506,6 +2506,99 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             ag_t = lr.upsert_agent(st, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-t", transcript_uri=str(tp_tier))
             self.assertEqual(ag_t["context_limit_tokens"], 128_000)
             self.assertEqual(ag_t["context_pct"], 50.0)
+
+    def test_v12_18_codex_external_expert_and_runtime_api(self) -> None:
+        """Verify Codex external_expert CLI builder, JSONL parser, secret skip, frozen lock, advisory isolation, resume mode, and report persistence."""
+        import subprocess
+        import external_expert as ee
+
+        # 1. Fresh vs resume command flags (read-only on fresh; resume omits -s/--color/-C; defaults gpt-6.3-astra/max)
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            out_f = tmp / "last.txt"
+            cmd_new = ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="max", workdir=tmp, output_file=out_f)
+            self.assertIn("gpt-6.3-astra", cmd_new)
+            self.assertIn("model_reasoning_effort=max", cmd_new)
+            self.assertIn("read-only", cmd_new)
+            cmd_res = ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="max", workdir=tmp, output_file=out_f, resume_session_id="01a28f39-9aeb-76c2-b179-0aab900a6489")
+            self.assertEqual(cmd_res[1:3], ["exec", "resume"])
+            self.assertNotIn("-s", cmd_res)
+            self.assertNotIn("--color", cmd_res)
+            self.assertNotIn("-C", cmd_res)
+            with self.assertRaises(ValueError):
+                ee.build_codex_command(codex_bin="codex.exe", model="-bad", effort="max", workdir=tmp, output_file=out_f)
+            with self.assertRaises(ValueError):
+                ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="bogus", workdir=tmp, output_file=out_f)
+            with self.assertRaises(ValueError):
+                ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="max", workdir=tmp, output_file=out_f, resume_session_id="--last")
+
+            # 2. Secret file filter skips auth.json / .env / *.key
+            secret_f = tmp / "auth.json"
+            secret_f.write_text('{"token":"SUPER_SECRET"}', encoding="utf-8")
+            plan_f = tmp / "plan.md"
+            plan_f.write_text("# Plan\nseed=42\n", encoding="utf-8")
+            prompt, skipped = ee.build_expert_prompt(
+                kind="PLAN_REVIEW", title="Review Plan", question="Check fairness",
+                attached_files=[str(secret_f), str(plan_f)], workdir=tmp,
+            )
+            self.assertNotIn("SUPER_SECRET", prompt)
+            self.assertIn("seed=42", prompt)
+            self.assertTrue(any("auth.json" in s for s in skipped))
+
+            # 3. Real Codex JSONL parser (matches captured codex-cli 0.177.1 event schema)
+            fake_jsonl = "\n".join([
+                json.dumps({"type": "thread.started", "thread_id": "11111111-2222-3333-4444-555555555555"}),
+                json.dumps({"type": "turn.started"}),
+                json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": "发现 1 个隐患\nVERDICT: ADVISORY_CONCERNS", "phase": "final_answer"}}),
+                json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1200, "cached_input_tokens": 800, "output_tokens": 150, "reasoning_output_tokens": 90}}),
+            ])
+            parsed = ee.parse_codex_jsonl(fake_jsonl)
+            self.assertEqual(parsed["session_id"], "11111111-2222-3333-4444-555555555555")
+            self.assertEqual(parsed["usage"]["output_tokens"], 150)
+            self.assertEqual(ee.infer_advisory_verdict("PLAN_REVIEW", parsed["text"]), "ADVISORY_CONCERNS")
+            self.assertEqual(ee.infer_advisory_verdict("IDEA_DISCUSSION", "思路有意思但缺乏反例分析"), "DISCUSSION_NOTE")
+
+            # 4. live_runtime.consult_external_expert integrates cleanly, persists md+json, keeps state['audits'] untouched, and enforces ECOSYSTEM_FROZEN
+            lr.set_base_dir(tmp)
+            st = lr.create_empty_state(router_conversation_id="r-ext", artifact_dir=td)
+            def _fake_runner(cmd, **kw):
+                self.assertFalse(kw.get("shell"))
+                out_idx = cmd.index("-o") + 1
+                pathlib.Path(cmd[out_idx]).write_text("代码行 42 存在除零风险\nVERDICT: ADVISORY_BLOCKER", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0, stdout=fake_jsonl, stderr="")
+
+            rec = lr.consult_external_expert(
+                st,
+                kind="CODE_REVIEW",
+                title="Optimizer kernel review",
+                question="Review division stability",
+                attached_files=[str(plan_f)],
+                workdir=tmp,
+                codex_bin="codex.exe",
+                runner=_fake_runner,
+            )
+            self.assertEqual(rec["status"], "COMPLETED")
+            self.assertEqual(rec["verdict"], "ADVISORY_BLOCKER")
+            self.assertEqual(rec["model"], "gpt-6.3-astra")
+            self.assertEqual(rec["effort"], "max")
+            self.assertEqual(rec["session_id"], "11111111-2222-3333-4444-555555555555")
+            self.assertTrue(pathlib.Path(rec["report_md_path"]).is_file())
+            self.assertTrue(pathlib.Path(rec["report_json_path"]).is_file())
+            self.assertEqual(st["audits"], [])  # Never pollutes/bypasses internal RBAC audits!
+            self.assertEqual(len(lr.get_external_consults(st, kind="CODE_REVIEW")), 1)
+            self.assertEqual(st["logs"][-1]["category"], "EXTERNAL_EXPERT")
+
+            # 5. Timeout handling returns clean ERROR record; frozen state raises ECOSYSTEM_FROZEN
+            def _timeout_runner(cmd, **kw):
+                raise subprocess.TimeoutExpired(cmd=cmd, timeout=5)
+            rec_to = lr.consult_external_expert(st, kind="IDEA_DISCUSSION", title="Timeout test", question="q", codex_bin="codex.exe", timeout_sec=5, runner=_timeout_runner)
+            self.assertEqual(rec_to["status"], "TIMEOUT")
+            self.assertEqual(rec_to["verdict"], "ERROR")
+
+            lr.emergency_stop(st, reason="freeze")
+            with self.assertRaises(RuntimeError) as ctx_fr:
+                lr.consult_external_expert(st, kind="PLAN_REVIEW", title="Blocked", question="q", codex_bin="codex.exe", runner=_fake_runner)
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr.exception))
 
 
 if __name__ == "__main__":

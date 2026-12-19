@@ -176,6 +176,34 @@
 
     function renderAuditsTab() {
       const audits = asArr(STATE.audits).filter(a => a && typeof a === "object");
+      const extConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const extCls = (v) => v === "ADVISORY_PASS" ? "pill-emerald" : v === "ADVISORY_CONCERNS" ? "pill-amber" : ["ADVISORY_BLOCKER", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-slate";
+      const extMarkup = `
+        <div class="xq-panel p-3.5 space-y-2.5 border border-amber-500/25">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-sm font-semibold xq-amber">🧠 外援专家会诊台账（本地 Codex · gpt-6.3-astra / max）</span>
+              <span class="pill pill-slate">只读建议 · 不替代内部一票否决</span>
+              <span class="pill pill-amber mono">${extConsults.length} 次</span>
+            </div>
+            <button class="btn btn-amber-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max) 只读审核当前实验方案/代码/配置，并把结果写入大屏">📋 复制呼请指令</button>
+          </div>
+          ${extConsults.length ? extConsults.map(c => `
+            <div class="xq-sub p-3 space-y-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span>
+                  <span class="mono font-semibold xq-cyan">${esc(c.consult_id)}</span>
+                  <span class="pill pill-slate mono">${esc(c.kind)}</span>
+                  <span class="font-semibold">${esc(c.title)}</span>
+                </div>
+                <span class="mono xq-muted">${esc(c.model || "gpt-6.3-astra")} / ${esc(c.effort || "max")} · ${safeNum(c.duration_sec, 0)}s · ${esc(c.created_at || "")}</span>
+              </div>
+              <div class="xq-muted">发起方：${esc(c.requested_by || "唯一科研主管")}${c.session_id ? ` · session=${esc(tailId(c.session_id, 12))}` : ""}${asArr(c.attached_files).length ? ` · 附件：${esc(asArr(c.attached_files).join(", "))}` : ""}</div>
+              <div class="p-2 rounded bg-[#050b11] border border-amber-500/20 whitespace-pre-wrap">${esc(c.response_body || c.error || c.summary || "")}</div>
+              ${c.report_md_path ? `<div class="mono xq-muted">落盘报告：${esc(c.report_md_path)}</div>` : ""}
+            </div>`).join("") : `<div class="xq-muted text-center p-2">尚无外援会诊记录。点击主图右上角「外援·Codex」或复制上方指令即可按需请 Codex（gpt-6.3-astra / max，只读沙箱）协同审方案、审代码、审参数配置或讨论 Idea。</div>`}
+        </div>`;
       return `
         <div class="space-y-3 text-xs">
           <div class="xq-panel p-3"><span class="text-sm font-semibold xq-teal">全生态真实严审台账（共 ${audits.length} 份）</span></div>
@@ -194,6 +222,7 @@
               ${asArr(a.findings).filter(f => f && typeof f === "object").map(f => `<div class="xq-sub p-2"><span class="pill ${f.resolved ? "pill-emerald" : "pill-rose"}">${esc(f.severity || "INFO")}</span> <strong>${esc(f.category || "")}</strong>：${esc(f.description || "")} <div class="mono xq-muted mt-0.5">溯源：${esc(f.evidence_ref || "")}</div></div>`).join("")}
             </div>`;
           }).join("") : `<div class="xq-panel p-6 text-center xq-muted">尚无严审记录。</div>`}
+          ${extMarkup}
         </div>`;
     }
 
@@ -306,7 +335,7 @@
         if (q && !`${asStr(l.action)} ${asStr(l.actor_label)} ${asStr(l.target_label)} ${asStr(l.detail)} ${asStr(l.verdict)}`.toLowerCase().includes(q)) return false;
         return true;
       });
-      const cats = ["ALL", "GOAL", "STAGE_GATE", "STAGE_REWIND", "IDEA_KILL", "DISPATCH", "SUBAGENT", "PAPER_GROUNDING", "AUDIT", "HANDOFF", "ARCHIVE", "TIME_TRAVEL", "EMERGENCY_STOP", "SYSTEM"];
+      const cats = ["ALL", "GOAL", "STAGE_GATE", "STAGE_REWIND", "IDEA_KILL", "DISPATCH", "SUBAGENT", "PAPER_GROUNDING", "AUDIT", "EXTERNAL_EXPERT", "HANDOFF", "ARCHIVE", "TIME_TRAVEL", "EMERGENCY_STOP", "SYSTEM"];
       return `
         <div class="space-y-3 text-xs">
           <div class="xq-panel p-2.5 flex flex-wrap gap-2">
@@ -314,13 +343,13 @@
             <select id="log-cat-sel" class="xq-input w-44">${cats.map(c => `<option value="${c}" ${ui.logCat === c ? "selected" : ""}>类别：${c}</option>`).join("")}</select>
           </div>
           ${logs.map(l => {
-            const vCls = ["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK","KILLED_REWOUND","KILLED_BRANCH","REWOUND","FROZEN","COMPACTION_ALERT","CIRCUIT_BREAKER_ALERT"].includes(l.verdict)
+            const vCls = ["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK","KILLED_REWOUND","KILLED_BRANCH","REWOUND","FROZEN","COMPACTION_ALERT","CIRCUIT_BREAKER_ALERT","ADVISORY_BLOCKER","ERROR"].includes(l.verdict)
               ? "pill-rose"
-              : ["THRESHOLD_HIT","SUPREME_OVERRIDE","SANITIZED"].includes(l.verdict)
+              : ["THRESHOLD_HIT","SUPREME_OVERRIDE","SANITIZED","ADVISORY_CONCERNS"].includes(l.verdict)
                 ? "pill-amber"
-                : ["PASS","APPROVED","CONCLUDED","VERIFIED","RESUMED","ADOPTED","REGISTERED","ARCHIVED","DELIVERED","OK"].includes(l.verdict)
+                : ["PASS","APPROVED","CONCLUDED","VERIFIED","RESUMED","ADOPTED","REGISTERED","ARCHIVED","DELIVERED","OK","ADVISORY_PASS"].includes(l.verdict)
                   ? "pill-emerald"
-                  : "pill-slate";
+                  : l.verdict === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-slate";
             return `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${esc(l.seq ?? 0)}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${vCls}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${esc(l.actor_context_pct ?? 0)}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`;
           }).join("")}
         </div>`;

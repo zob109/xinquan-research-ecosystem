@@ -1,5 +1,63 @@
+    function renderExternalExpertDrawer() {
+      const items = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const extCls = (v) => v === "ADVISORY_PASS" ? "pill-emerald" : v === "ADVISORY_CONCERNS" ? "pill-amber" : ["ADVISORY_BLOCKER", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-slate";
+      const quickKinds = [
+        ["PLAN_REVIEW", "审实验方案"],
+        ["CODE_REVIEW", "审代码"],
+        ["CONFIG_REVIEW", "审参数配置"],
+        ["IDEA_DISCUSSION", "讨论 Idea"],
+      ];
+      return `
+        <div class="drawer-mask" data-close-drawer="1">
+          <div class="drawer-sheet" onclick="event.stopPropagation()">
+            <div class="p-3.5 border-b border-amber-500/25 space-y-2.5 text-xs">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex items-center gap-3 min-w-0">
+                  ${renderRoleSVG("external_expert", 46, "amber")}
+                  <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                      <span class="text-sm font-semibold">外援专家 · Codex</span>
+                      <span class="pill pill-xhigh mono">max</span>
+                      <span class="pill pill-amber mono">gpt-6.3-astra</span>
+                      <span class="pill pill-slate">只读沙箱</span>
+                    </div>
+                    <div class="xq-muted">本地 Codex CLI 独立复核顾问（不替代内部 15 角色一票否决硬锁，已记录 ${items.length} 次会诊）</div>
+                  </div>
+                </div>
+                <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                ${quickKinds.map(([k, lbl]) => `<button class="btn btn-amber-soft py-1 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, kind=${k}) 只读${lbl}，并将报告落盘且刷新大屏">📋 ${lbl}</button>`).join("")}
+              </div>
+            </div>
+            <div class="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
+              ${items.length ? items.map((c, idx) => `
+                <div class="io-card p-3 space-y-2">
+                  <div class="flex flex-wrap justify-between gap-2 border-b border-amber-500/20 pb-1.5">
+                    <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-amber">#${items.length - idx}</span><span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span><span class="pill pill-slate mono">${esc(c.kind)}</span><span class="font-semibold">${esc(c.title)}</span></div>
+                    <span class="mono xq-muted">${esc(c.created_at || "")} · ${safeNum(c.duration_sec, 0)}s</span>
+                  </div>
+                  <div class="io-in-box p-2.5 space-y-1">
+                    <div class="font-semibold xq-cyan">📥 会诊提问（发起方：${esc(c.requested_by || "唯一科研主管")}）</div>
+                    <pre class="io-pre">${esc(c.prompt || "")}</pre>
+                  </div>
+                  <div class="${["ADVISORY_BLOCKER", "ERROR"].includes(c.verdict) ? "io-out-box-rose" : "io-out-box"} p-2.5 space-y-1">
+                    <div class="font-semibold xq-amber">📤 Codex (${esc(c.model || "gpt-6.3-astra")} / ${esc(c.effort || "max")}) 只读回复</div>
+                    <pre class="io-pre">${esc(c.response_body || c.error || c.summary || "")}</pre>
+                    <div class="flex flex-wrap gap-1 pt-1">
+                      ${c.session_id ? `<button class="btn py-0 px-1.5" data-copy-cmd="继续追问外援专家 Codex (resume=${esc(c.session_id)}): ">🔄 复制续聊指令</button>` : ""}
+                      ${c.report_md_path ? `<span class="pill pill-teal mono">${esc(c.report_md_path)}</span>` : ""}
+                    </div>
+                  </div>
+                </div>`).join("") : `<div class="xq-sub p-4 xq-muted text-center">暂无会诊记录。点击上方任意快捷按钮复制指令发往主聊天框即可呼请本地 Codex（gpt-6.3-astra / max，只读模式）协同把关。</div>`}
+            </div>
+          </div>
+        </div>`;
+    }
+
     function renderAgentDrawer() {
       if (!ui.selectedAgentId) return "";
+      if (ui.selectedAgentId === "NODE_EXTERNAL_CODEX") return renderExternalExpertDrawer();
       const ag = asArr(STATE.agents).find(a => a && a.agent_id === ui.selectedAgentId);
       if (!ag) return "";
       const p = safeNum(ag.context_pct, 0);
@@ -132,7 +190,7 @@
       const tabs = [
         ["stage", "🕸 真实多会话生态", `${getActiveStageAgents().length}会话`],
         ["papers", "📚 论文实证库", `${asArr(STATE.papers).length}篇`],
-        ["audits", "🛡 严审台账", `${asArr(STATE.audits).length}`],
+        ["audits", "🛡 严审台账", asArr(STATE.external_consults).length ? `${asArr(STATE.audits).length}·外${asArr(STATE.external_consults).length}` : `${asArr(STATE.audits).length}`],
         ["handoffs", "🔄 70%交接监管", `${asArr(STATE.handoffs).length}`],
         ["vault", "🏛 沉淀库", asArr(STATE.killed_ideas).length ? `${asArr(STATE.archived_agents).length}位·${asArr(STATE.killed_ideas).length}斩` : `${asArr(STATE.archived_agents).length}`],
         ["logs", "📜 清晰日志", `${asArr(STATE.logs).length}`]
@@ -197,7 +255,7 @@
             svg.querySelectorAll(".net-node").forEach(nd => nd.classList.remove("dimmed"));
           });
           nodeEl.addEventListener("click", () => {
-            if (kind === "agent") { ui.selectedAgentId = nid; ui.drawerTab = "io"; renderFull(); }
+            if (kind === "agent" || kind === "external_expert") { ui.selectedAgentId = nid; ui.drawerTab = "io"; renderFull(); }
             else if (kind === "papers") { ui.tab = "papers"; renderFull(); }
             else if (kind === "vault") { ui.tab = "vault"; renderFull(); }
             else if (kind === "standby_gov") {

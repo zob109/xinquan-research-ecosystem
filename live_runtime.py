@@ -104,7 +104,7 @@ def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
         st["research_iteration"] = 1
     else:
         st["research_iteration"] = max(1, _safe_nonneg_int(st.get("research_iteration"), 1) or 1)
-    for list_k in ("agents", "experiments", "papers", "audits", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
+    for list_k in ("agents", "experiments", "papers", "audits", "external_consults", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
         if not isinstance(st.get(list_k), list):
             st[list_k] = []
     return st
@@ -605,7 +605,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.17_strict_stage_isolated_512k_ctx_visible",
+        "version": "v12.18_strict_stage_isolated_codex_expert",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -626,6 +626,7 @@ def create_empty_state(
         "experiments": [],
         "papers": [],
         "audits": [],
+        "external_consults": [],
         "handoffs": [],
         "archived_agents": [],
         "killed_ideas": [],
@@ -1257,7 +1258,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.17_strict_stage_isolated_512k_ctx_visible"
+    state["version"] = "v12.18_strict_stage_isolated_codex_expert"
     if archived_ids:
         append_log(
             state,
@@ -1348,7 +1349,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.17_strict_stage_isolated_512k_ctx_visible"
+    state["version"] = "v12.18_strict_stage_isolated_codex_expert"
 
     append_log(
         state,
@@ -3268,6 +3269,86 @@ def complete_agent_rotation(
     )
     save_state(state)
     return old_cid
+
+
+def get_external_consults(state: dict[str, Any], *, kind: str = "") -> list[dict[str, Any]]:
+    """返回已记录的 Codex 外援专家会诊单（可选按 PLAN_REVIEW / CODE_REVIEW / CONFIG_REVIEW / IDEA_DISCUSSION 筛选）。"""
+    clean_k = str(kind or "").strip().upper()
+    items = [x for x in state.get("external_consults", []) if isinstance(x, dict)]
+    if not clean_k:
+        return items
+    return [x for x in items if str(x.get("kind") or "").upper() == clean_k]
+
+
+def consult_external_expert(
+    state: dict[str, Any],
+    *,
+    kind: str,
+    title: str,
+    question: str,
+    requested_by: str = "唯一科研主管",
+    workdir: str | Path = "",
+    attached_files: Optional[list[str]] = None,
+    extra_context: str = "",
+    model: str = "gpt-6.3-astra",
+    effort: str = "max",
+    resume_session_id: str = "",
+    timeout_sec: int = 600,
+    codex_bin: str = "",
+    runner: Any = None,
+) -> dict[str, Any]:
+    """
+    调用本机 Codex CLI 外援专家（默认 gpt-6.3-astra / max 思考强度，严格只读沙箱）
+    协助审核实验方案、代码、实验参数配置或讨论 Idea：
+    1. 全局急停冻结态硬拦截（ECOSYSTEM_FROZEN）；
+    2. 结果仅记入 state['external_consults'] 与 deliverables/external_consults/（advisory_only=True），
+       绝不篡改 state['audits'] 或绕过内部五阶段 15 角色一票否决硬锁；
+    3. 自动写入 EXTERNAL_EXPERT 审计日志并原子落盘 state.json。
+    """
+    ensure_dirs()
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁发起外援专家会诊！")
+    import sys
+
+    if str(BASE_DIR) not in sys.path:
+        sys.path.insert(0, str(BASE_DIR))
+    from external_expert import run_codex_consultation
+
+    eff_wd = Path(workdir).resolve() if str(workdir or "").strip() else BASE_DIR
+    rec = run_codex_consultation(
+        kind=kind,
+        title=title,
+        question=question,
+        workdir=eff_wd,
+        attached_files=attached_files,
+        extra_context=extra_context,
+        requested_by=requested_by,
+        model=model,
+        effort=effort,
+        resume_session_id=resume_session_id,
+        timeout_sec=timeout_sec,
+        codex_bin=codex_bin,
+        save_dir=DELIVERABLES_DIR / "external_consults",
+        runner=runner,
+    )
+    rec["stage"] = state.get("research_stage", "IDLE")
+    rec["iteration"] = int(state.get("research_iteration") or 1)
+    if not isinstance(state.get("external_consults"), list):
+        state["external_consults"] = []
+    state["external_consults"].insert(0, rec)
+    append_log(
+        state,
+        category="EXTERNAL_EXPERT",
+        severity="BLOCKER" if rec["verdict"] == "ADVISORY_BLOCKER" else ("MAJOR" if rec["verdict"] in ("ADVISORY_CONCERNS", "ERROR") else "INFO"),
+        actor_label=rec["expert_label"],
+        target_label=f"[{rec['kind']}] {rec['title']}",
+        action=f"EXTERNAL_CODEX_{rec['verdict']}",
+        detail=f"[{rec['consult_id']}] ({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}",
+        verdict=rec["verdict"],
+        evidence_refs=[x for x in [rec["consult_id"], rec.get("report_md_path", ""), rec.get("session_id", "")] if x],
+    )
+    save_state(state)
+    return rec
 
 
 _AUTO_MIRROR = object()
