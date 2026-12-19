@@ -2297,12 +2297,12 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.set_base_dir(tmp)
             gp = _good_handoff_pkg()
 
-            # 2. harvest_transcript rejects invalid/bool context_limit_tokens by falling back to 128000
+            # 2. harvest_transcript rejects invalid/bool context_limit_tokens by falling back to 512000 (model-adaptive default)
             tp = tmp / "t.jsonl"
             tp.write_text('{"type":"PLANNER_RESPONSE","input_tokens":5000,"output_tokens":100}\n', encoding="utf-8")
             for bad_lim in (0, -1, True):
                 hv = lr.harvest_transcript(str(tp), context_limit_tokens=bad_lim)  # type: ignore[arg-type]
-                self.assertEqual(hv["context_pct"], round(5100 / 128000 * 100.0, 1))
+                self.assertEqual(hv["context_pct"], round(5100 / 512000 * 100.0, 1))
 
             # 3. upsert_agent forbids setting live_state='killed'/'archived' directly; rotation forbids archivist self-archiving
             st_sa = lr.create_empty_state(router_conversation_id="r-sa", artifact_dir=td)
@@ -2469,6 +2469,43 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.upsert_agent(st_hr, agent_id="HO1", role_id="handoff_auditor", conversation_id="h1")
             res_ho = lr.audit_runtime_handoff(st_hr, handoff_id="HO-1", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=_good_handoff_pkg(), auto_inject_blockers=False)
             self.assertEqual(res_ho["verdict"], "PASS")
+
+    def test_v12_17_model_adaptive_512k_limit_and_explicit_ctx_ui(self) -> None:
+        """Verify 512K default context limit for Gemini 4 Neon/Carbon/Hydrogen/Helium, 128K for tiered/gpt-oss, and explicit used/total token UI."""
+        from models import AgentInstance, AgentStatus, DEFAULT_CONTEXT_LIMIT_TOKENS
+
+        self.assertEqual(DEFAULT_CONTEXT_LIMIT_TOKENS, 512_000)
+        self.assertEqual(AgentInstance("A", "chief_director", "主", 1, AgentStatus.ACTIVE, 51200).context_limit_tokens, 512_000)
+        for m in ("gemini-4-neon-xhigh", "gemini-4-carbon-high", "gemini-4-hydrogen-xhigh", "gemini-helium-xhigh", "Gemini 4 Neon", ""):
+            self.assertEqual(lr.resolve_context_limit_tokens(m), 512_000, m)
+        for m in ("gemini-4-hydrogen-tiered-high", "gpt-oss-120b-medium"):
+            self.assertEqual(lr.resolve_context_limit_tokens(m), 128_000, m)
+        self.assertEqual(lr.resolve_context_limit_tokens("gemini-4-neon-xhigh", override=256_000), 256_000)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            tp_neon = tmp / "neon.jsonl"
+            tp_neon.write_text(json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-neon-xhigh", "input_tokens": 245357, "output_tokens": 0}) + "\n", encoding="utf-8")
+            hv_n = lr.harvest_transcript(str(tp_neon))
+            self.assertEqual(hv_n["context_limit_tokens"], 512_000)
+            self.assertEqual(hv_n["context_pct"], round(245357 / 512_000 * 100.0, 1))
+
+            tp_tier = tmp / "tier.jsonl"
+            tp_tier.write_text(json.dumps({"type": "PLANNER_RESPONSE", "model": "gemini-4-hydrogen-tiered-high", "input_tokens": 64000, "output_tokens": 0}) + "\n", encoding="utf-8")
+            hv_t = lr.harvest_transcript(str(tp_tier))
+            self.assertEqual(hv_t["context_limit_tokens"], 128_000)
+            self.assertEqual(hv_t["context_pct"], 50.0)
+
+            st = lr.create_empty_state(router_conversation_id="r1", artifact_dir=td)
+            ag_n = lr.upsert_agent(st, agent_id="C1", role_id="chief_director", conversation_id="cid-n", transcript_uri=str(tp_neon))
+            self.assertEqual(ag_n["context_limit_tokens"], 512_000)
+            self.assertLess(ag_n["context_pct"], 50.0)
+            self.assertEqual(ag_n["status"], "ACTIVE")
+
+            ag_t = lr.upsert_agent(st, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-t", transcript_uri=str(tp_tier))
+            self.assertEqual(ag_t["context_limit_tokens"], 128_000)
+            self.assertEqual(ag_t["context_pct"], 50.0)
 
 
 if __name__ == "__main__":

@@ -86,7 +86,14 @@
                 <button class="btn py-0.5 px-2 shrink-0" data-copy-cmd="查岗：检查 ${esc(displayName(ag))} (${esc(ag.conversation_id || ag.agent_id)}) 此刻正在调用什么工具并刷新大屏">🔍 查岗</button>
               </div>
               <div class="space-y-1">
-                <div class="flex justify-between"><span class="xq-muted">真实 Transcript 上下文水位（70% 强制硬锁换代${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">${p.toFixed(1)}% (~${safeNum(ag.context_used_tokens, 0).toLocaleString()} / ${safeNum(ag.context_limit_tokens, 128000).toLocaleString()} tok)</span></div>
+                ${(() => {
+                  const usedTok = Math.max(0, safeNum(ag.context_used_tokens, 0));
+                  const limTok = safeNum(ag.context_limit_tokens, 512000) || 512000;
+                  const remTok = Math.max(0, limTok - usedTok);
+                  const thPct = safeNum(ag.handoff_threshold_pct, 70);
+                  const thTok = Math.round((limTok * thPct) / 100);
+                  return `<div class="flex flex-wrap justify-between gap-1"><span class="xq-muted">真实 Transcript 上下文水位（${thPct}% 强制换代线 ${thTok.toLocaleString()}${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">当前 ${usedTok.toLocaleString()} / 总长 ${limTok.toLocaleString()} tok（${p.toFixed(1)}% · 剩余 ${remTok.toLocaleString()}）</span></div>`;
+                })()}
                 <div class="ctx-track"><div class="ctx-fill" style="width:${Math.max(0, Math.min(100, p))}%;background:${fill};"></div><div class="ctx-mark70"></div></div>
               </div>
               <div class="flex flex-wrap gap-1.5">

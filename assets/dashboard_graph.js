@@ -8,6 +8,12 @@
     const safeNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
     const tailId = (v, n = 6) => asStr(v).slice(-n);
     const hasOwn = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+    const fmtTok = (v) => {
+      const n = Math.max(0, safeNum(v, 0));
+      if (n >= 1000000) return `${(n / 1000000).toFixed(n % 1000000 === 0 ? 0 : 1)}M`;
+      if (n >= 1000) return `${(n / 1000).toFixed(n >= 100000 || n % 1000 === 0 ? 0 : 1)}K`;
+      return String(Math.round(n));
+    };
 
     const STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"];
     const STAGE_META = {
@@ -161,7 +167,7 @@
         const verCnt = mems.filter(a => a.role_id === "result_verifier").length;
         return Math.max(mx, audCnt, engCnt, verCnt, 2);
       }, 2);
-      const colW = Math.max(360, maxAudRow * 168 + 44), killedColW = 260, scoutStep = 195, t2Step = 215;
+      const colW = Math.max(412, maxAudRow * 192 + 44), killedColW = 260, scoutStep = 205, t2Step = 225;
       const canvasW = Math.max(
         1060,
         Math.max(1, exps.length) * colW + 240,
@@ -178,7 +184,7 @@
       const chief = agents.find(a => a.role_id === "chief_director");
       const chiefNodeId = chief ? asStr(chief.agent_id) : "NODE_CHIEF_IDLE";
       if (chief) {
-        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: 294, ctx: safeNum(chief.context_pct, 0), live_state: asStr(chief.live_state, "idle") });
+        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: 294, ctx: safeNum(chief.context_pct, 0), ctx_used: safeNum(chief.context_used_tokens, 0), ctx_limit: safeNum(chief.context_limit_tokens, 512000) || 512000, live_state: asStr(chief.live_state, "idle") });
         addEdge("NODE_GUARDIAN", asStr(chief.agent_id), "command", "70%可真换代", true);
       } else {
         addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: 294, ctx: 0 });
@@ -203,7 +209,7 @@
       t2.forEach((ag, i) => {
         const bx = t2.length === 1 ? cx : (t2.length === 2 ? (i === 0 ? cx - t2Span : cx + t2Span) : t2StartX + i * t2Span);
         const agId = asStr(ag.agent_id);
-        addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 24, baseX: bx, baseY: 438, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+        addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 24, baseX: bx, baseY: 450, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeNum(ag.context_limit_tokens, 512000) || 512000, live_state: asStr(ag.live_state, "idle") });
         addEdge(chiefNodeId, agId, "command", hasOwn(roleCmdLabel, ag.role_id) ? roleCmdLabel[ag.role_id] : "专职调度", true);
       });
       const pairLinks = [
@@ -226,8 +232,8 @@
       const paperCnt = asArr(STATE.papers).length;
       if (bsAg || scouts.length || paperCnt) {
         const rightMostT2X = t2.length ? Math.max(...t2.map(a => byId[asStr(a.agent_id)]?.baseX ?? cx)) : cx + 180;
-        const anchorX = Math.min(canvasW - 95, rightMostT2X + 195);
-        addNode({ id: "NODE_PAPER_VAULT", kind: "papers", role_id: "paper_vault", title: `论文实证库(${paperCnt}篇)`, effort: "", subtag: "磁盘 SHA-256", r: 22, baseX: anchorX, baseY: 438, ctx: 0 });
+        const anchorX = Math.min(canvasW - 102, rightMostT2X + 210);
+        addNode({ id: "NODE_PAPER_VAULT", kind: "papers", role_id: "paper_vault", title: `论文实证库(${paperCnt}篇)`, effort: "", subtag: "磁盘 SHA-256", r: 22, baseX: anchorX, baseY: 450, ctx: 0 });
         if (bsAg) addEdge("NODE_PAPER_VAULT", asStr(bsAg.agent_id), "paper", `实拉${paperCnt}篇`, true);
         else if (!t2.length && !scouts.length) addEdge(chiefNodeId, "NODE_PAPER_VAULT", "paper", `已沉淀${paperCnt}篇`, false);
       }
@@ -240,7 +246,7 @@
             id: scId, kind: "agent", agent: sc, role_id: "literature_scout",
             title: displayName(sc), effort: "high",
             subtag: sc.conversation_id ? `会话:${tailId(sc.conversation_id, 6)}` : asStr(sc.live_state, "idle"),
-            r: 22, baseX: startX + i * scoutStep, baseY: 582, ctx: safeNum(sc.context_pct, 0), live_state: asStr(sc.live_state, "idle")
+            r: 22, baseX: startX + i * scoutStep, baseY: 594, ctx: safeNum(sc.context_pct, 0), ctx_used: safeNum(sc.context_used_tokens, 0), ctx_limit: safeNum(sc.context_limit_tokens, 512000) || 512000, live_state: asStr(sc.live_state, "idle")
           });
           addEdge(chiefNodeId, scId, "command", asStr(sc.scope_tag || "专项深挖"), true);
           if (byId["NODE_PAPER_VAULT"]) addEdge("NODE_PAPER_VAULT", scId, "paper", "", false);
@@ -249,8 +255,8 @@
         });
       }
 
-      const expBaseY = scouts.length ? 736 : 584;
-      let maxExpBottomY = scouts.length ? 664 : ((t2.length || paperCnt) ? 518 : 384);
+      const expBaseY = scouts.length ? 752 : 600;
+      let maxExpBottomY = scouts.length ? 688 : ((t2.length || paperCnt) ? 544 : 396);
       if (exps.length) {
         const startX = cx - (exps.length * colW) / 2 + colW / 2;
         exps.forEach((exp, ei) => {
@@ -261,29 +267,29 @@
           const cAuds = mems.filter(a => a.role_id === "code_auditor");
           const eAuds = mems.filter(a => a.role_id === "experiment_auditor");
           const vers = mems.filter(a => a.role_id === "result_verifier");
-          const cH = vers.length ? 350 : 234;
+          const cH = vers.length ? 416 : 284;
           clusters.push({ exp_id: expId, name: asStr(exp.name || expId), status: asStr(exp.status), killed: false, x: ex - colW * 0.46, y: expBaseY - 40, w: colW * 0.92, h: cH });
           maxExpBottomY = Math.max(maxExpBottomY, expBaseY - 40 + cH);
-          const spreadX = (center, idx, total, step = 166) => total <= 1 ? center : center + (idx - (total - 1) / 2) * step;
+          const spreadX = (center, idx, total, step = 192) => total <= 1 ? center : center + (idx - (total - 1) / 2) * step;
           engs.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, engs.length), baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, engs.length), baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeNum(ag.context_limit_tokens, 512000) || 512000, live_state: asStr(ag.live_state, "idle") });
             addEdge(chiefNodeId, agId, "command", expId, true);
           });
-          const audY = engs.length ? expBaseY + 128 : expBaseY + 44;
+          const audY = engs.length ? expBaseY + 148 : expBaseY + 44;
           const audRow = [
             ...cAuds.map(ag => ({ ag, edgeLabel: "代码送审", anim: true })),
             ...eAuds.map(ag => ({ ag, edgeLabel: "公平送审", anim: false })),
           ];
           audRow.forEach(({ ag, edgeLabel, anim }, idx) => {
             const agId = asStr(ag.agent_id);
-            const ax = audRow.length === 1 ? (ag.role_id === "code_auditor" ? ex - 82 : ex + 82) : spreadX(ex, idx, audRow.length, 168);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            const ax = audRow.length === 1 ? (ag.role_id === "code_auditor" ? ex - 96 : ex + 96) : spreadX(ex, idx, audRow.length, 192);
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeNum(ag.context_limit_tokens, 512000) || 512000, live_state: asStr(ag.live_state, "idle") });
             engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", edgeLabel, anim));
           });
           vers.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, vers.length), baseY: audY + 114, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, vers.length), baseY: audY + 132, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeNum(ag.context_limit_tokens, 512000) || 512000, live_state: asStr(ag.live_state, "idle") });
             addEdge(agId, chiefNodeId, "feedback", "验真回传", false);
           });
         });
@@ -341,14 +347,14 @@
       let archNodeId = "";
       if (hoAud) {
         hoNodeId = asStr(hoAud.agent_id);
-        addNode({ id: hoNodeId, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${tailId(hoAud.conversation_id, 6)}` : asStr(hoAud.live_state, "idle"), r: 24, baseX: hoX, baseY: bottomY, ctx: safeNum(hoAud.context_pct, 0), live_state: asStr(hoAud.live_state, "idle") });
+        addNode({ id: hoNodeId, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${tailId(hoAud.conversation_id, 6)}` : asStr(hoAud.live_state, "idle"), r: 24, baseX: hoX, baseY: bottomY, ctx: safeNum(hoAud.context_pct, 0), ctx_used: safeNum(hoAud.context_used_tokens, 0), ctx_limit: safeNum(hoAud.context_limit_tokens, 512000) || 512000, live_state: asStr(hoAud.live_state, "idle") });
       } else if (showGovRow) {
         hoNodeId = "NODE_HANDOFF_STANDBY";
         addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "待命·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
       if (arch) {
         archNodeId = asStr(arch.agent_id);
-        addNode({ id: archNodeId, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${tailId(arch.conversation_id, 6)}` : asStr(arch.live_state, "idle"), r: 23, baseX: archX, baseY: bottomY, ctx: safeNum(arch.context_pct, 0), live_state: asStr(arch.live_state, "idle") });
+        addNode({ id: archNodeId, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${tailId(arch.conversation_id, 6)}` : asStr(arch.live_state, "idle"), r: 23, baseX: archX, baseY: bottomY, ctx: safeNum(arch.context_pct, 0), ctx_used: safeNum(arch.context_used_tokens, 0), ctx_limit: safeNum(arch.context_limit_tokens, 512000) || 512000, live_state: asStr(arch.live_state, "idle") });
       } else if (showGovRow) {
         archNodeId = "NODE_ARCHIVIST_STANDBY";
         addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "待命·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
@@ -359,7 +365,7 @@
       const hasVault = showGovRow;
       if (hasVault) {
         const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : (killedExps.length ? `归档+${killedExps.length}已探索分支` : (hiddenLegacyCnt ? `含${hiddenLegacyCnt}旧阶段历史` : "人生轨迹+总结"));
-        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
+        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 136, ctx: 0 });
         if (archNodeId) addEdge(archNodeId, "NODE_VAULT", arch ? "archive" : "killed", "封存归档", false);
         else if (hoNodeId) addEdge(hoNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {
@@ -374,7 +380,7 @@
             subtag: `${kIdsPreview} · 展开`,
             r: 20,
             baseX: hoX,
-            baseY: bottomY + 122,
+            baseY: bottomY + 136,
             ctx: 0,
             dimmedTone: true
           });
@@ -384,7 +390,7 @@
         }
       }
 
-      return { nodes, edges, clusters, byId, width: canvasW, height: hasVault ? bottomY + 216 : bottomY + 70 };
+      return { nodes, edges, clusters, byId, width: canvasW, height: hasVault ? bottomY + 230 : bottomY + 84 };
     }
 
     function buildNetworkSVG() {
@@ -431,18 +437,22 @@
         const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
         const effCol = n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
         const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && agSt === "PAUSED_BY_USER" ? "⏸ 已挂起" : (n.kind === "agent" && isHandoffLock ? "⚠ 待70%换代" : (n.subtag || ""))));
+        const isAgentCtx = n.kind === "agent";
+        const tokLabel = isAgentCtx ? `${fmtTok(n.ctx_used)} / ${fmtTok(n.ctx_limit || 512000)} tok` : "";
+        const cardH = isAgentCtx ? 59 : (n.effort ? 44 : 38);
         return `
           <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})" ${isDimmedKilled ? 'opacity="0.62"' : ""}>
             ${(isChief || isRun) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : "0.1"}"/>` : ""}
             <circle r="${n.r + 4}" fill="none" stroke="rgba(127,160,173,0.2)" stroke-width="3.2" ${isDimmedKilled ? 'stroke-dasharray="4 3"' : ""}/>
-            ${n.kind === "agent" ? `<circle r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
+            ${isAgentCtx ? `<circle r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
             <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun ? 2.2 : 1.5}" ${isDimmedKilled ? 'stroke-dasharray="3 3"' : ""}/>
             <g transform="translate(${(-32 * sc).toFixed(1)}, ${(-32 * sc).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(n.role_id, ringCol, subCol)}</g>
             ${isRun ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
-            ${n.kind === "agent" ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>` : ""}
-            <rect x="-78" y="${n.r + 9}" width="156" height="${n.effort ? 44 : 38}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${isDimmedKilled ? "rgba(148,163,184,0.3)" : (isChief || isRun ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)")}" stroke-width="1"/>
-            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 20))}</text>
-            ${n.effort ? `<rect x="-72" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-51" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="24" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 13))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 21))}</text>`}
+            ${isAgentCtx ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>` : ""}
+            <rect x="-88" y="${n.r + 9}" width="176" height="${cardH}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${isDimmedKilled ? "rgba(148,163,184,0.3)" : (isChief || isRun ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)")}" stroke-width="1"/>
+            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 22))}</text>
+            ${n.effort ? `<rect x="-82" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-61" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="22" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 15))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 23))}</text>`}
+            ${isAgentCtx ? `<text x="0" y="${n.r + 61}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="600">${esc(tokLabel)}</text>` : ""}
           </g>`;
       }).join("");
 

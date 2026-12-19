@@ -20,6 +20,9 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{uuid.uuid4().hex[:8].upper()}"
 
 
+DEFAULT_CONTEXT_LIMIT_TOKENS = 512_000
+
+
 class RoleCategory(str, Enum):
     COMMAND = "command"          # 指挥中枢（唯一主管）
     DESIGN = "design"            # 研究设计与工程实现
@@ -68,7 +71,7 @@ class RoleSpec:
     strict_duties: list[str]
     forbidden_actions: list[str]
     system_prompt: str
-    context_limit_tokens: int = 128_000
+    context_limit_tokens: int = DEFAULT_CONTEXT_LIMIT_TOKENS
     handoff_threshold_pct: float = 70.0
 
 
@@ -195,7 +198,7 @@ class AgentInstance:
     thinking_effort: str = "high"  # 仅唯一科研主管为 xhigh，其余全部智能体为 high
     experiment_id: Optional[str] = None
     experiment_name: Optional[str] = None
-    context_limit_tokens: int = 128_000
+    context_limit_tokens: int = DEFAULT_CONTEXT_LIMIT_TOKENS
     handoff_threshold_pct: float = 70.0
     predecessor_id: Optional[str] = None
     successor_id: Optional[str] = None

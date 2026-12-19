@@ -414,7 +414,32 @@ def _summarize_tool_args(args: Any) -> str:
     return ""
 
 
-def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) -> dict[str, Any]:
+DEFAULT_CONTEXT_LIMIT_TOKENS = 512_000
+TIERED_CONTEXT_LIMIT_TOKENS = 128_000
+
+
+def resolve_context_limit_tokens(model: str = "", override: Optional[int] = None) -> int:
+    """
+    依据实测 Antigravity 平台压缩水位动态解析模型可用上下文总长：
+    - 显式传入有效正整数 override 时优先尊重；
+    - 本机 transcript.jsonl 实测 `gemini-4-hydrogen-tiered-*` / `gpt-oss-*` 压缩中位 ~100K–194K，采用 128,000；
+    - 其余 `gemini-4-neon` / `gemini-4-carbon` / `gemini-4-hydrogen` / `gemini-helium` 等实测均在 ~512K 触发平台自动压缩，
+      采用 512,000（70% 换代线 = 358,400，既能完整读多篇论文又不至于晚于平台隐式压缩才预警）。
+    """
+    if override is not None and not isinstance(override, bool):
+        try:
+            ov = int(override)
+            if ov > 0:
+                return ov
+        except (TypeError, ValueError):
+            pass
+    m = str(model or "").strip().lower()
+    if "tiered" in m or "gpt-oss" in m:
+        return TIERED_CONTEXT_LIMIT_TOKENS
+    return DEFAULT_CONTEXT_LIMIT_TOKENS
+
+
+def harvest_transcript(transcript_uri: str, context_limit_tokens: Optional[int] = None) -> dict[str, Any]:
     """
     真实解析 Antigravity 后台子会话的 transcript.jsonl，优先读取原生精确数据：
     1. 精确 API Token：直接读取最新 PLANNER_RESPONSE 的 input_tokens + cache_read_tokens + output_tokens
@@ -551,7 +576,7 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
         est_tokens = max(600, int(total_chars / 3.2))
         token_source = "char_estimate_fallback"
 
-    limit = _safe_nonneg_int(context_limit_tokens, 128000) or 128000
+    limit = resolve_context_limit_tokens(latest_model, context_limit_tokens)
     pct = round(min(100.0, (est_tokens / limit) * 100.0), 1)
     recent_tools = tool_calls[-25:]
 
@@ -561,6 +586,7 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
         "bytes": total_bytes,
         "lines": lines_count,
         "estimated_tokens": est_tokens,
+        "context_limit_tokens": limit,
         "token_source": token_source,
         "model": latest_model,
         "compaction_detected": compaction_detected,
@@ -579,7 +605,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.16_strict_stage_isolated_strictbool_trim_hardened",
+        "version": "v12.17_strict_stage_isolated_512k_ctx_visible",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -1231,7 +1257,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.16_strict_stage_isolated_strictbool_trim_hardened"
+    state["version"] = "v12.17_strict_stage_isolated_512k_ctx_visible"
     if archived_ids:
         append_log(
             state,
@@ -1322,7 +1348,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.16_strict_stage_isolated_strictbool_trim_hardened"
+    state["version"] = "v12.17_strict_stage_isolated_512k_ctx_visible"
 
     append_log(
         state,
@@ -2228,7 +2254,7 @@ def upsert_agent(
     experiment_id: str = "",
     model: str = "",
     spawned_by: str = "唯一科研主管",
-    context_limit_tokens: int = 128000,
+    context_limit_tokens: Optional[int] = None,
     handoff_id: str = "",
     allow_legacy_update: bool = False,
     allow_frozen: bool = False,
@@ -2241,7 +2267,7 @@ def upsert_agent(
     agent_id = clean_agent_id
     if isinstance(generation, bool) or int(generation) < 1:
         raise ValueError(f"INVALID_GENERATION: generation 必须为 >= 1 的整数（当前 {generation!r}）！")
-    if isinstance(context_limit_tokens, bool) or int(context_limit_tokens or 0) <= 0:
+    if context_limit_tokens is not None and (isinstance(context_limit_tokens, bool) or int(context_limit_tokens or 0) <= 0):
         raise ValueError(f"INVALID_CONTEXT_LIMIT_TOKENS: context_limit_tokens 必须大于 0（当前 {context_limit_tokens!r}）！")
     experiment_id = str(experiment_id or "").strip()
     scope_tag = str(scope_tag or "").strip()
@@ -2411,7 +2437,17 @@ def upsert_agent(
 
     eff_cid = clean_cid or (str(existing.get("conversation_id") or "").strip() if existing else "")
     eff_transcript = transcript_uri or (existing.get("transcript_uri", "") if existing else "") or resolve_transcript_path(eff_cid)
+    eff_model_hint = model or (existing.get("model", "") if existing else "") or state.get("default_model", "Gemini 4 Neon")
     harvest = harvest_transcript(eff_transcript, context_limit_tokens) if eff_transcript else None
+    eff_limit = (
+        int(context_limit_tokens)
+        if context_limit_tokens is not None
+        else (
+            int(harvest["context_limit_tokens"])
+            if (harvest and harvest.get("found") and harvest.get("model"))
+            else resolve_context_limit_tokens(eff_model_hint)
+        )
+    )
 
     if existing:
         if clean_cid:
@@ -2421,9 +2457,12 @@ def upsert_agent(
         existing["live_state"] = live_state
         if model:
             existing["model"] = model
+        if context_limit_tokens is not None or _safe_nonneg_int(existing.get("context_limit_tokens"), 0) <= 0:
+            existing["context_limit_tokens"] = eff_limit
         if harvest and harvest["found"]:
             existing["context_used_tokens"] = harvest["estimated_tokens"]
-            existing["context_pct"] = harvest["context_pct"]
+            ex_lim = _safe_nonneg_int(existing.get("context_limit_tokens"), eff_limit) or eff_limit
+            existing["context_pct"] = round(min(100.0, (harvest["estimated_tokens"] / ex_lim) * 100.0), 1)
             existing["token_source"] = harvest.get("token_source", "exact_api")
             existing["compaction_detected"] = bool(harvest.get("compaction_detected", False))
             existing["tool_calls"] = harvest["tool_calls"]
@@ -2457,7 +2496,7 @@ def upsert_agent(
         "status": "HANDOFF_REQUIRED" if init_pct >= 70.0 else "ACTIVE",
         "spawned_by": spawned_by,
         "created_at": now_ts(),
-        "context_limit_tokens": context_limit_tokens,
+        "context_limit_tokens": eff_limit,
         "context_used_tokens": harvest["estimated_tokens"] if (harvest and harvest["found"]) else 1200,
         "context_pct": init_pct,
         "handoff_threshold_pct": 70,
@@ -2646,8 +2685,10 @@ def sync_live_states(
                 tpath = ag.get("transcript_uri") or resolve_transcript_path(cid)
                 if tpath:
                     ag["transcript_uri"] = tpath
-                    hv = harvest_transcript(tpath, int(ag.get("context_limit_tokens") or 128000))
+                    ag_lim = _safe_nonneg_int(ag.get("context_limit_tokens"), 0) or resolve_context_limit_tokens(ag.get("model", ""))
+                    hv = harvest_transcript(tpath, ag_lim)
                     if hv["found"]:
+                        ag["context_limit_tokens"] = hv.get("context_limit_tokens", ag_lim)
                         ag["context_used_tokens"] = hv["estimated_tokens"]
                         ag["context_pct"] = hv["context_pct"]
                         ag["token_source"] = hv.get("token_source", "exact_api")
@@ -2697,8 +2738,10 @@ def record_agent_io(
         if auto_tp:
             ag["transcript_uri"] = auto_tp
     if ag.get("transcript_uri"):
-        hv = harvest_transcript(ag["transcript_uri"], int(ag.get("context_limit_tokens") or 128000))
+        ag_lim = _safe_nonneg_int(ag.get("context_limit_tokens"), 0) or resolve_context_limit_tokens(ag.get("model", ""))
+        hv = harvest_transcript(ag["transcript_uri"], ag_lim)
         if hv["found"]:
+            ag["context_limit_tokens"] = hv.get("context_limit_tokens", ag_lim)
             ag["context_used_tokens"] = hv["estimated_tokens"]
             ag["context_pct"] = hv["context_pct"]
             ag["token_source"] = hv.get("token_source", "exact_api")
@@ -2790,7 +2833,8 @@ def track_session_tokens(
             f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，严禁向已终止或归档节点写回 I/O 复活状态！"
         )
 
-    limit = max(1, int(ag.get("context_limit_tokens") or 128000))
+    limit = _safe_nonneg_int(ag.get("context_limit_tokens"), 0) or resolve_context_limit_tokens(ag.get("model", ""))
+    ag["context_limit_tokens"] = limit
     # 优先采收真实 transcript.jsonl 精确 API Token，杜绝在 exact_api 基础上叠加字符估算造成双重计数！
     tpath = ag.get("transcript_uri") or resolve_transcript_path(str(ag.get("conversation_id") or ""))
     hv = harvest_transcript(tpath, limit) if tpath else None
@@ -3181,7 +3225,7 @@ def complete_agent_rotation(
     state["archived_agents"].insert(0, archived)
 
     # 移除旧代、同级激活新代（所有其他同级下属节点原封不动存活！）
-    out_ctx_limit = _safe_nonneg_int(out_ag.get("context_limit_tokens"), 128000) or 128000
+    out_ctx_limit = _safe_nonneg_int(out_ag.get("context_limit_tokens"), 0) or resolve_context_limit_tokens(out_ag.get("model", ""))
     state["agents"] = [a for a in state["agents"] if a["agent_id"] != outgoing_agent_id]
     inc_ag = upsert_agent(
         state,
