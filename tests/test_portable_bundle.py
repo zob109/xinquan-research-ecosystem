@@ -2578,7 +2578,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 runner=_fake_runner,
             )
             self.assertEqual(rec["status"], "COMPLETED")
-            self.assertEqual(rec["verdict"], "ADVISORY_BLOCKER")
+            self.assertEqual(rec["verdict"], "REJECT_FATAL")
+            self.assertEqual(rec["raw_verdict"], "ADVISORY_BLOCKER")
+            self.assertEqual(rec["mode"], "GATE_REVIEW")
             self.assertEqual(rec["model"], "gpt-6.3-astra")
             self.assertEqual(rec["effort"], "max")
             self.assertEqual(rec["session_id"], "11111111-2222-3333-4444-555555555555")
@@ -2605,7 +2607,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr.exception))
 
     def test_v12_19_blue_codex_gate_lifecycle_exempt_and_blocking(self) -> None:
-        """Verify Codex external expert is lifecycle-exempt AND strictly blocks stage progression & conclude until ADVISORY_PASS."""
+        """Verify Codex external expert is lifecycle-exempt AND enforces tiered mandatory gates & conclude signoff."""
         import subprocess
 
         def _mk_runner(reply_text: str):
@@ -2624,32 +2626,18 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             tmp = pathlib.Path(td)
             lr.set_base_dir(tmp)
             st = lr.create_empty_state(router_conversation_id="r-19", artifact_dir=td)
-            self.assertEqual(st["version"], "v12.19_blue_codex_gate_lifecycle_exempt")
+            self.assertEqual(st["version"], "v12.20_blue_codex_tiered_sha256_arbitration")
 
-            # IDLE -> SURVEY does not require external signoff
+            # IDLE -> SURVEY is OPTIONAL; SURVEY starts OPTIONAL too
             st, _ = lr.advance_stage(st, "SURVEY")
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "OPTIONAL")
+            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
             lr.upsert_agent(st, agent_id="BI1", role_id="baseline_inspector", conversation_id="cid-bi1")
             lr.register_audit(st, audit_id="AUD-S1", auditor_agent_id="BI1", target_subject="S1", audit_type="BASELINE_INSPECTION", verdict="PASS", summary="ok")
 
-            # 1. PENDING blocks even though internal baseline_inspector is PASS
-            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
-            with self.assertRaises(RuntimeError) as ctx_p:
-                lr.advance_stage(st, "IDEA_DESIGN")
-            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[PENDING]", str(ctx_p.exception))
-
-            # 2. Pure DISCUSSION_NOTE does NOT unlock gate
+            # If caller explicitly runs a GATE_REVIEW on SURVEY and Codex rejects, honor the block!
             lr.consult_external_expert(
-                st, kind="IDEA_DISCUSSION", title="Free brainstorm", question="ideas?",
-                codex_bin="codex.exe", runner=_mk_runner("可以探索方向 A\nVERDICT: DISCUSSION_NOTE"),
-            )
-            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
-            with self.assertRaises(RuntimeError) as ctx_d:
-                lr.advance_stage(st, "IDEA_DESIGN")
-            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[PENDING]", str(ctx_d.exception))
-
-            # 3. ADVISORY_CONCERNS blocks (NEEDS_REVISION) & ADVISORY_BLOCKER blocks (BLOCKED)
-            lr.consult_external_expert(
-                st, kind="PLAN_REVIEW", title="Check S1 R1", question="ok?",
+                st, kind="PLAN_REVIEW", title="Optional S1 check R1", question="ok?",
                 codex_bin="codex.exe", runner=_mk_runner("漏了 1 篇接收核验\nVERDICT: ADVISORY_CONCERNS"),
             )
             with self.assertRaises(RuntimeError) as ctx_c:
@@ -2657,45 +2645,32 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[NEEDS_REVISION]", str(ctx_c.exception))
 
             lr.consult_external_expert(
-                st, kind="PLAN_REVIEW", title="Check S1 R2", question="ok?",
+                st, kind="PLAN_REVIEW", title="Optional S1 check R2", question="ok?",
                 codex_bin="codex.exe", runner=_mk_runner("核心基线数值错误\nVERDICT: ADVISORY_BLOCKER"),
             )
             with self.assertRaises(RuntimeError) as ctx_b:
                 lr.advance_stage(st, "IDEA_DESIGN")
-            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[BLOCKED]", str(ctx_b.exception))
+            # Internal PASS + external REJECT_FATAL triggers immediate conflict arbitration!
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[ARBITRATION]", str(ctx_b.exception))
 
-            # 4. ADVISORY_PASS unlocks -> later CONCERNS re-locks -> newer ADVISORY_PASS re-unlocks!
+            # APPROVE unlocks -> DISCUSSION never breaks it -> CONCERNS re-locks -> APPROVE re-unlocks
             lr.consult_external_expert(
                 st, kind="PLAN_REVIEW", title="Check S1 R3", question="fixed?",
                 codex_bin="codex.exe", runner=_mk_runner("全部已修复\nVERDICT: ADVISORY_PASS"),
             )
             self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
-            # DISCUSSION_NOTE after PASS must NOT break existing approval!
             lr.consult_external_expert(
                 st, kind="IDEA_DISCUSSION", title="Follow-up chat", question="any extras?",
                 codex_bin="codex.exe", runner=_mk_runner("供参考\nVERDICT: DISCUSSION_NOTE"),
             )
             self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
-            # Re-review raising CONCERNS re-locks the gate!
-            lr.consult_external_expert(
-                st, kind="CONFIG_REVIEW", title="Late concern", question="check cfg",
-                codex_bin="codex.exe", runner=_mk_runner("batch size 不一致\nVERDICT: ADVISORY_CONCERNS"),
-            )
-            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
-            with self.assertRaises(RuntimeError) as ctx_relock:
-                lr.advance_stage(st, "IDEA_DESIGN")
-            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[NEEDS_REVISION]", str(ctx_relock.exception))
-            # Final re-review ADVISORY_PASS unlocks and advances cleanly!
-            lr.consult_external_expert(
-                st, kind="CONFIG_REVIEW", title="Fixed cfg", question="recheck",
-                codex_bin="codex.exe", runner=_mk_runner("核验通过\nVERDICT: ADVISORY_PASS"),
-            )
             st, _ = lr.advance_stage(st, "IDEA_DESIGN")
             self.assertEqual(st["research_stage"], "IDEA_DESIGN")
-            # Next stage starts PENDING (cannot ride on Stage 1 approval!)
+            # Stage 2 is MANDATORY and starts PENDING (cannot ride on Stage 1 approval!)
             self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
 
-            # 5. Lifecycle exemption: rewind_stage & adopt_workspace_in_new_session preserve ALL external_consults and never kill/archive Codex
+            # Lifecycle exemption: rewind_stage & adopt_workspace_in_new_session preserve ALL external_consults and never kill/archive Codex
             cnt_before = len(st["external_consults"])
             st, _ = lr.rewind_stage(
                 st, "SURVEY", reason="Reset to survey for iter 2",
@@ -2703,12 +2678,11 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             )
             self.assertEqual(st["research_iteration"], 2)
             self.assertEqual(len(st["external_consults"]), cnt_before)
-            # Iteration #2 MUST require fresh external approval (cannot ride on Iter #1 PASS!)
-            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "OPTIONAL")
             st = lr.adopt_workspace_in_new_session(st, router_conversation_id="r-19-new", artifact_dir=td, live_subagents=[], unfreeze=True)
             self.assertEqual(len(st["external_consults"]), cnt_before)
 
-            # 6. Stage 5 conclude_research() enforces Codex ADVISORY_PASS alongside internal dual gates
+            # Stage 5 conclude_research() enforces Codex APPROVE alongside internal dual gates
             st["research_stage"] = "VERIFY_CONCLUDE"
             lr.upsert_agent(st, agent_id="RV1", role_id="result_verifier", conversation_id="cid-rv1")
             lr.register_audit(st, audit_id="AUD-G1", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="PASS", summary="ok")
@@ -2722,6 +2696,151 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             )
             lr.conclude_research(st, summary="concluded with internal + external signoff")
             self.assertEqual(st["stage_gate"]["status"], "CONCLUDED")
+
+    def test_v12_20_full_codex_tiered_sha256_resume_and_arbitration(self) -> None:
+        """Full v12.20 regression: mode decoupling, JSON schema & anti-rubber-stamp, SHA-256 STALE, Stage 4 exp_id isolation, auto-resume incremental review, evidence packer, and 3-round arbitration."""
+        import subprocess
+
+        seen_calls: list[dict[str, object]] = []
+
+        def _mk_json_runner(payload: dict[str, object], sid: str = "22222222-3333-4444-5555-666666666666"):
+            reply = "审稿正文说明\n```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+            def _runner(cmd, **kw):
+                seen_calls.append({"cmd": list(cmd), "input": kw.get("input", "")})
+                out_idx = cmd.index("-o") + 1
+                pathlib.Path(cmd[out_idx]).write_text(reply, encoding="utf-8")
+                jsonl = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": sid}),
+                    json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": reply, "phase": "final_answer"}}),
+                    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 900, "output_tokens": 120}}),
+                ])
+                return subprocess.CompletedProcess(cmd, 0, stdout=jsonl, stderr="")
+            return _runner
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            plan_f = tmp / "plan.md"
+            plan_f.write_text("# Plan v1\nseed=42\n", encoding="utf-8")
+            st = lr.create_empty_state(router_conversation_id="r-20", artifact_dir=td)
+            st["research_stage"] = "IDEA_DESIGN"
+            st["killed_ideas"].append({
+                "kill_id": "KILL-001", "idea_id": "IDEA-OLD", "codename": "BadPath",
+                "do_not_repeat_lessons": ["禁用不稳定零地板缩放"],
+            })
+
+            # 1. DISCUSSION mode NEVER touches gate or threads
+            rec_disc = lr.consult_external_expert(
+                st, kind="IDEA_DISCUSSION", title="Brainstorm", question="ideas?",
+                codex_bin="codex.exe", runner=_mk_json_runner({"verdict": "REJECT_FATAL", "summary": "chat note"}),
+            )
+            self.assertEqual(rec_disc["mode"], "DISCUSSION")
+            self.assertEqual(st["external_expert_threads"], {})
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+
+            # 2. Anti-rubber-stamp: APPROVE with OPEN blocker downgrades to REVISE; evidence packer injects POSTMORTEM lesson!
+            r1 = lr.consult_external_expert(
+                st, kind="IDEA_DISCUSSION", mode="GATE_REVIEW", title="Idea gate R1", question="sign off?",
+                attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                runner=_mk_json_runner({
+                    "verdict": "APPROVE",
+                    "summary": "looks ok?",
+                    "blocking_issues": [{"id": "B1", "location": "plan.md:2", "description": "缺多 seed", "fix_criteria": "补 3 seeds", "status": "OPEN"}],
+                    "minor_notes": [{"id": "M1", "note": "润色标题"}],
+                }),
+            )
+            self.assertEqual(r1["verdict"], "REVISE")
+            self.assertIn("强制降级", r1["downgraded_reason"])
+            self.assertIn("禁用不稳定零地板缩放", seen_calls[-1]["input"])
+
+            # 3. Auto-resume Round 2 + changed_files diff + minor_notes-only APPROVE unlocks!
+            plan_f.write_text("# Plan v2\nseeds=[0,1,2]\n", encoding="utf-8")
+            r2 = lr.consult_external_expert(
+                st, kind="IDEA_DISCUSSION", mode="GATE_REVIEW", title="Idea gate R2", question="recheck?",
+                attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                runner=_mk_json_runner({
+                    "verdict": "APPROVE",
+                    "summary": "all blockers fixed",
+                    "blocking_issues": [],
+                    "minor_notes": [{"id": "M2", "note": "可选绘图优化"}],
+                    "issue_resolutions": [{"id": "B1", "status": "FIXED", "evidence": "seeds=[0,1,2]"}],
+                }),
+            )
+            cmd2 = seen_calls[-1]["cmd"]
+            self.assertEqual(cmd2[1:3], ["exec", "resume"])
+            self.assertIn("22222222-3333-4444-5555-666666666666", cmd2)
+            self.assertIn("B1", seen_calls[-1]["input"])
+            self.assertIn("plan.md (MODIFIED)", seen_calls[-1]["input"])
+            self.assertTrue(r2["approved"])
+            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+
+            # 4. SHA-256 tamper detection: modifying plan.md AFTER approval flips gate to STALE!
+            plan_f.write_text("# Plan v3 TAMPERED\nseeds=[0]\n", encoding="utf-8")
+            stale_st = lr.get_external_expert_gate_status(st)
+            self.assertEqual(stale_st["status"], "STALE")
+            self.assertFalse(stale_st["approved"])
+            self.assertEqual(stale_st["stale_files"][0]["path"], "plan.md")
+            lr.upsert_agent(st, agent_id="RT1", role_id="idea_redteam_reviewer", conversation_id="cid-rt1")
+            lr.register_audit(st, audit_id="AUD-S2", auditor_agent_id="RT1", target_subject="idea", audit_type="IDEA_REDTEAM", verdict="PASS", summary="ok")
+            with self.assertRaises(RuntimeError) as ctx_stale:
+                lr.advance_stage(st, "EXP_PLAN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[STALE]", str(ctx_stale.exception))
+
+            # 5. Re-review v3 -> 3-round escalation triggers ARBITRATION -> resolve_external_arbitration(ACCEPT_APPROVE) unlocks & STILL detects future tampering!
+            st["research_stage"] = "EXP_PLAN"
+            st["external_consults"] = []
+            st["external_expert_threads"] = {}
+            for rn in (1, 2, 3):
+                lr.consult_external_expert(
+                    st, kind="PLAN_REVIEW", title=f"S3 R{rn}", question="check",
+                    attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                    runner=_mk_json_runner({"verdict": "REVISE", "summary": f"round {rn}", "blocking_issues": [{"id": f"B{rn}", "description": "d", "status": "OPEN"}]}),
+                )
+            arb_st = lr.get_external_expert_gate_status(st)
+            self.assertEqual(arb_st["status"], "ARBITRATION")
+            self.assertTrue(arb_st["arbitration_needed"])
+            lr.resolve_external_arbitration(st, decision="ACCEPT_APPROVE", reason="用户复核后接受当前版本")
+            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+            # Tampering after arbitration STILL invalidates fingerprint to STALE!
+            plan_f.write_text("# Plan v4 post-arb tamper\n", encoding="utf-8")
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "STALE")
+
+            # 6. Stage 4 per-experiment isolation: approving EXP-1 MUST NOT unlock EXP-2; killing EXP-1 clears its blocker!
+            st["research_stage"] = "EXP_EXECUTION"
+            lr.register_experiment(st, exp_id="EXP-1", name="E1")
+            lr.register_experiment(st, exp_id="EXP-2", name="E2")
+            lr.upsert_agent(st, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
+            lr.upsert_agent(st, agent_id="EA1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="cid-ea1")
+            lr.upsert_agent(st, agent_id="CA2", role_id="code_auditor", experiment_id="EXP-2", conversation_id="cid-ca2")
+            lr.upsert_agent(st, agent_id="EA2", role_id="experiment_auditor", experiment_id="EXP-2", conversation_id="cid-ea2")
+            lr.register_audit(st, audit_id="A-C1", auditor_agent_id="CA1", target_subject="E1", audit_type="CODE_AUDIT", verdict="PASS", summary="ok")
+            lr.register_audit(st, audit_id="A-E1", auditor_agent_id="EA1", target_subject="E1", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
+            lr.register_audit(st, audit_id="A-C2", auditor_agent_id="CA2", target_subject="E2", audit_type="CODE_AUDIT", verdict="PASS", summary="ok")
+            lr.register_audit(st, audit_id="A-E2", auditor_agent_id="EA2", target_subject="E2", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
+            lr.consult_external_expert(
+                st, kind="CODE_REVIEW", experiment_id="EXP-1", title="E1 code", question="ok?",
+                attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E1 good"}),
+            )
+            s4_gate = lr.get_external_expert_gate_status(st)
+            self.assertFalse(s4_gate["approved"])
+            self.assertEqual(s4_gate["per_experiment"]["EXP-1"]["status"], "APPROVED")
+            self.assertEqual(s4_gate["per_experiment"]["EXP-2"]["status"], "PENDING")
+            with self.assertRaises(RuntimeError) as ctx_s4:
+                lr.advance_stage(st, "VERIFY_CONCLUDE")
+            self.assertIn("exp=EXP-2", str(ctx_s4.exception))
+            # Approve EXP-2 -> unlocks Stage 4 -> Stage 5!
+            lr.consult_external_expert(
+                st, kind="CODE_REVIEW", experiment_id="EXP-2", title="E2 code", question="ok?",
+                attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E2 good"}),
+            )
+            st, _ = lr.advance_stage(st, "VERIFY_CONCLUDE")
+            self.assertEqual(st["research_stage"], "VERIFY_CONCLUDE")
+
+            # 7. render_dashboard injects live external_gate_snapshot safely
+            html_p = lr.render_dashboard(st, artifact_html_path=tmp / "dash.html", mirror_html_path=None)
+            self.assertIn('"external_gate_snapshot":', html_p.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

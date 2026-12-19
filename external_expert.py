@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """
-心泉科研生态系统 — 外援专家（本地 Codex CLI · gpt-6.3-astra / max）只读独立审稿闸门引擎。
+心泉科研生态系统 v12.20 — 外援专家（本地 Codex CLI · gpt-6.3-astra / max）只读独立审稿闸门引擎。
 
-核心定位：
-1. 独立外援专家节点（实验方案审核 / 代码审核 / 实验参数配置审核 / Idea 讨论 / 自定义会诊），**不参与 70% 生命周期换代、退场或阶段回退回收**；
-2. 强制 `-s read-only` 只读沙箱与 `shell=False` 列表参数调用，绝不篡改工作区；与内部 15 角色审查官并列组成**双独立放行闸门**（未获 `ADVISORY_PASS` 认可前阻断阶段推进，须按意见整改重审！）；
-3. 零硬编码本机用户名：按 `explicit > XINQUAN_CODEX_BIN > PATH > ~/.codex/config.toml(CODEX_CLI_PATH) > 本地 Codex App 安装目录` 自动探测 `codex`；
-4. 支持多轮续聊（`resume_session_id` 走 `codex exec resume`），并将完整会诊报告原子落盘为 `.md` + `.json`。
+核心能力：
+1. 双模式彻底解耦：
+   - `GATE_REVIEW`（正式送审）：绑定 `(stage, iteration, experiment_id, file_sha256)`，强制三档结构化 JSON 裁定
+     （`APPROVE` / `REVISE` / `REJECT_FATAL` + `blocking_issues[]` / `minor_notes[]` / `issue_resolutions[]`）；
+   - `DISCUSSION`（自由讨论）：纯只读头脑风暴沙箱，永远不触碰或阻塞阶段闸门；
+2. 防偷改指纹：`compute_file_hashes()` 与 `detect_stale_files()` 实时校验附件 SHA-256，任意文件改动或删除即判 `STALE`；
+3. 防橡皮图章：即使回复写了 `APPROVE`，只要存在未闭环 `OPEN` blocker 或 `STILL_OPEN` 核销项即自动降级为 `REVISE`；
+4. 严格只读 `-s read-only` + `shell=False` + 敏感凭据拦截 + 零硬编码本机用户名自动探测 `codex` + 多轮自动续聊。
 """
 from __future__ import annotations
 
@@ -28,8 +31,36 @@ from typing import Any, Callable, Optional
 DEFAULT_CODEX_MODEL = "gpt-6.3-astra"
 DEFAULT_CODEX_EFFORT = "max"
 ALLOWED_CONSULT_KINDS = ("PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW", "IDEA_DISCUSSION", "CUSTOM")
+ALLOWED_CONSULT_MODES = ("GATE_REVIEW", "DISCUSSION")
 ALLOWED_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
-ALLOWED_EXPERT_VERDICTS = ("ADVISORY_PASS", "ADVISORY_CONCERNS", "ADVISORY_BLOCKER", "DISCUSSION_NOTE", "ERROR")
+ALLOWED_EXPERT_VERDICTS = (
+    "APPROVE",
+    "REVISE",
+    "REJECT_FATAL",
+    "ARBITRATION_APPROVED",
+    "DISCUSSION_NOTE",
+    "ERROR",
+    # Legacy v12.18/v12.19 aliases (still accepted when parsing historical replies)
+    "ADVISORY_PASS",
+    "ADVISORY_CONCERNS",
+    "ADVISORY_BLOCKER",
+)
+VERDICT_CANONICAL_MAP = {
+    "APPROVE": "APPROVE",
+    "ADVISORY_PASS": "APPROVE",
+    "PASS": "APPROVE",
+    "REVISE": "REVISE",
+    "ADVISORY_CONCERNS": "REVISE",
+    "CONCERNS": "REVISE",
+    "REJECT_FATAL": "REJECT_FATAL",
+    "ADVISORY_BLOCKER": "REJECT_FATAL",
+    "BLOCKER": "REJECT_FATAL",
+    "VETO_BLOCKER": "REJECT_FATAL",
+    "ARBITRATION_APPROVED": "ARBITRATION_APPROVED",
+    "DISCUSSION_NOTE": "DISCUSSION_NOTE",
+    "ERROR": "ERROR",
+}
+_GATE_DEFAULT_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
     r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|id_rsa|id_ed25519|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
@@ -40,38 +71,62 @@ _MAX_TOTAL_ATTACH_BYTES = 360_000
 
 _KIND_GUIDANCE = {
     "PLAN_REVIEW": (
-        "你是独立顶会级实验方案审稿外援（只读审核，严禁修改任何文件；你的裁定直接决定是否放行下一阶段）。请重点核查：\n"
+        "你是独立顶会级实验方案审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
         "1. 假设与实验矩阵是否严格单变量、是否存在稻草人基线或超参预算不公平；\n"
         "2. VRAM / FLOPs / MFU / 卡时 / 磁盘预算与快验止损里程碑（Kill Criteria）是否自洽可证伪；\n"
-        "3. 多 seed 统计功效、评测口径与潜在泄漏隐患。\n"
-        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS（认可放行）或 VERDICT: ADVISORY_CONCERNS（须修改重审）或 VERDICT: ADVISORY_BLOCKER（致命打回）。"
+        "3. 多 seed 统计功效、评测口径与潜在泄漏隐患。"
     ),
     "CODE_REVIEW": (
-        "你是独立顶会级科研代码审稿外援（只读审核，严禁修改任何文件；你的裁定直接决定是否放行下一阶段）。请重点核查：\n"
+        "你是独立顶会级科研代码审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
         "1. 数学公式/算法实现一致性、数值稳定性（FP16/BF16 溢出、除零、缩放地板、NaN 风险）；\n"
         "2. 训练/评测隔离、RNG 种子可控性、数据泄漏、边界条件与静默默认值回退；\n"
-        "3. 性能瓶颈、内存泄漏与可复现性缺陷（每条发现尽量附 `path:line` 与复现/修复建议）。\n"
-        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS（认可放行）或 VERDICT: ADVISORY_CONCERNS（须修改重审）或 VERDICT: ADVISORY_BLOCKER（致命打回）。"
+        "3. 性能瓶颈、内存泄漏与可复现性缺陷（每条发现尽量附 `path:line` 与复现/修复建议）。"
     ),
     "CONFIG_REVIEW": (
-        "你是独立实验参数配置审稿外援（只读审核，严禁修改任何文件；你的裁定直接决定是否放行下一阶段）。请重点核查：\n"
+        "你是独立实验参数配置审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
         "1. 学习率/批大小/warmup/权重衰减/精度/梯度裁剪/步数/token 预算是否匹配底座规模与论文口径；\n"
         "2. 对照组与实验组配置 diff 是否存在隐性不公平、调度混杂或漏改参数；\n"
-        "3. 硬件拓扑、并发度、检查点频率与评测脚本配置风险。\n"
-        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS（认可放行）或 VERDICT: ADVISORY_CONCERNS（须修改重审）或 VERDICT: ADVISORY_BLOCKER（致命打回）。"
+        "3. 硬件拓扑、并发度、检查点频率与评测脚本配置风险。"
     ),
     "IDEA_DISCUSSION": (
         "你是独立顶会级科研合作讨论外援（只读顾问，严禁修改任何文件）。请：\n"
         "1. 直击核心创新点与最致命反例/撞车风险，不阿谀奉承、不使用模糊吹捧词；\n"
         "2. 提出可证伪的最小验证实验与清晰的 Kill Criteria；\n"
-        "3. 若思路存在根本缺陷，直接指出并给出可行的重构方向。\n"
-        "请在文末独立一行输出：若为自由讨论写 VERDICT: DISCUSSION_NOTE；若为阶段放行评审则写 VERDICT: ADVISORY_PASS（认可放行）/ VERDICT: ADVISORY_CONCERNS（须修改重审）/ VERDICT: ADVISORY_BLOCKER（致命打回）。"
+        "3. 若思路存在根本缺陷，直接指出并给出可行的重构方向。"
     ),
     "CUSTOM": (
-        "你是独立科研顾问外援（只读模式，严禁修改任何文件）。请严谨、直接、基于证据回答下列问题，避免模糊措辞。\n"
-        "请在文末独立一行输出：VERDICT: DISCUSSION_NOTE（若为阶段放行审核必须输出 ADVISORY_PASS / ADVISORY_CONCERNS / ADVISORY_BLOCKER）。"
+        "你是独立科研顾问外援（只读模式，严禁修改任何文件）。请严谨、直接、基于证据回答下列问题，避免模糊措辞。"
     ),
 }
+
+_GATE_JSON_CONTRACT = (
+    "## 强制输出裁定格式（GATE_REVIEW 模式，直接决定是否放行下一阶段）\n"
+    "请区分 **致命必改问题（`blocking_issues`，未清零禁止放行）** 与 **非阻塞改进建议（`minor_notes`，允许带建议放行）**，"
+    "绝不要因为命名/注释等小建议打回。\n"
+    "请在回复**最末尾**严格附一个 ```json 代码块：\n"
+    "```json\n"
+    "{\n"
+    '  "verdict": "APPROVE | REVISE | REJECT_FATAL",\n'
+    '  "summary": "一句直击核心的结论",\n'
+    '  "blocking_issues": [\n'
+    '    {"id": "B1", "severity": "BLOCKER", "location": "path:line", "description": "问题与证据", "fix_criteria": "可验收的修复标准", "status": "OPEN"}\n'
+    "  ],\n"
+    '  "minor_notes": [\n'
+    '    {"id": "M1", "location": "path:line", "note": "可选建议（不阻断推进）"}\n'
+    "  ],\n"
+    '  "issue_resolutions": [\n'
+    '    {"id": "B1", "status": "FIXED | STILL_OPEN", "evidence": "核销依据"}\n'
+    "  ]\n"
+    "}\n"
+    "```\n"
+    "裁定含义：`APPROVE`=认可放行（无未闭环 blocker，可含 minor_notes）；`REVISE`=须修复 blocking_issues 并重审；"
+    "`REJECT_FATAL`=方向/方法存在根本硬伤，建议终止分支或阶段回退。"
+)
+
+_DISCUSSION_CONTRACT = (
+    "## 输出说明（DISCUSSION 自由讨论模式 · 不触碰阶段放行闸门）\n"
+    "请在回复末尾独立一行输出：`VERDICT: DISCUSSION_NOTE`（若仅发现供参考的重大风险也可在正文中直言）。"
+)
 
 
 def _now_ts() -> str:
@@ -96,6 +151,21 @@ def _atomic_write_text(path: Path, text: str) -> None:
             except Exception:
                 pass
         raise
+
+
+def resolve_consult_mode(kind: str, mode: str = "") -> str:
+    clean_k = str(kind or "").strip().upper()
+    clean_m = str(mode or "").strip().upper()
+    if clean_m:
+        if clean_m not in ALLOWED_CONSULT_MODES:
+            raise ValueError(f"INVALID_CONSULT_MODE: 非法模式 {mode!r}，允许 {ALLOWED_CONSULT_MODES}")
+        return clean_m
+    return "GATE_REVIEW" if clean_k in _GATE_DEFAULT_KINDS else "DISCUSSION"
+
+
+def normalize_verdict(verdict: str) -> str:
+    raw = str(verdict or "").strip().upper()
+    return VERDICT_CANONICAL_MAP.get(raw, raw or "ERROR")
 
 
 def _read_codex_cli_path_from_config() -> str:
@@ -146,10 +216,19 @@ def find_codex_binary(explicit_path: str = "") -> str:
     )
 
 
-def _load_safe_attachment_excerpts(attached_files: list[str], base_dir: Optional[Path] = None) -> tuple[list[str], list[str]]:
-    blocks: list[str] = []
-    skipped: list[str] = []
-    total_used = 0
+def _canonical_file_key(resolved_path: Path, base_dir: Optional[Path]) -> str:
+    if base_dir is not None:
+        try:
+            rel = resolved_path.resolve().relative_to(base_dir.resolve())
+            return rel.as_posix()
+        except ValueError:
+            pass
+    return resolved_path.resolve().as_posix()
+
+
+def compute_file_hashes(attached_files: list[str], base_dir: Optional[Path] = None) -> dict[str, str]:
+    """计算全部非敏感、已存在附件的精确 SHA-256 指纹，用于过审后防偷改检测（STALE）。"""
+    hashes: dict[str, str] = {}
     for raw_fp in attached_files:
         fp_str = str(raw_fp or "").strip()
         if not fp_str:
@@ -157,7 +236,78 @@ def _load_safe_attachment_excerpts(attached_files: list[str], base_dir: Optional
         p = Path(fp_str)
         if not p.is_absolute() and base_dir is not None:
             p = (base_dir / p).resolve()
-        norm_posix = str(p).replace("\\", "/")
+        else:
+            p = p.resolve()
+        norm_posix = p.as_posix()
+        if _SECRET_NAME_RE.search(norm_posix):
+            continue
+        if not p.is_file() or p.name == "state.json":
+            continue
+        try:
+            digest = hashlib.sha256(p.read_bytes()).hexdigest()
+        except Exception:
+            continue
+        hashes[_canonical_file_key(p, base_dir)] = digest
+    return hashes
+
+
+def detect_stale_files(file_hashes: dict[str, str], base_dir: Optional[Path] = None) -> list[dict[str, str]]:
+    """对比当前磁盘 SHA-256 与送审时指纹，返回已修改或已删除的文件清单。"""
+    if not isinstance(file_hashes, dict) or not file_hashes:
+        return []
+    stale: list[dict[str, str]] = []
+    for key, old_sha in file_hashes.items():
+        if not isinstance(key, str) or not isinstance(old_sha, str) or not old_sha:
+            continue
+        p = Path(key)
+        if not p.is_absolute() and base_dir is not None:
+            p = (base_dir / p).resolve()
+        if not p.is_file():
+            stale.append({"path": key, "reason": "DELETED"})
+            continue
+        try:
+            new_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+        except Exception:
+            stale.append({"path": key, "reason": "UNREADABLE"})
+            continue
+        if new_sha != old_sha:
+            stale.append({"path": key, "reason": "MODIFIED"})
+    return stale
+
+
+def diff_file_hashes(prev_hashes: dict[str, str], curr_hashes: dict[str, str]) -> list[str]:
+    """返回相对上一轮送审新增、删除或内容发生变化的相对路径清单。"""
+    prev = prev_hashes if isinstance(prev_hashes, dict) else {}
+    curr = curr_hashes if isinstance(curr_hashes, dict) else {}
+    changed: list[str] = []
+    for k in sorted(set(prev) | set(curr)):
+        if k not in prev:
+            changed.append(f"{k} (ADDED)")
+        elif k not in curr:
+            changed.append(f"{k} (REMOVED)")
+        elif prev[k] != curr[k]:
+            changed.append(f"{k} (MODIFIED)")
+    return changed
+
+
+def _load_safe_attachment_excerpts(attached_files: list[str], base_dir: Optional[Path] = None) -> tuple[list[str], list[str]]:
+    blocks: list[str] = []
+    skipped: list[str] = []
+    total_used = 0
+    seen: set[str] = set()
+    for raw_fp in attached_files:
+        fp_str = str(raw_fp or "").strip()
+        if not fp_str:
+            continue
+        p = Path(fp_str)
+        if not p.is_absolute() and base_dir is not None:
+            p = (base_dir / p).resolve()
+        else:
+            p = p.resolve()
+        norm_posix = p.as_posix()
+        if norm_posix in seen:
+            continue
+        seen.add(norm_posix)
         if _SECRET_NAME_RE.search(norm_posix):
             skipped.append(f"{fp_str} (敏感凭据文件已自动拦截)")
             continue
@@ -189,26 +339,46 @@ def build_expert_prompt(
     kind: str,
     title: str,
     question: str,
+    mode: str = "",
     attached_files: Optional[list[str]] = None,
     extra_context: str = "",
     workdir: Optional[Path] = None,
+    review_round: int = 1,
+    previous_open_issues: Optional[list[dict[str, Any]]] = None,
+    changed_files: Optional[list[str]] = None,
 ) -> tuple[str, list[str]]:
     clean_kind = str(kind or "CUSTOM").strip().upper()
     if clean_kind not in ALLOWED_CONSULT_KINDS:
         raise ValueError(f"INVALID_CONSULT_KIND: 非法会诊类型 {kind!r}，允许 {ALLOWED_CONSULT_KINDS}")
+    eff_mode = resolve_consult_mode(clean_kind, mode)
     blocks, skipped = _load_safe_attachment_excerpts(list(attached_files or []), base_dir=workdir)
-    parts = [
-        f"# 外援专家会诊单：{clean_kind} — {title.strip()}",
-        _KIND_GUIDANCE[clean_kind],
-        "## 待审核 / 讨论问题",
-        question.strip(),
-    ]
+    header = (
+        f"# 外援专家正式审稿闸门（第 {max(1, int(review_round or 1))} 轮）：{clean_kind} — {title.strip()}"
+        if eff_mode == "GATE_REVIEW"
+        else f"# 外援专家自由讨论（DISCUSSION 沙箱）：{clean_kind} — {title.strip()}"
+    )
+    parts = [header, _KIND_GUIDANCE[clean_kind]]
+    if eff_mode == "GATE_REVIEW" and int(review_round or 1) >= 2:
+        inc_lines = ["## 本轮为增量复审（请收敛核销，避免重新发散挑无关旧问题）"]
+        if previous_open_issues:
+            inc_lines.append("请逐条核销上一轮未闭环的 `blocking_issues`，并在 `issue_resolutions` 中给出 `FIXED` 或 `STILL_OPEN`：")
+            for bi in previous_open_issues:
+                if isinstance(bi, dict):
+                    inc_lines.append(
+                        f"- **{bi.get('id', 'B?')}** [{bi.get('location', '')}] {bi.get('description', '')} "
+                        f"（验收：{bi.get('fix_criteria', '')}）"
+                    )
+        if changed_files:
+            inc_lines.append("本轮相对上一轮指纹变化的文件：" + ", ".join(changed_files))
+        parts.append("\n".join(inc_lines))
+    parts.extend(["## 待审核 / 讨论问题", question.strip()])
     if str(extra_context or "").strip():
-        parts.extend(["## 补充背景 / 实验口径", str(extra_context).strip()])
+        parts.extend(["## 自动打包证据 / 背景口径", str(extra_context).strip()])
     if blocks:
         parts.extend(["## 已内联参考材料（仅只读核阅）", *blocks])
     if skipped:
         parts.append("## 跳过的附件\n" + "\n".join(f"- {s}" for s in skipped))
+    parts.append(_GATE_JSON_CONTRACT if eff_mode == "GATE_REVIEW" else _DISCUSSION_CONTRACT)
     parts.append("请用简洁、严谨、可直接落地的中文输出（代码路径与标识保持原文）。")
     return "\n\n".join(parts), skipped
 
@@ -258,9 +428,10 @@ def parse_codex_jsonl(stdout: str) -> dict[str, Any]:
 
 
 def infer_advisory_verdict(kind: str, response_text: str) -> str:
+    """向后兼容 v12.18/v12.19：提取独立行 `VERDICT:` 标签（保留原始词或默认回退）。"""
     txt = str(response_text or "")
     matches = re.findall(
-        r"(?im)^\s*(?:\*\*|`)?VERDICT\s*[:：]\s*(ADVISORY_PASS|ADVISORY_CONCERNS|ADVISORY_BLOCKER|DISCUSSION_NOTE)(?:\*\*|`)?\s*$",
+        r"(?im)^\s*(?:\*\*|`)?VERDICT\s*[:：]\s*(APPROVE|REVISE|REJECT_FATAL|ADVISORY_PASS|ADVISORY_CONCERNS|ADVISORY_BLOCKER|DISCUSSION_NOTE)(?:\*\*|`)?\s*$",
         txt,
     )
     if matches:
@@ -270,10 +441,150 @@ def infer_advisory_verdict(kind: str, response_text: str) -> str:
     return "ADVISORY_CONCERNS"
 
 
+def _normalize_blocking_issues(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for i, item in enumerate(raw, 1):
+        if isinstance(item, str) and item.strip():
+            out.append({"id": f"B{i}", "severity": "BLOCKER", "location": "", "description": item.strip(), "fix_criteria": "", "status": "OPEN"})
+        elif isinstance(item, dict):
+            desc = str(item.get("description") or item.get("issue") or item.get("message") or "").strip()
+            if not desc:
+                continue
+            st = str(item.get("status") or "OPEN").strip().upper()
+            if st not in ("OPEN", "FIXED", "STILL_OPEN"):
+                st = "OPEN"
+            out.append({
+                "id": str(item.get("id") or f"B{i}").strip(),
+                "severity": str(item.get("severity") or "BLOCKER").strip().upper(),
+                "location": str(item.get("location") or "").strip(),
+                "description": desc,
+                "fix_criteria": str(item.get("fix_criteria") or item.get("fix") or "").strip(),
+                "status": st,
+            })
+    return out
+
+
+def _normalize_minor_notes(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for i, item in enumerate(raw, 1):
+        if isinstance(item, str) and item.strip():
+            out.append({"id": f"M{i}", "location": "", "note": item.strip()})
+        elif isinstance(item, dict):
+            note = str(item.get("note") or item.get("description") or item.get("message") or "").strip()
+            if not note:
+                continue
+            out.append({
+                "id": str(item.get("id") or f"M{i}").strip(),
+                "location": str(item.get("location") or "").strip(),
+                "note": note,
+            })
+    return out
+
+
+def _normalize_resolutions(raw: Any) -> list[dict[str, str]]:
+    if not isinstance(raw, list):
+        return []
+    out: list[dict[str, str]] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        bid = str(item.get("id") or "").strip()
+        if not bid:
+            continue
+        st = str(item.get("status") or "STILL_OPEN").strip().upper()
+        if st not in ("FIXED", "STILL_OPEN"):
+            st = "STILL_OPEN"
+        out.append({"id": bid, "status": st, "evidence": str(item.get("evidence") or "").strip()})
+    return out
+
+
+def parse_structured_review(kind: str, mode: str, response_text: str) -> dict[str, Any]:
+    """
+    严格解析 Codex 结构化 JSON 审稿结果（兼容旧版 `VERDICT:` 纯文本回退）：
+    - `GATE_REVIEW` 下若声明 `APPROVE` 但存在未闭环 `OPEN` blocker 或 `STILL_OPEN` 核销项，强制降级为 `REVISE`！
+    - `DISCUSSION` 下默认返回 `DISCUSSION_NOTE`，永不误触闸门。
+    """
+    eff_mode = resolve_consult_mode(kind, mode)
+    txt = str(response_text or "")
+    json_blocks = re.findall(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt, flags=re.IGNORECASE)
+    parsed_obj: Optional[dict[str, Any]] = None
+    for blk in reversed(json_blocks):
+        try:
+            obj = json.loads(blk)
+        except Exception:
+            continue
+        if isinstance(obj, dict) and ("verdict" in obj or "blocking_issues" in obj or "minor_notes" in obj):
+            parsed_obj = obj
+            break
+
+    blocking_issues: list[dict[str, str]] = []
+    minor_notes: list[dict[str, str]] = []
+    resolutions: list[dict[str, str]] = []
+    summary = ""
+    raw_verdict = ""
+    structured = False
+    downgraded_reason = ""
+
+    if parsed_obj is not None:
+        structured = True
+        raw_verdict = str(parsed_obj.get("verdict") or "").strip().upper()
+        summary = str(parsed_obj.get("summary") or "").strip()
+        blocking_issues = _normalize_blocking_issues(parsed_obj.get("blocking_issues"))
+        minor_notes = _normalize_minor_notes(parsed_obj.get("minor_notes"))
+        resolutions = _normalize_resolutions(parsed_obj.get("issue_resolutions"))
+    else:
+        raw_verdict = infer_advisory_verdict(kind, txt)
+
+    canonical = normalize_verdict(raw_verdict)
+    if eff_mode == "DISCUSSION":
+        if canonical not in ("DISCUSSION_NOTE", "REVISE", "REJECT_FATAL", "APPROVE"):
+            canonical = "DISCUSSION_NOTE"
+        if not parsed_obj and raw_verdict == "ADVISORY_CONCERNS" and str(kind).upper() in ("IDEA_DISCUSSION", "CUSTOM"):
+            canonical = "DISCUSSION_NOTE"
+        return {
+            "verdict": canonical,
+            "raw_verdict": raw_verdict or canonical,
+            "summary": summary or _summarize_response(txt),
+            "blocking_issues": blocking_issues,
+            "minor_notes": minor_notes,
+            "issue_resolutions": resolutions,
+            "structured_json": structured,
+            "downgraded_reason": "",
+        }
+
+    # GATE_REVIEW: fail-closed to REVISE on unknown verdict
+    if canonical not in ("APPROVE", "REVISE", "REJECT_FATAL"):
+        canonical = "REVISE"
+        downgraded_reason = f"未识别闸门裁定 {raw_verdict!r}，安全降级为 REVISE"
+
+    # Anti-rubber-stamp: APPROVE cannot coexist with OPEN / STILL_OPEN blockers!
+    open_blockers = [b["id"] for b in blocking_issues if b["status"] != "FIXED"]
+    still_open_res = [r["id"] for r in resolutions if r["status"] != "FIXED"]
+    if canonical == "APPROVE" and (open_blockers or still_open_res):
+        canonical = "REVISE"
+        ids = sorted(set(open_blockers + still_open_res))
+        downgraded_reason = f"声明 APPROVE 但仍存在未闭环 blocker {ids}，强制降级为 REVISE！"
+
+    return {
+        "verdict": canonical,
+        "raw_verdict": raw_verdict or canonical,
+        "summary": summary or _summarize_response(txt),
+        "blocking_issues": blocking_issues,
+        "minor_notes": minor_notes,
+        "issue_resolutions": resolutions,
+        "structured_json": structured,
+        "downgraded_reason": downgraded_reason,
+    }
+
+
 def _summarize_response(text: str, max_chars: int = 180) -> str:
     for line in str(text or "").splitlines():
         s = line.strip().lstrip("#*- ").strip()
-        if not s or s.upper().startswith("VERDICT:"):
+        if not s or s.upper().startswith("VERDICT:") or s.startswith("```"):
             continue
         return s[:max_chars]
     return str(text or "").strip()[:max_chars]
@@ -331,6 +642,11 @@ def run_codex_consultation(
     kind: str,
     title: str,
     question: str,
+    mode: str = "",
+    experiment_id: str = "",
+    review_round: int = 1,
+    previous_open_issues: Optional[list[dict[str, Any]]] = None,
+    changed_files: Optional[list[str]] = None,
     workdir: str | Path = ".",
     attached_files: Optional[list[str]] = None,
     extra_context: str = "",
@@ -344,12 +660,13 @@ def run_codex_consultation(
     runner: Optional[Callable[..., subprocess.CompletedProcess[str]]] = None,
 ) -> dict[str, Any]:
     """
-    执行一次只读 Codex 外援专家会诊（默认 `gpt-6.3-astra` + `max` 思考强度），
-    原子落盘 `.md` + `.json` 并返回结构化会诊记录。
+    执行一次只读 Codex 外援专家调用（默认 `gpt-6.3-astra` + `max` 思考强度），
+    计算附件 SHA-256 指纹、解析结构化 JSON 裁定并原子落盘 `.md` + `.json`。
     """
     clean_kind = str(kind or "").strip().upper()
     if clean_kind not in ALLOWED_CONSULT_KINDS:
         raise ValueError(f"INVALID_CONSULT_KIND: 非法会诊类型 {kind!r}，允许 {ALLOWED_CONSULT_KINDS}")
+    eff_mode = resolve_consult_mode(clean_kind, mode)
     clean_title = str(title or "").strip()
     clean_q = str(question or "").strip()
     if not clean_title:
@@ -363,13 +680,19 @@ def run_codex_consultation(
     if not wd.is_dir():
         raise ValueError(f"INVALID_WORKDIR: 工作目录不存在：{wd}")
 
+    clean_files = [str(f).strip() for f in (attached_files or []) if str(f or "").strip()]
+    file_hashes = compute_file_hashes(clean_files, base_dir=wd)
     prompt, skipped_files = build_expert_prompt(
         kind=clean_kind,
+        mode=eff_mode,
         title=clean_title,
         question=clean_q,
-        attached_files=attached_files,
+        attached_files=clean_files,
         extra_context=extra_context,
         workdir=wd,
+        review_round=int(review_round or 1),
+        previous_open_issues=previous_open_issues,
+        changed_files=changed_files,
     )
     resolved_bin = codex_bin if (codex_bin and runner is not None) else find_codex_binary(codex_bin)
     consult_id = _mk_consult_id()
@@ -377,10 +700,17 @@ def run_codex_consultation(
 
     status = "COMPLETED"
     verdict = "ERROR"
+    raw_verdict = "ERROR"
     response_text = ""
     session_id = str(resume_session_id or "").strip()
     usage: dict[str, int] = {}
     error_msg = ""
+    blocking_issues: list[dict[str, str]] = []
+    minor_notes: list[dict[str, str]] = []
+    issue_resolutions: list[dict[str, str]] = []
+    structured_json = False
+    downgraded_reason = ""
+    summary = ""
 
     with tempfile.TemporaryDirectory() as td:
         last_msg_path = Path(td) / "last_message.txt"
@@ -414,22 +744,36 @@ def run_codex_consultation(
             if proc.returncode != 0:
                 status = "FAILED"
                 verdict = "ERROR"
+                raw_verdict = "ERROR"
                 err_tail = "; ".join(parsed["errors"]) or (proc.stderr or "").strip()[:400]
                 error_msg = f"CODEX_EXIT_{proc.returncode}: {err_tail}"
+                summary = error_msg
             elif not response_text:
                 status = "FAILED"
                 verdict = "ERROR"
+                raw_verdict = "ERROR"
                 error_msg = "CODEX_EMPTY_RESPONSE: Codex 未返回有效回复正文"
+                summary = error_msg
             else:
-                verdict = infer_advisory_verdict(clean_kind, response_text)
+                sr = parse_structured_review(clean_kind, eff_mode, response_text)
+                verdict = sr["verdict"]
+                raw_verdict = sr["raw_verdict"]
+                summary = sr["summary"]
+                blocking_issues = sr["blocking_issues"]
+                minor_notes = sr["minor_notes"]
+                issue_resolutions = sr["issue_resolutions"]
+                structured_json = sr["structured_json"]
+                downgraded_reason = sr["downgraded_reason"]
         except subprocess.TimeoutExpired:
             status = "TIMEOUT"
             verdict = "ERROR"
+            raw_verdict = "ERROR"
             error_msg = f"CODEX_TIMEOUT: 超过 {int(timeout_sec)} 秒未完成"
+            summary = error_msg
 
     duration_sec = round(time.monotonic() - t0, 2)
-    clean_files = [str(f).strip() for f in (attached_files or []) if str(f or "").strip()]
-    summary = error_msg if status != "COMPLETED" else _summarize_response(response_text)
+    is_gate = eff_mode == "GATE_REVIEW"
+    approved = bool(is_gate and status == "COMPLETED" and verdict == "APPROVE")
 
     record: dict[str, Any] = {
         "consult_id": consult_id,
@@ -438,22 +782,33 @@ def run_codex_consultation(
         "model": str(model).strip(),
         "effort": str(effort).strip().lower(),
         "sandbox": "read-only",
-        "advisory_only": False,
-        "gate_enforced": True,
+        "mode": eff_mode,
+        "advisory_only": not is_gate,
+        "gate_enforced": is_gate,
         "lifecycle_exempt": True,
-        "approved": bool(status == "COMPLETED" and verdict == "ADVISORY_PASS"),
+        "approved": approved,
         "kind": clean_kind,
+        "experiment_id": str(experiment_id or "").strip(),
+        "review_round": max(1, int(review_round or 1)),
         "title": clean_title,
         "requested_by": str(requested_by or "唯一科研主管"),
         "workdir": str(wd),
         "attached_files": clean_files,
+        "file_hashes": file_hashes,
         "skipped_files": skipped_files,
+        "changed_files": list(changed_files or []),
         "prompt": clean_q,
         "full_prompt_bytes": len(prompt.encode("utf-8")),
         "resume_from_session_id": str(resume_session_id or "").strip(),
         "session_id": session_id,
         "status": status,
         "verdict": verdict,
+        "raw_verdict": raw_verdict,
+        "structured_json": structured_json,
+        "downgraded_reason": downgraded_reason,
+        "blocking_issues": blocking_issues,
+        "minor_notes": minor_notes,
+        "issue_resolutions": issue_resolutions,
         "summary": summary,
         "response_body": response_text,
         "error": error_msg,
@@ -467,19 +822,32 @@ def run_codex_consultation(
     if save_dir is not None:
         out_dir = Path(save_dir)
         out_dir.mkdir(parents=True, exist_ok=True)
-        md_p = out_dir / f"{consult_id}_{clean_kind}.md"
-        js_p = out_dir / f"{consult_id}_{clean_kind}.json"
-        md_body = "\n".join([
-            f"# [{consult_id}] 外援专家会诊：{clean_title}",
+        md_p = out_dir / f"{consult_id}_{eff_mode}_{clean_kind}.md"
+        js_p = out_dir / f"{consult_id}_{eff_mode}_{clean_kind}.json"
+        md_lines = [
+            f"# [{consult_id}] 外援专家{'正式审稿' if is_gate else '自由讨论'}：{clean_title}",
             "",
-            f"- **类型**：`{clean_kind}`（只读沙箱 · 强制外援放行闸门 · 免生命周期换代）",
+            f"- **模式 / 类型**：`{eff_mode}` / `{clean_kind}`（只读沙箱 · 免生命周期换代）",
+            f"- **轮次 / 实验组**：`R{record['review_round']}` / `{record['experiment_id'] or 'STAGE'}`",
             f"- **模型 / 思考强度**：`{record['model']}` / `{record['effort']}`",
-            f"- **裁定 / 结论**：`{verdict}`（状态 `{status}`，耗时 `{duration_sec}s`）",
+            f"- **裁定 / 状态**：`{verdict}`（原始 `{raw_verdict}`，状态 `{status}`，耗时 `{duration_sec}s`）",
             f"- **Codex Session ID**：`{session_id or 'N/A'}`",
             f"- **发起方**：{record['requested_by']}",
             f"- **工作目录**：`{wd}`",
-            f"- **参考附件**：{', '.join(clean_files) if clean_files else '无'}",
+            f"- **指纹绑定文件（{len(file_hashes)} 份）**：{', '.join(f'{k}={v[:12]}' for k, v in file_hashes.items()) if file_hashes else '无'}",
             f"- **时间**：{record['created_at']}",
+        ]
+        if downgraded_reason:
+            md_lines.append(f"- **安全降级说明**：{downgraded_reason}")
+        if blocking_issues:
+            md_lines.extend(["", "## 必改阻塞问题（blocking_issues）"])
+            for bi in blocking_issues:
+                md_lines.append(f"- **[{bi['id']} · {bi['status']}]** `{bi['location']}` {bi['description']}（验收：{bi['fix_criteria']}）")
+        if minor_notes:
+            md_lines.extend(["", "## 非阻塞建议（minor_notes）"])
+            for mn in minor_notes:
+                md_lines.append(f"- **[{mn['id']}]** `{mn['location']}` {mn['note']}")
+        md_lines.extend([
             "",
             "## 提问内容",
             clean_q,
@@ -488,7 +856,7 @@ def run_codex_consultation(
             response_text if response_text else f"（调用未完成：{error_msg}）",
             "",
         ])
-        _atomic_write_text(md_p, md_body)
+        _atomic_write_text(md_p, "\n".join(md_lines))
         record["report_md_path"] = str(md_p)
         record["report_json_path"] = str(js_p)
         _atomic_write_text(js_p, json.dumps(record, ensure_ascii=False, indent=2))
@@ -499,6 +867,8 @@ def run_codex_consultation(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Consult local Codex CLI (gpt-6.3-astra / max) as a read-only external expert.")
     parser.add_argument("--kind", default="IDEA_DISCUSSION", choices=ALLOWED_CONSULT_KINDS)
+    parser.add_argument("--mode", default="", choices=("", *ALLOWED_CONSULT_MODES))
+    parser.add_argument("--exp-id", default="")
     parser.add_argument("--title", required=True)
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--workdir", default=".")
@@ -513,6 +883,8 @@ def main() -> int:
 
     rec = run_codex_consultation(
         kind=args.kind,
+        mode=args.mode,
+        experiment_id=args.exp_id,
         title=args.title,
         question=args.prompt,
         workdir=args.workdir,

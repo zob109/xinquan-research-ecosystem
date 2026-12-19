@@ -99,7 +99,7 @@ def _safe_nonneg_int(val: Any, default: int = 0) -> int:
 
 
 def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
-    """将 state 中的轮次与 11 个顶层列表字段规整为安全容器（防御 JSON null 或畸形类型）。"""
+    """将 state 中的轮次、12 个顶层列表字段及外援线程字典规整为安全容器（防御 JSON null 或畸形类型）。"""
     if st.get("research_iteration") is None or isinstance(st.get("research_iteration"), bool):
         st["research_iteration"] = 1
     else:
@@ -107,6 +107,8 @@ def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
     for list_k in ("agents", "experiments", "papers", "audits", "external_consults", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
         if not isinstance(st.get(list_k), list):
             st[list_k] = []
+    if not isinstance(st.get("external_expert_threads"), dict):
+        st["external_expert_threads"] = {}
     return st
 
 
@@ -194,6 +196,9 @@ STAGE_AUDITOR_ROLES: dict[str, tuple[str, ...]] = {
 VALID_AUDIT_VERDICTS = {"PASS", "VETO_BLOCKER", "REJECT"}
 EXTERNAL_EXPERT_LIFECYCLE_EXEMPT = True
 EXTERNAL_GATE_REVIEW_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
+EXTERNAL_MANDATORY_STAGES = {"IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"}
+EXTERNAL_OPTIONAL_STAGES = {"IDLE", "SURVEY"}
+EXTERNAL_MAX_REVISE_ROUNDS = 3
 
 # 五阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
@@ -607,7 +612,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.19_blue_codex_gate_lifecycle_exempt",
+        "version": "v12.20_blue_codex_tiered_sha256_arbitration",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -629,6 +634,7 @@ def create_empty_state(
         "papers": [],
         "audits": [],
         "external_consults": [],
+        "external_expert_threads": {},
         "handoffs": [],
         "archived_agents": [],
         "killed_ideas": [],
@@ -1261,7 +1267,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.19_blue_codex_gate_lifecycle_exempt"
+    state["version"] = "v12.20_blue_codex_tiered_sha256_arbitration"
     if archived_ids:
         append_log(
             state,
@@ -1352,7 +1358,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.19_blue_codex_gate_lifecycle_exempt"
+    state["version"] = "v12.20_blue_codex_tiered_sha256_arbitration"
 
     append_log(
         state,
@@ -1767,77 +1773,327 @@ def register_audit(
     return rec
 
 
-def get_external_expert_gate_status(
+def _external_target_key(stage: str, iteration: int, experiment_id: str = "") -> str:
+    eid = str(experiment_id or "").strip()
+    return f"{str(stage or 'IDLE').strip()}#iter{int(iteration or 1)}#{eid or 'STAGE'}"
+
+
+def _canonical_external_verdict(verdict: str) -> str:
+    raw = str(verdict or "").strip().upper()
+    mapping = {
+        "APPROVE": "APPROVE",
+        "ADVISORY_PASS": "APPROVE",
+        "PASS": "APPROVE",
+        "REVISE": "REVISE",
+        "ADVISORY_CONCERNS": "REVISE",
+        "CONCERNS": "REVISE",
+        "REJECT_FATAL": "REJECT_FATAL",
+        "ADVISORY_BLOCKER": "REJECT_FATAL",
+        "BLOCKER": "REJECT_FATAL",
+        "ARBITRATION_APPROVED": "ARBITRATION_APPROVED",
+        "DISCUSSION_NOTE": "DISCUSSION_NOTE",
+        "ERROR": "ERROR",
+    }
+    return mapping.get(raw, raw or "ERROR")
+
+
+def _is_external_gate_record(rec: dict[str, Any]) -> bool:
+    mode = str(rec.get("mode") or "").strip().upper()
+    if mode:
+        return mode == "GATE_REVIEW"
+    # Legacy v12.18/v12.19 record without explicit mode
+    cv = _canonical_external_verdict(str(rec.get("verdict") or ""))
+    return cv in ("APPROVE", "REVISE", "REJECT_FATAL", "ARBITRATION_APPROVED") or (
+        str(rec.get("kind") or "").strip().upper() in EXTERNAL_GATE_REVIEW_KINDS
+    )
+
+
+def _internal_audit_snapshot(state: dict[str, Any], stage: str, iteration: int, experiment_id: str = "") -> str:
+    eid = str(experiment_id or "").strip()
+    vetoes = [
+        v for v in get_unresolved_stage_vetoes(state, stage, iteration=iteration)
+        if (not eid) or str(v.get("experiment_id") or "").strip() in ("", eid)
+    ]
+    if vetoes:
+        return "VETO_BLOCKER"
+    expected = STAGE_AUDITOR_ROLES.get(stage, ())
+    if not expected:
+        return "PENDING"
+    passes = [
+        a for a in state.get("audits", [])
+        if isinstance(a, dict)
+        and _infer_audit_stage(a) == stage
+        and int(a.get("iteration") or 1) == iteration
+        and a.get("verdict") == "PASS"
+        and ((not eid) or str(a.get("experiment_id") or "").strip() == eid)
+    ]
+    passed_roles = {_infer_auditor_role_id(a) for a in passes if _infer_auditor_role_id(a)}
+    if all(r in passed_roles for r in expected):
+        return "PASS"
+    return "PENDING"
+
+
+def _evaluate_single_external_target(
     state: dict[str, Any],
-    stage: Optional[str] = None,
+    target_stage: str,
+    target_iter: int,
+    exp_id: str = "",
     *,
-    iteration: Optional[int] = None,
+    check_disk_hashes: bool = True,
 ) -> dict[str, Any]:
-    """
-    判定外援专家 Codex 在指定 (stage, iteration) 的强制放行闸门状态（按 newest-first 时间序）：
-    - 仅计入绑定该 stage 与 iteration 的门禁相关会诊单：
-      kind 属于 PLAN_REVIEW / CODE_REVIEW / CONFIG_REVIEW，或显式给出 ADVISORY_PASS / ADVISORY_CONCERNS / ADVISORY_BLOCKER 裁定；
-    - 最新一条门禁裁定为 ADVISORY_PASS 且 status=='COMPLETED' 时解锁（APPROVED）；
-    - 最新一条为 ADVISORY_BLOCKER（BLOCKED）、ADVISORY_CONCERNS（NEEDS_REVISION）或失败（ERROR）时重新锁定，
-      即便先前曾 PASS 也必须按最新意见整改并重审至新一轮 ADVISORY_PASS；
-    - 纯自由讨论（IDEA_DISCUSSION/CUSTOM 且 verdict=='DISCUSSION_NOTE'）既不放行也不破坏既有认可；
-    - 外援专家常驻免生命周期迭代（不参与 70% 换代、退场归档与阶段回退回收）。
-    """
-    target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
-    target_iter = int(state.get("research_iteration") or 1) if iteration is None else int(iteration)
+    import sys
+
+    if str(BASE_DIR) not in sys.path:
+        sys.path.insert(0, str(BASE_DIR))
+    from external_expert import detect_stale_files
+
+    is_mandatory = target_stage in EXTERNAL_MANDATORY_STAGES
+    target_key = _external_target_key(target_stage, target_iter, exp_id)
     stage_recs = [
         c for c in state.get("external_consults", [])
         if isinstance(c, dict)
         and str(c.get("stage") or "").strip() == target_stage
         and int(c.get("iteration") or 1) == target_iter
+        and str(c.get("experiment_id") or "").strip() == exp_id
     ]
-    gate_recs = [
-        c for c in stage_recs
-        if str(c.get("verdict") or "").strip().upper() in ("ADVISORY_PASS", "ADVISORY_CONCERNS", "ADVISORY_BLOCKER")
-        or str(c.get("kind") or "").strip().upper() in EXTERNAL_GATE_REVIEW_KINDS
-    ]
+    gate_recs = [c for c in stage_recs if _is_external_gate_record(c)]
+    internal_st = _internal_audit_snapshot(state, target_stage, target_iter, exp_id)
+
     if not gate_recs:
+        status = "PENDING" if is_mandatory else "OPTIONAL"
         return {
             "stage": target_stage,
             "iteration": target_iter,
-            "status": "PENDING",
-            "approved": False,
+            "experiment_id": exp_id,
+            "target_key": target_key,
+            "mandatory": is_mandatory,
+            "status": status,
+            "approved": not is_mandatory,
             "latest_consult_id": "",
             "latest_verdict": "",
             "latest_kind": "",
             "latest_title": "",
             "latest_created_at": "",
+            "review_round": 0,
+            "reject_streak": 0,
+            "open_blocker_count": 0,
+            "open_blockers": [],
+            "minor_note_count": 0,
+            "stale_files": [],
+            "conflict_detected": False,
+            "arbitration_needed": False,
+            "internal_audit_status": internal_st,
             "stage_consult_count": len(stage_recs),
+            "per_experiment": {},
             "lifecycle_exempt": EXTERNAL_EXPERT_LIFECYCLE_EXEMPT,
         }
+
     latest = gate_recs[0]
-    lv = str(latest.get("verdict") or "").strip().upper()
+    cv = _canonical_external_verdict(str(latest.get("verdict") or ""))
     lst = str(latest.get("status") or "").strip().upper()
-    if lv == "ADVISORY_PASS" and lst == "COMPLETED":
-        g_status = "APPROVED"
-        approved = True
-    elif lv == "ADVISORY_BLOCKER":
+    open_blockers = [
+        b for b in (latest.get("blocking_issues") or [])
+        if isinstance(b, dict) and str(b.get("status") or "OPEN").strip().upper() != "FIXED"
+    ]
+    minor_notes = [m for m in (latest.get("minor_notes") or []) if isinstance(m, dict)]
+
+    # Count consecutive non-approved gate rounds since last APPROVE / ARBITRATION_APPROVED
+    reject_streak = 0
+    for r in gate_recs:
+        rv = _canonical_external_verdict(str(r.get("verdict") or ""))
+        if rv in ("APPROVE", "ARBITRATION_APPROVED") and str(r.get("status") or "").strip().upper() == "COMPLETED":
+            break
+        if rv in ("REVISE", "REJECT_FATAL"):
+            reject_streak += 1
+
+    # Check SHA-256 fingerprint freshness on disk (prevents editing files after approval!)
+    stale_files: list[dict[str, str]] = []
+    if check_disk_hashes and isinstance(latest.get("file_hashes"), dict) and latest["file_hashes"]:
+        hash_base = Path(latest["workdir"]) if str(latest.get("workdir") or "").strip() else BASE_DIR
+        stale_files = detect_stale_files(latest["file_hashes"], base_dir=hash_base)
+
+    conflict_detected = (
+        (internal_st == "PASS" and cv in ("REVISE", "REJECT_FATAL"))
+        or (internal_st == "VETO_BLOCKER" and cv == "APPROVE")
+    )
+    is_arb_approved = (cv == "ARBITRATION_APPROVED" and lst == "COMPLETED")
+    arbitration_needed = False
+    if not is_arb_approved and cv in ("REVISE", "REJECT_FATAL"):
+        if reject_streak >= EXTERNAL_MAX_REVISE_ROUNDS:
+            arbitration_needed = True
+        elif conflict_detected and (cv == "REJECT_FATAL" or reject_streak >= 2):
+            arbitration_needed = True
+
+    if cv in ("APPROVE", "ARBITRATION_APPROVED") and lst == "COMPLETED":
+        if stale_files:
+            g_status = "STALE"
+            approved = False
+        else:
+            g_status = "APPROVED"
+            approved = True
+    elif arbitration_needed:
+        g_status = "ARBITRATION"
+        approved = False
+    elif cv == "REJECT_FATAL":
         g_status = "BLOCKED"
         approved = False
-    elif lv == "ADVISORY_CONCERNS":
+    elif cv == "REVISE":
         g_status = "NEEDS_REVISION"
         approved = False
     else:
         g_status = "ERROR"
         approved = False
+
     return {
         "stage": target_stage,
         "iteration": target_iter,
+        "experiment_id": exp_id,
+        "target_key": target_key,
+        "mandatory": is_mandatory,
         "status": g_status,
         "approved": approved,
         "latest_consult_id": str(latest.get("consult_id") or ""),
-        "latest_verdict": lv,
+        "latest_verdict": cv,
         "latest_kind": str(latest.get("kind") or ""),
         "latest_title": str(latest.get("title") or ""),
         "latest_created_at": str(latest.get("created_at") or ""),
+        "review_round": max(1, int(latest.get("review_round") or 1)),
+        "reject_streak": reject_streak,
+        "open_blocker_count": len(open_blockers),
+        "open_blockers": open_blockers,
+        "minor_note_count": len(minor_notes),
+        "stale_files": stale_files,
+        "conflict_detected": conflict_detected,
+        "arbitration_needed": arbitration_needed,
+        "internal_audit_status": internal_st,
         "stage_consult_count": len(stage_recs),
+        "per_experiment": {},
         "lifecycle_exempt": EXTERNAL_EXPERT_LIFECYCLE_EXEMPT,
     }
+
+
+def get_external_expert_gate_status(
+    state: dict[str, Any],
+    stage: Optional[str] = None,
+    *,
+    iteration: Optional[int] = None,
+    experiment_id: str = "",
+    check_disk_hashes: bool = True,
+) -> dict[str, Any]:
+    """
+    v12.20 分级 + 靶向 + SHA-256 防偷改 + 防死锁仲裁外援放行闸门状态：
+    1. 关口分级：`IDLE`/`SURVEY` 为可选（`OPTIONAL`，未送审不阻塞；但若显式正式送审被打回仍拦截）；
+       `IDEA_DESIGN` / `EXP_PLAN` / `EXP_EXECUTION` / `VERIFY_CONCLUDE` 为必过硬锁；
+    2. 靶向隔离：阶段 4 (`EXP_EXECUTION`) 逐个核验所有存活实验组（`experiment_id`），绝不“审 A 放 B”；
+       已斩杀分支不死锁其余存活分支；
+    3. 防偷改：自动比对送审时记录的 `file_hashes` 与当前磁盘 SHA-256，任意文件改动或删除即判 `STALE` 失効待重审；
+    4. 防死锁：同一关口连续打回 `>= 3` 轮，或与内部审查官结论冲突（致命打回即升、一般修改第 2 轮升）自动置 `ARBITRATION`；
+    5. `DISCUSSION` 自由讨论模式永远不触碰闸门状态；外援常驻免生命周期换代。
+    """
+    target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
+    target_iter = int(state.get("research_iteration") or 1) if iteration is None else int(iteration)
+    clean_eid = str(experiment_id or "").strip()
+
+    if target_stage == "EXP_EXECUTION" and not clean_eid:
+        active_exps = [
+            e for e in state.get("experiments", [])
+            if isinstance(e, dict)
+            and int(e.get("iteration") or 1) == target_iter
+            and e.get("status") not in KILLED_EXPERIMENT_STATUSES
+            and str(e.get("exp_id") or "").strip()
+        ]
+        if active_exps:
+            per_exp = {
+                str(e["exp_id"]).strip(): _evaluate_single_external_target(
+                    state, target_stage, target_iter, str(e["exp_id"]).strip(), check_disk_hashes=check_disk_hashes
+                )
+                for e in active_exps
+            }
+            priority = ("ARBITRATION", "BLOCKED", "STALE", "NEEDS_REVISION", "ERROR", "PENDING", "APPROVED")
+            worst_st = "APPROVED"
+            for st_name in priority:
+                if any(v["status"] == st_name for v in per_exp.values()):
+                    worst_st = st_name
+                    break
+            worst_item = next(v for v in per_exp.values() if v["status"] == worst_st)
+            agg = dict(worst_item)
+            agg["experiment_id"] = ""
+            agg["target_key"] = _external_target_key(target_stage, target_iter, "")
+            agg["approved"] = all(v["approved"] for v in per_exp.values())
+            agg["open_blocker_count"] = sum(v["open_blocker_count"] for v in per_exp.values())
+            agg["open_blockers"] = [b for v in per_exp.values() for b in v["open_blockers"]]
+            agg["stale_files"] = [sf for v in per_exp.values() for sf in v["stale_files"]]
+            agg["conflict_detected"] = any(v["conflict_detected"] for v in per_exp.values())
+            agg["arbitration_needed"] = any(v["arbitration_needed"] for v in per_exp.values())
+            agg["per_experiment"] = per_exp
+            return agg
+
+    return _evaluate_single_external_target(
+        state, target_stage, target_iter, clean_eid, check_disk_hashes=check_disk_hashes
+    )
+
+
+def build_stage_evidence_pack(
+    state: dict[str, Any],
+    stage: str,
+    workdir: Path,
+    *,
+    experiment_id: str = "",
+) -> tuple[str, list[str]]:
+    """自动打包当前阶段必读证据摘要与安全磁盘附件（尸检报告 / 论文接收表 / 内部裁定 / git diff）。"""
+    import subprocess
+
+    curr_iter = int(state.get("research_iteration") or 1)
+    lines = [f"- 当前阶段：`{stage}`（迭代 `#{curr_iter}`，目标：`{experiment_id or 'STAGE'}`）"]
+    auto_files: list[str] = []
+
+    papers = [p for p in state.get("papers", []) if isinstance(p, dict)]
+    if stage in ("SURVEY", "IDEA_DESIGN", "VERIFY_CONCLUDE") and papers:
+        lines.append(f"- 论文实证库（共 {len(papers)} 篇，节选前 12 篇）：")
+        for p in papers[:12]:
+            lines.append(f"  - `{p.get('paper_id', '')}` [{p.get('acceptance_status', 'UNVERIFIED')}] {str(p.get('title', ''))[:90]}")
+
+    killed = [k for k in state.get("killed_ideas", []) if isinstance(k, dict)]
+    if killed and stage in ("IDEA_DESIGN", "EXP_PLAN"):
+        lines.append(f"- 历史已斩杀 Idea 避坑清单（{len(killed)} 项）：")
+        for k in killed:
+            lessons = "；".join(str(x) for x in (k.get("do_not_repeat_lessons") or [])[:4])
+            lines.append(f"  - `{k.get('kill_id', '')}` {k.get('idea_id', '')}: {lessons}")
+            vf = str(k.get("vault_file") or "").strip()
+            if vf and Path(vf).is_file():
+                auto_files.append(vf)
+
+    if stage == "EXP_EXECUTION" and experiment_id:
+        exp = next((e for e in state.get("experiments", []) if isinstance(e, dict) and e.get("exp_id") == experiment_id), None)
+        if exp:
+            lines.append(f"- 实验组：`{exp.get('exp_id')}` · {exp.get('name', '')} · milestone=`{exp.get('milestone', '')}` · status=`{exp.get('status', '')}`")
+        if (workdir / ".git").exists():
+            try:
+                dstat = subprocess.run(["git", "diff", "--stat"], cwd=str(workdir), capture_output=True, text=True, timeout=5, shell=False)
+                if dstat.returncode == 0 and dstat.stdout.strip():
+                    lines.append("```diff\n" + dstat.stdout.strip()[:4000] + "\n```")
+            except Exception:
+                pass
+
+    if stage == "VERIFY_CONCLUDE":
+        exps = [e for e in state.get("experiments", []) if isinstance(e, dict) and int(e.get("iteration") or 1) == curr_iter]
+        if exps:
+            lines.append("- 本轮实验分支：" + ", ".join(f"{e.get('exp_id')}({e.get('status')})" for e in exps))
+
+    # Attach latest internal auditor verdicts for cross-model arbitration awareness
+    int_audits = [
+        a for a in state.get("audits", [])
+        if isinstance(a, dict)
+        and _infer_audit_stage(a) == stage
+        and int(a.get("iteration") or 1) == curr_iter
+        and ((not experiment_id) or str(a.get("experiment_id") or "").strip() == experiment_id)
+    ][:6]
+    if int_audits:
+        lines.append("- 内部审查官最新裁定（仅供参考对比，请保持完全独立判断）：")
+        for a in int_audits:
+            lines.append(f"  - `{a.get('audit_id', '')}` [{a.get('verdict', '')}] {a.get('auditor_role', '')}: {str(a.get('summary', ''))[:100]}")
+
+    return "\n".join(lines), auto_files[:5]
 
 
 def advance_stage(
@@ -1930,10 +2186,14 @@ def advance_stage(
             ext_gate = get_external_expert_gate_status(state, curr_stage, iteration=curr_iter)
             if not ext_gate["approved"]:
                 cid_note = f" · {ext_gate['latest_consult_id']}" if ext_gate["latest_consult_id"] else ""
+                blocked_exps = [eid for eid, v in (ext_gate.get("per_experiment") or {}).items() if isinstance(v, dict) and not v.get("approved")]
+                exp_note = f" · exp={','.join(blocked_exps)}" if blocked_exps else (f" · exp={ext_gate['experiment_id']}" if ext_gate.get("experiment_id") else "")
+                stale_note = f"（已改动文件: {[f['path'] for f in ext_gate['stale_files']]}）" if ext_gate.get("stale_files") else ""
+                arb_note = "（已触发双审冲突/3轮熔断，请调用 resolve_external_arbitration() 由最高权限用户裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
-                    f"STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 {curr_stage}（迭代 #{curr_iter}）"
-                    f"尚未取得外援专家 Codex (gpt-6.3-astra / max) 认可（当前={ext_gate['status']}{cid_note}），"
-                    f"未获 ADVISORY_PASS 前须按外援意见整改并重审，严禁推进至 {next_stage}！"
+                    f"STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 {curr_stage}（迭代 #{curr_iter}{exp_note}）"
+                    f"尚未取得外援专家 Codex (gpt-6.3-astra / max) 有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，"
+                    f"未获 APPROVE 且指纹最新前严禁推进至 {next_stage}！"
                 )
         if (supreme_override_reason or "").strip():
             append_log(
@@ -2060,9 +2320,11 @@ def conclude_research(
             ext_gate = get_external_expert_gate_status(state, "VERIFY_CONCLUDE", iteration=curr_iter)
             if not ext_gate["approved"]:
                 cid_note = f" · {ext_gate['latest_consult_id']}" if ext_gate["latest_consult_id"] else ""
+                stale_note = f"（已改动文件: {[f['path'] for f in ext_gate['stale_files']]}）" if ext_gate.get("stale_files") else ""
+                arb_note = "（已触发双审冲突/3轮熔断，请调用 resolve_external_arbitration() 裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
                     f"STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 5 结题尚未取得外援专家 Codex "
-                    f"(gpt-6.3-astra / max) 认可（当前={ext_gate['status']}{cid_note}），未获 ADVISORY_PASS 前须整改重审，严禁结题！"
+                    f"(gpt-6.3-astra / max) 有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，未获 APPROVE 前严禁结题！"
                 )
     else:
         append_log(
@@ -3382,10 +3644,14 @@ def consult_external_expert(
     kind: str,
     title: str,
     question: str,
+    mode: str = "",
+    experiment_id: str = "",
     requested_by: str = "唯一科研主管",
     workdir: str | Path = "",
     attached_files: Optional[list[str]] = None,
     extra_context: str = "",
+    auto_pack_evidence: bool = True,
+    fresh_session: bool = False,
     model: str = "gpt-6.3-astra",
     effort: str = "max",
     resume_session_id: str = "",
@@ -3394,12 +3660,13 @@ def consult_external_expert(
     runner: Any = None,
 ) -> dict[str, Any]:
     """
-    调用本机 Codex CLI 蓝色常驻外援专家（默认 gpt-6.3-astra / max 思考强度，严格只读沙箱，免生命周期换代）：
-    1. 全局急停冻结态硬拦截（ECOSYSTEM_FROZEN）；
-    2. 结果记入 state['external_consults'] 与 deliverables/external_consults/，
-       与内部 15 角色独立审查官并列构成**强制双审放行闸门**：最新门禁裁定须为 ADVISORY_PASS 方可推进阶段/结题，
-       若为 ADVISORY_CONCERNS / ADVISORY_BLOCKER / ERROR 则阻断推进直至整改重审通过；
-    3. 自动写入 EXTERNAL_EXPERT 审计日志并原子落盘 state.json。
+    调用本机 Codex CLI 蓝色常驻外援专家（v12.20：默认 gpt-6.3-astra / max，只读沙箱，免生命周期换代）：
+    1. 双模式彻底解耦：
+       - `GATE_REVIEW`：自动打包阶段证据包、计算附件 SHA-256 指纹、绑定 `(stage, iter, experiment_id)`、
+         同关口 Round>=2 自动 `resume` 续聊并投喂上轮未闭环 `blocking_issues[]` 与变化文件 diff；
+       - `DISCUSSION`：纯自由头脑风暴沙箱，永远不触碰/解锁/锁定闸门或线程状态；
+    2. 全局急停冻结态硬拦截（ECOSYSTEM_FROZEN）；
+    3. 自动检测与内部审查官冲突及连续 >=3 轮打回仲裁预警（ARBITRATION）。
     """
     ensure_dirs()
     if state.get("global_frozen"):
@@ -3408,50 +3675,254 @@ def consult_external_expert(
 
     if str(BASE_DIR) not in sys.path:
         sys.path.insert(0, str(BASE_DIR))
-    from external_expert import run_codex_consultation
+    from external_expert import (
+        compute_file_hashes,
+        diff_file_hashes,
+        resolve_consult_mode,
+        run_codex_consultation,
+    )
 
+    eff_mode = resolve_consult_mode(kind, mode)
+    curr_stage = str(state.get("research_stage") or "IDLE").strip()
+    curr_iter = int(state.get("research_iteration") or 1)
+    clean_eid = str(experiment_id or "").strip()
     eff_wd = Path(workdir).resolve() if str(workdir or "").strip() else BASE_DIR
+
+    all_files = [str(f).strip() for f in (attached_files or []) if str(f or "").strip()]
+    eff_extra = str(extra_context or "").strip()
+    review_round = 1
+    prev_open_issues: list[dict[str, Any]] = []
+    changed_files: list[str] = []
+    eff_resume = str(resume_session_id or "").strip()
+    target_key = _external_target_key(curr_stage, curr_iter, clean_eid)
+
+    if not isinstance(state.get("external_expert_threads"), dict):
+        state["external_expert_threads"] = {}
+
+    if eff_mode == "GATE_REVIEW":
+        if auto_pack_evidence:
+            pack_ctx, auto_files = build_stage_evidence_pack(state, curr_stage, eff_wd, experiment_id=clean_eid)
+            if pack_ctx:
+                eff_extra = f"{eff_extra}\n\n{pack_ctx}".strip() if eff_extra else pack_ctx
+            seen_norm = {str(Path(f)) for f in all_files}
+            for af in auto_files:
+                if str(Path(af)) not in seen_norm:
+                    all_files.append(af)
+                    seen_norm.add(str(Path(af)))
+        prev_thread = state["external_expert_threads"].get(target_key)
+        if isinstance(prev_thread, dict) and not fresh_session:
+            if not eff_resume and prev_thread.get("session_id"):
+                eff_resume = str(prev_thread["session_id"]).strip()
+            review_round = max(1, int(prev_thread.get("round") or 1)) + 1
+            prev_open_issues = [x for x in (prev_thread.get("open_issues") or []) if isinstance(x, dict)]
+            curr_hashes = compute_file_hashes(all_files, base_dir=eff_wd)
+            changed_files = diff_file_hashes(prev_thread.get("file_hashes") or {}, curr_hashes)
+
     rec = run_codex_consultation(
         kind=kind,
+        mode=eff_mode,
+        experiment_id=clean_eid,
+        review_round=review_round,
+        previous_open_issues=prev_open_issues,
+        changed_files=changed_files,
         title=title,
         question=question,
         workdir=eff_wd,
-        attached_files=attached_files,
-        extra_context=extra_context,
+        attached_files=all_files,
+        extra_context=eff_extra,
         requested_by=requested_by,
         model=model,
         effort=effort,
-        resume_session_id=resume_session_id,
+        resume_session_id=eff_resume,
         timeout_sec=timeout_sec,
         codex_bin=codex_bin,
         save_dir=DELIVERABLES_DIR / "external_consults",
         runner=runner,
     )
-    rec["stage"] = state.get("research_stage", "IDLE")
-    rec["iteration"] = int(state.get("research_iteration") or 1)
-    rec["advisory_only"] = False
-    rec["gate_enforced"] = True
+    rec["stage"] = curr_stage
+    rec["iteration"] = curr_iter
+    rec["target_key"] = target_key
     rec["lifecycle_exempt"] = EXTERNAL_EXPERT_LIFECYCLE_EXEMPT
-    rec["approved"] = bool(rec.get("status") == "COMPLETED" and rec.get("verdict") == "ADVISORY_PASS")
+
     if not isinstance(state.get("external_consults"), list):
         state["external_consults"] = []
     state["external_consults"].insert(0, rec)
-    gate_note = (
-        "【外援闸门已解锁·准予推进】"
-        if rec["approved"]
-        else ("【阻断推进·须整改并重新送审外援】" if rec["verdict"] in ("ADVISORY_CONCERNS", "ADVISORY_BLOCKER", "ERROR") else "【自由讨论备忘·不单独解锁闸门】")
-    )
+
+    if eff_mode == "GATE_REVIEW":
+        open_issues = [
+            b for b in (rec.get("blocking_issues") or [])
+            if isinstance(b, dict) and str(b.get("status") or "OPEN").upper() != "FIXED"
+        ]
+        prev_t = state["external_expert_threads"].get(target_key) if isinstance(state["external_expert_threads"].get(target_key), dict) else {}
+        state["external_expert_threads"][target_key] = {
+            "session_id": rec.get("session_id") or prev_t.get("session_id", ""),
+            "round": rec["review_round"],
+            "open_issues": [] if rec["approved"] else open_issues,
+            "file_hashes": rec.get("file_hashes") or {},
+            "last_verdict": rec["verdict"],
+            "last_consult_id": rec["consult_id"],
+            "updated_at": now_ts(),
+        }
+        gate_after = get_external_expert_gate_status(
+            state, curr_stage, iteration=curr_iter, experiment_id=clean_eid, check_disk_hashes=False
+        )
+        rec["arbitration_needed"] = gate_after["arbitration_needed"]
+        rec["conflict_detected"] = gate_after["conflict_detected"]
+        gate_note = (
+            "【外援闸门已解锁·APPROVE】"
+            if rec["approved"]
+            else ("【触发双审仲裁熔断·等待用户拍板】" if gate_after["arbitration_needed"] else "【阻断推进·须修复必改项并重审】")
+        )
+    else:
+        rec["arbitration_needed"] = False
+        rec["conflict_detected"] = False
+        gate_note = "【自由讨论沙箱·不触碰闸门】"
+
     append_log(
         state,
         category="EXTERNAL_EXPERT",
-        severity="BLOCKER" if rec["verdict"] == "ADVISORY_BLOCKER" else ("MAJOR" if rec["verdict"] in ("ADVISORY_CONCERNS", "ERROR") else "INFO"),
+        severity="BLOCKER" if rec["verdict"] == "REJECT_FATAL" or rec.get("arbitration_needed") else ("MAJOR" if rec["verdict"] in ("REVISE", "ERROR") else "INFO"),
         actor_label=rec["expert_label"],
-        target_label=f"[{rec['kind']}] {rec['title']}",
+        target_label=f"[{eff_mode}/{rec['kind']}{(':' + clean_eid) if clean_eid else ''}] {rec['title']}",
         action=f"EXTERNAL_CODEX_{rec['verdict']}",
-        detail=f"{gate_note} [{rec['consult_id']}] ({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, stage={rec['stage']}, iter=#{rec['iteration']}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}",
-        verdict=rec["verdict"],
+        detail=(
+            f"{gate_note} [{rec['consult_id']}] R{rec['review_round']} "
+            f"({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, stage={curr_stage}, iter=#{curr_iter}, "
+            f"files={len(rec.get('file_hashes') or {})}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}"
+        ),
+        verdict="ARBITRATION_NEEDED" if rec.get("arbitration_needed") else rec["verdict"],
         evidence_refs=[x for x in [rec["consult_id"], rec.get("report_md_path", ""), rec.get("session_id", "")] if x],
     )
+    save_state(state)
+    return rec
+
+
+def resolve_external_arbitration(
+    state: dict[str, Any],
+    *,
+    decision: str,
+    reason: str,
+    stage: Optional[str] = None,
+    experiment_id: str = "",
+    resolved_by: str = "最高权限用户（你）",
+) -> dict[str, Any]:
+    """
+    最高权限用户双审冲突 / 3 轮熔断仲裁裁决（严禁 AI 自裁）：
+    - `ACCEPT_APPROVE`：采纳放行（仍绑定最新审查文件 SHA-256，若文件后续又修改则自动 STALE！）；
+    - `FORCE_REVISE`：保持闸门锁定，附加用户整改指令；
+    - `RECOMMEND_REWIND`：标记建议斩杀分支或调用 rewind_stage() 回退。
+    """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行仲裁裁决！")
+    clean_dec = str(decision or "").strip().upper()
+    if clean_dec not in ("ACCEPT_APPROVE", "FORCE_REVISE", "RECOMMEND_REWIND"):
+        raise ValueError(f"INVALID_ARBITRATION_DECISION: 非法裁决 {decision!r}，允许 ACCEPT_APPROVE / FORCE_REVISE / RECOMMEND_REWIND")
+    clean_reason = str(reason or "").strip()
+    if not clean_reason:
+        raise ValueError("INVALID_ARBITRATION_REASON: 仲裁裁决必须填写明确理由！")
+
+    target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
+    target_iter = int(state.get("research_iteration") or 1)
+    clean_eid = str(experiment_id or "").strip()
+    target_key = _external_target_key(target_stage, target_iter, clean_eid)
+
+    if not isinstance(state.get("external_expert_threads"), dict):
+        state["external_expert_threads"] = {}
+    prev_t = state["external_expert_threads"].get(target_key) if isinstance(state["external_expert_threads"].get(target_key), dict) else {}
+    bound_hashes = dict(prev_t.get("file_hashes") or {})
+    # Fallback to latest gate record's file_hashes/workdir if thread missing
+    prev_gate = next(
+        (
+            c for c in state.get("external_consults", [])
+            if isinstance(c, dict)
+            and _is_external_gate_record(c)
+            and str(c.get("stage") or "").strip() == target_stage
+            and int(c.get("iteration") or 1) == target_iter
+            and str(c.get("experiment_id") or "").strip() == clean_eid
+        ),
+        None,
+    )
+    bound_wd = str((prev_gate or {}).get("workdir") or BASE_DIR)
+    if not bound_hashes and isinstance((prev_gate or {}).get("file_hashes"), dict):
+        bound_hashes = dict(prev_gate["file_hashes"])
+
+    verdict_map = {
+        "ACCEPT_APPROVE": "ARBITRATION_APPROVED",
+        "FORCE_REVISE": "REVISE",
+        "RECOMMEND_REWIND": "REJECT_FATAL",
+    }
+    verdict = verdict_map[clean_dec]
+    rec = {
+        "consult_id": mk_id("ARB"),
+        "provider": "human_arbitration",
+        "expert_label": f"最高权限仲裁（{resolved_by}）",
+        "model": "human-override",
+        "effort": "supreme",
+        "sandbox": "governance",
+        "mode": "GATE_REVIEW",
+        "advisory_only": False,
+        "gate_enforced": True,
+        "lifecycle_exempt": EXTERNAL_EXPERT_LIFECYCLE_EXEMPT,
+        "approved": clean_dec == "ACCEPT_APPROVE",
+        "kind": "CUSTOM",
+        "stage": target_stage,
+        "iteration": target_iter,
+        "experiment_id": clean_eid,
+        "target_key": target_key,
+        "review_round": max(1, int(prev_t.get("round") or 1)),
+        "title": f"双审仲裁裁决：{clean_dec}",
+        "requested_by": resolved_by,
+        "workdir": bound_wd,
+        "attached_files": list(bound_hashes.keys()),
+        "file_hashes": bound_hashes,
+        "skipped_files": [],
+        "changed_files": [],
+        "prompt": f"针对 {target_key} 触发的双审冲突/熔断执行仲裁：{clean_dec}",
+        "session_id": str(prev_t.get("session_id") or ""),
+        "status": "COMPLETED",
+        "verdict": verdict,
+        "raw_verdict": clean_dec,
+        "structured_json": True,
+        "downgraded_reason": "",
+        "blocking_issues": [],
+        "minor_notes": [],
+        "issue_resolutions": [],
+        "summary": clean_reason,
+        "response_body": f"仲裁结论：`{clean_dec}`\n\n裁决理由：{clean_reason}",
+        "error": "",
+        "usage": {},
+        "duration_sec": 0.0,
+        "created_at": now_ts(),
+        "report_md_path": "",
+        "report_json_path": "",
+        "arbitration_needed": False,
+        "conflict_detected": False,
+    }
+    if not isinstance(state.get("external_consults"), list):
+        state["external_consults"] = []
+    state["external_consults"].insert(0, rec)
+    if clean_dec == "ACCEPT_APPROVE":
+        state["external_expert_threads"][target_key] = {
+            "session_id": rec["session_id"],
+            "round": rec["review_round"],
+            "open_issues": [],
+            "file_hashes": bound_hashes,
+            "last_verdict": verdict,
+            "last_consult_id": rec["consult_id"],
+            "updated_at": now_ts(),
+        }
+    append_log(
+        state,
+        category="EXTERNAL_EXPERT",
+        severity="BLOCKER",
+        actor_label=resolved_by,
+        target_label=f"外援仲裁 {target_key}",
+        action=f"EXTERNAL_ARBITRATION_{clean_dec}",
+        detail=f"[{rec['consult_id']}] {clean_reason}",
+        verdict=verdict,
+        evidence_refs=[rec["consult_id"], target_key],
+    )
+    create_checkpoint(state, label=f"外援仲裁：{target_key} → {clean_dec}", trigger="ARBITRATION")
     save_state(state)
     return rec
 
@@ -3471,8 +3942,13 @@ def render_dashboard(
     - 原子落盘，绝不产生半截 HTML。
     """
     target_path = resolve_artifact_html_path(state=state, artifact_html_path=artifact_html_path)
+    render_state = dict(state)
+    try:
+        render_state["external_gate_snapshot"] = get_external_expert_gate_status(state, check_disk_hashes=True)
+    except Exception:
+        render_state["external_gate_snapshot"] = None
     payload_json = (
-        json.dumps(state, ensure_ascii=False)
+        json.dumps(render_state, ensure_ascii=False)
         .replace("</", "<\\/")
         .replace("<!--", "<\\!--")
         .replace("\u2028", "\\u2028")

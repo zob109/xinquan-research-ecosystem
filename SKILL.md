@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.19」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 蓝色常驻免生命周期换代外援专家 Codex（默认 `gpt-6.3-astra` / `max`，与内部审查官并列构成必过双独立放行闸门，未获 `ADVISORY_PASS` 认可须整改重审！） + 零绕过全链路运行时硬锁 + 按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产（节点/抽屉/沉淀库显式展示「当前已用 / 总长 tok」 + 主图主管右侧蓝色「外援·Codex」子 Agent 风格闸门节点与会诊抽屉/台账），严禁另行手写前端。
+description: 运行「心泉科研生态系统 v12.20」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 蓝色常驻免生命周期换代外援专家 Codex（默认 `gpt-6.3-astra` / `max`：关口分级强制门禁〔阶段1按需、2/3/4/5必过〕+ 阶段4逐实验组隔离 + 附件 SHA-256 防偷改 STALE 检测 + 结构化 JSON 三档裁定〔APPROVE/REVISE/REJECT_FATAL + minor_notes 不阻塞〕+ 同关口自动续聊增量核销 + 双审冲突/3轮熔断用户仲裁 + 讨论/送审彻底解耦） + 零绕过全链路运行时硬锁 + 按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产（主图主管右侧蓝色「外援·Codex」子 Agent 风格闸门节点与双模式抽屉/台账），严禁另行手写前端。
 ---
-# 心泉科研生态系统 v12.19（Antigravity 原生 · 五阶段严格专职隔离 + 蓝色常驻外援闸门版）
+# 心泉科研生态系统 v12.20（Antigravity 原生 · 五阶段严格专职隔离 + 蓝色外援分级硬闸门与仲裁版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -75,16 +75,16 @@ description: 运行「心泉科研生态系统 v12.19」（自包含跨会话同
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28506 | `c7a89c1bef5e` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28430 | `6fae3b4ffc12` |
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 22950 | `8dcba85e4d4d` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21262 | `8b843a267fbc` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 22838 | `3b75526178e2` |
-| `live_runtime.py` | `live_runtime.py` | 176954 | `fc54c9bfdaf4` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 38136 | `d92ddbd7dd08` |
+| `live_runtime.py` | `live_runtime.py` | 198634 | `b4fc62d56e44` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 47373 | `69b31a11f847` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 32287 | `48f236cf7107` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 25062 | `a44ec86783c6` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 51048 | `d7b6d2042051` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 34730 | `c29525ee2b47` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 29900 | `ece8ddf0b223` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -167,27 +167,20 @@ description: 运行「心泉科研生态系统 v12.19」（自包含跨会话同
 
 ---
 
-## 五、蓝色常驻外援专家审稿闸门（本地 Codex CLI · `gpt-6.3-astra` / `max`）
+## 五、蓝色常驻外援专家分级审稿闸门（v12.20 · 本地 Codex CLI · `gpt-6.3-astra` / `max`）
 
-外援专家 Codex 在大屏中以**主管右侧的蓝色子 Agent 风格节点**（`外援·Codex`，免 70% 生命周期换代与阶段回收）常驻运行，通过 `live_runtime.consult_external_expert()`（底层调用 `external_expert.py`）呼请本机 Codex CLI：
-- **默认模型与思考强度**：`model="gpt-6.3-astra"`、`effort="max"`（单次通过 `-c model_reasoning_effort=max` 覆盖，不改动用户 `~/.codex/config.toml`）；
-- **安全边界**：强制 `-s read-only` 只读沙箱 + `shell=False` 列表调用 + 敏感凭据文件自动跳过（`.env` / `auth.json` / `*.pem` / `*.key` 等）；全局急停冻结态下禁止发起审核；
-- **强制双审放行闸门（与内部审查官并列）**：
-  - `external_consults` **免参与生命周期迭代**（不触发 70% 换代、不入 `vault/` 归档、不被 `rewind_stage` / `adopt_workspace_in_new_session` 回收）；
-  - **`advance_stage()`（阶段 1→2→3→4→5）与 `conclude_research()`（阶段 5 结题）默认强制核验 `get_external_expert_gate_status()`**：最新一条绑定当前 `(stage, iteration)` 的门禁审核（`PLAN_REVIEW` / `CODE_REVIEW` / `CONFIG_REVIEW` 或含显式裁定的其他会诊）**必须为 `ADVISORY_PASS` 且 `status=="COMPLETED"`** 方可推进；若尚未送审（`PENDING`）或最新裁定为 `ADVISORY_CONCERNS` / `ADVISORY_BLOCKER` / `ERROR`，则硬锁阻断推进，**必须按外援意见整改并重审至新一轮 `ADVISORY_PASS`**（即便此前曾通过，后续再审打回也会重新锁定！）；
-  - 纯自由讨论（`IDEA_DISCUSSION` / `CUSTOM` 且 `verdict=="DISCUSSION_NOTE"`）不解锁也不破坏既有通过状态；仅最高权限用户显式填写 `supreme_override_reason` 可特批越闸并记入审计日志。
-- **支持 5 类会诊与多轮续聊**：`PLAN_REVIEW` / `CODE_REVIEW` / `CONFIG_REVIEW` / `IDEA_DISCUSSION` / `CUSTOM`，传入 `resume_session_id` 可走 `codex exec resume` 继续追问；
-- **调用示例**：
-  ```python
-  rec = lr.consult_external_expert(
-      state,
-      kind="PLAN_REVIEW",  # 或 CODE_REVIEW / CONFIG_REVIEW / IDEA_DISCUSSION / CUSTOM
-      title="阶段 3 实验矩阵复核",
-      question="请重点检查单变量控制、超参预算与 Kill Criteria 是否存在漏洞",
-      attached_files=["plan.md", "config.yaml"],
-      workdir=WORKSPACE_DIR,
-  )
-  print(lr.get_external_expert_gate_status(state))  # APPROVED 方可 advance_stage / conclude_research
-  lr.render_dashboard(state)
-  ```
-- **大屏可视**：主图科研主管右侧常驻**蓝色**「`外援·Codex`」子 Agent 风格节点（无 70% 红色刻度环，显式标注 `常驻免换代` 与实时闸门徽章 `待审` / `✓认可` / `⚠整改` / `✗打回`；点击打开蓝色外援抽屉直看闸门状态、全部问答、报告路径与续聊指令），阶段门控条与 `🛡 严审台账` 页签同步显示当前外援闸门状态。
+外援专家 Codex 在大屏中以**主管右侧的蓝色子 Agent 风格节点**（`外援·Codex`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert()` 调用本机 Codex CLI：
+1. **默认模型与安全边界**：`gpt-6.3-astra` / `max`（单次 `-c model_reasoning_effort=max` 覆盖，不改动用户 `~/.codex/config.toml`）；强制 `-s read-only` 只读沙箱 + `shell=False` + 敏感凭据自动拦截；全局急停冻结态禁止调用。
+2. **双模式彻底解耦**：
+   - `mode="GATE_REVIEW"`（默认用于 `PLAN_REVIEW` / `CODE_REVIEW` / `CONFIG_REVIEW`）：正式送审挂闸门、绑定 SHA-256 指纹与自动证据包；
+   - `mode="DISCUSSION"`（默认用于 `IDEA_DISCUSSION` / `CUSTOM`）：自由头脑风暴沙箱，**永远不触碰、解锁或锁定闸门**。
+3. **关口分级强制门禁 + 阶段 4 逐实验组隔离**：
+   - `IDLE` / `SURVEY`（阶段 1）：`OPTIONAL` 按需调用（未送审不阻塞；显式正式送审被打回仍拦截）；
+   - `IDEA_DESIGN` / `EXP_PLAN` / `EXP_EXECUTION` / `VERIFY_CONCLUDE`（阶段 2/3/4/5）：**必过硬锁**；阶段 4 按每个存活 `experiment_id` 独立核验（绝不“审 A 放 B”，已斩杀分支不死锁其余存活分支）。
+4. **结构化 JSON 三档裁定 + 防橡皮图章**：要求 `APPROVE`（认可放行，`minor_notes[]` 不阻断）/ `REVISE`（`blocking_issues[]` 未清零阻断）/ `REJECT_FATAL`（致命打回，建议回退或斩杀）；**若声明 `APPROVE` 但仍含 `OPEN` blocker 或 `STILL_OPEN` 核销项，自动降级为 `REVISE`**。
+5. **SHA-256 防偷改（`STALE`）**：记录 `file_hashes`；`advance_stage()`、`conclude_research()` 与 `render_dashboard()` 实时复算磁盘 SHA-256，任意文件改动或删除即判 **`STALE`** 失効须重审。
+6. **自动证据打包 + 同关口增量续聊 + 3 轮仲裁熔断**：
+   - 自动注入阶段论文接收表、历史 `POSTMORTEM` 尸检、实验元数据、`git diff --stat` 与内部裁定摘要；
+   - 同一 `(stage, iteration, experiment_id)` 第 2 轮起自动 `resume` 复用 `session_id` 并投喂上轮 `OPEN` blocker 与变化文件清单；
+   - 连续打回 **`>= 3` 轮**，或与内部审查官结论冲突（`REJECT_FATAL` 即升，一般 `REVISE` 第 2 轮升）自动置 **`ARBITRATION`**，由最高权限用户调用 `resolve_external_arbitration(decision="ACCEPT_APPROVE"|"FORCE_REVISE"|"RECOMMEND_REWIND", reason=...)` 拍板。
+7. **大屏可视**：主图蓝色节点实时反映 `按需` / `待审` / `✓认可` / `↻过期` / `⚠改N项` / `✗打回` / `⚖仲裁`；抽屉拆分为「🛡 正式送审」与「💬 自由讨论」，展示 `blocking_issues[]`、`minor_notes[]`、`STALE` 文件与一键仲裁按钮。
