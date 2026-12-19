@@ -239,9 +239,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.set_base_dir(td)
             all_stages = ["IDLE", *lr.STAGE_ORDER]
             dedicated_roles = [r for roles in lr.STAGE_DEDICATED_ROLES.values() for r in roles]
-            self.assertEqual(len(dedicated_roles), 12)
-            self.assertEqual(len(set(dedicated_roles)), 12)
-            self.assertEqual(len(lr.ROLE_META), 15)
+            self.assertEqual(len(dedicated_roles), 15)
+            self.assertEqual(len(set(dedicated_roles)), 15)
+            self.assertEqual(len(lr.ROLE_META), 18)
 
             specs = json.loads((REPO_ROOT / "references" / "subagent_specs.json").read_text(encoding="utf-8"))
             self.assertEqual({s["role_id"] for s in specs["subagents"]}, set(lr.ROLE_META.keys()))
@@ -256,7 +256,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 for rid in dedicated_roles:
                     owner = lr.ROLE_OWNER_STAGE[rid]
                     if owner == stage:
-                        if stage == "EXP_EXECUTION":
+                        if stage in lr.PER_EXPERIMENT_STAGES:
                             with self.assertRaises(ValueError):
                                 lr.upsert_agent(state, agent_id=f"AGT-BAD-{rid}", role_id=rid, conversation_id="cid-bad")
                             ag = lr.upsert_agent(
@@ -273,7 +273,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                                 agent_id=f"AGT-FORBID-{rid}",
                                 role_id=rid,
                                 conversation_id="cid-forbid",
-                                experiment_id="EXP-001" if owner == "EXP_EXECUTION" else "",
+                                experiment_id="EXP-001" if owner in lr.PER_EXPERIMENT_STAGES else "",
                             )
                         self.assertTrue(
                             "STAGE_ROLE_ISOLATION_VIOLATION" in str(ctx.exception)
@@ -325,10 +325,10 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             state, _ = lr.advance_stage(state, "EXP_PLAN", require_external_expert_approval=False)
             lr.upsert_agent(state, agent_id="AGT-DES-1", role_id="experiment_designer", conversation_id="cid-des-1")
             lr.upsert_agent(state, agent_id="AGT-FAUD-1", role_id="plan_fairness_auditor", conversation_id="cid-faud-1")
-            state, _ = lr.advance_stage(state, "EXP_EXECUTION", supreme_override_reason="测试最高权限特批放行通道")
+            state, _ = lr.advance_stage(state, "CODE_IMPL", supreme_override_reason="测试最高权限特批放行通道")
             self.assertTrue(any(l["action"] == "SUPREME_OVERRIDE_STAGE_ADVANCE" for l in state["logs"]))
 
-            # Register TWO parallel milestone experiment groups in Stage 4
+            # Register TWO parallel milestone experiment groups in Stage 4 (CODE_IMPL)
             lr.register_experiment(state, exp_id="EXP-001", name="IDEA-02 消融分支A", idea_id="IDEA-02", milestone="M0.5")
             lr.register_experiment(state, exp_id="EXP-002", name="IDEA-02 主干分支B", idea_id="IDEA-02", milestone="M1")
             lr.upsert_agent(state, agent_id="AGT-ENG-1", role_id="research_engineer", conversation_id="cid-eng-1", experiment_id="EXP-001")
@@ -344,7 +344,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                     "root_cause_analysis": "核融合访存未对齐", "do_not_repeat_lessons": ["禁用非对齐块大小"],
                 },
             )
-            self.assertEqual(state["research_stage"], "EXP_EXECUTION")
+            self.assertEqual(state["research_stage"], "CODE_IMPL")
             self.assertEqual(set(kills_branch), {"cid-eng-1", "cid-caud-1"})
             self.assertIn("AGT-ENG-2", [a["agent_id"] for a in state["agents"]])
             self.assertEqual(state["experiments"][0]["status"], "KILLED_BRANCH")
@@ -1018,13 +1018,11 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="Fair plan",
             )
-            st, _ = lr.advance_stage(st, "EXP_EXECUTION", require_external_expert_approval=False)
+            st, _ = lr.advance_stage(st, "CODE_IMPL", require_external_expert_approval=False)
             lr.register_experiment(st, exp_id="EXP-1", name="Branch 1", idea_id="IDEA-1")
             lr.register_experiment(st, exp_id="EXP-2", name="Branch 2", idea_id="IDEA-2")
             lr.upsert_agent(st, agent_id="AGT-CA-1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="conv-ca-1")
-            lr.upsert_agent(st, agent_id="AGT-EA-1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="conv-ea-1")
             lr.upsert_agent(st, agent_id="AGT-CA-2", role_id="code_auditor", experiment_id="EXP-2", conversation_id="conv-ca-2")
-            lr.upsert_agent(st, agent_id="AGT-EA-2", role_id="experiment_auditor", experiment_id="EXP-2", conversation_id="conv-ea-2")
 
             # EXP-1 VETO + EXP-2 code PASS must NOT clear EXP-1 VETO!
             lr.register_audit(
@@ -1045,34 +1043,33 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="EXP-2 code clean",
             )
-            self.assertEqual([a["audit_id"] for a in lr.get_unresolved_stage_vetoes(st, "EXP_EXECUTION")], ["AUD-E1-CODE-VETO"])
+            self.assertEqual([a["audit_id"] for a in lr.get_unresolved_stage_vetoes(st, "CODE_IMPL")], ["AUD-E1-CODE-VETO"])
 
             # Partial branch stop-loss kills EXP-1; its old VETO must no longer deadlock EXP-2!
             st, _ = lr.kill_experiment(st, "EXP-1", reason="Triggered K1", triggered_by="Chief")
-            self.assertEqual(lr.get_unresolved_stage_vetoes(st, "EXP_EXECUTION"), [])
-
-            # Still blocked because EXP-2 only has code_auditor PASS (missing experiment_auditor)!
-            with self.assertRaises(RuntimeError) as ctx_dual:
-                lr.advance_stage(st, "VERIFY_CONCLUDE")
-            self.assertIn("STAGE_EXIT_DUAL_AUDIT_INCOMPLETE", str(ctx_dual.exception))
+            self.assertEqual(lr.get_unresolved_stage_vetoes(st, "CODE_IMPL"), [])
 
             # Test all-killed branch: if EXP-2 is also killed, advancing empty-handed to Stage 5 MUST fail!
             st_all_killed = copy.deepcopy(st)
-            lr.register_audit(
-                st_all_killed,
-                audit_id="AUD-E2-EXP-PASS-TMP",
-                auditor_agent_id="AGT-EA-2",
-                target_subject="EXP-2",
-                audit_type="EXPERIMENT_AUDIT",
-                verdict="PASS",
-                summary="tmp",
-            )
             st_all_killed, _ = lr.kill_experiment(st_all_killed, "EXP-2", reason="Triggered K2", triggered_by="Chief")
             with self.assertRaises(RuntimeError) as ctx_none:
-                lr.advance_stage(st_all_killed, "VERIFY_CONCLUDE")
+                lr.advance_stage(st_all_killed, "PERF_OPT", require_external_expert_approval=False)
             self.assertIn("STAGE4_NO_SURVIVING_EXPERIMENTS", str(ctx_none.exception))
 
-            # Give EXP-2 experiment_auditor PASS -> Stage 4 -> Stage 5 unlocks cleanly!
+            # Advance CODE_IMPL -> PERF_OPT -> EXP_EXECUTION -> VERIFY_CONCLUDE!
+            st, _ = lr.advance_stage(st, "PERF_OPT", require_external_expert_approval=False)
+            lr.upsert_agent(st, agent_id="AGT-PA-2", role_id="perf_equiv_auditor", experiment_id="EXP-2", conversation_id="conv-pa-2")
+            lr.register_audit(
+                st,
+                audit_id="AUD-E2-PERF-PASS",
+                auditor_agent_id="AGT-PA-2",
+                target_subject="EXP-2 kernels",
+                audit_type="PERF_EQUIV_AUDIT",
+                verdict="PASS",
+                summary="EXP-2 kernels numerically equivalent and Roofline saturated",
+            )
+            st, _ = lr.advance_stage(st, "EXP_EXECUTION", require_external_expert_approval=False)
+            lr.upsert_agent(st, agent_id="AGT-EA-2", role_id="experiment_auditor", experiment_id="EXP-2", conversation_id="conv-ea-2")
             lr.register_audit(
                 st,
                 audit_id="AUD-E2-EXP-PASS",
@@ -1355,19 +1352,19 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st, _ = lr.advance_stage(st, "EXP_PLAN", require_external_expert_approval=False)
             lr.upsert_agent(st, agent_id="FA1", role_id="plan_fairness_auditor", conversation_id="fa-1")
             lr.register_audit(st, audit_id="AUD-S3-PASS", auditor_agent_id="FA1", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="PASS", summary="ok")
-            st, _ = lr.advance_stage(st, "EXP_EXECUTION", require_external_expert_approval=False)
+            st, _ = lr.advance_stage(st, "CODE_IMPL", require_external_expert_approval=False)
             lr.register_experiment(st, exp_id="EXP-1", name="E1")
             lr.register_experiment(st, exp_id="EXP-2", name="E2")
             lr.upsert_agent(st, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="ca-1")
-            lr.upsert_agent(st, agent_id="EA1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="ea-1")
-            lr.register_audit(st, audit_id="AUD-E1-EXP-VETO", auditor_agent_id="EA1", target_subject="E1", audit_type="EXPERIMENT_AUDIT", verdict="VETO_BLOCKER", summary="unfair")
+            lr.register_audit(st, audit_id="AUD-E1-CODE-VETO", auditor_agent_id="CA1", target_subject="E1", audit_type="CODE_AUDIT", verdict="VETO_BLOCKER", summary="bug")
 
-            # Cross-experiment forgery & cross-role supersede blocked
+            # Cross-experiment forgery blocked
             with self.assertRaises(PermissionError) as ctx_em:
                 lr.register_audit(st, audit_id="AUD-FORGE-E2", auditor_agent_id="CA1", target_subject="E2", audit_type="CODE_AUDIT", verdict="PASS", summary="forge", experiment_id="EXP-2")
             self.assertIn("AUDITOR_EXPERIMENT_MISMATCH", str(ctx_em.exception))
+            st["audits"].append({"audit_id": "AUD-E1-OTHER-ROLE", "stage": "CODE_IMPL", "iteration": 1, "experiment_id": "EXP-1", "auditor_role_id": "perf_equiv_auditor", "verdict": "VETO_BLOCKER"})
             with self.assertRaises(PermissionError) as ctx_sc:
-                lr.register_audit(st, audit_id="AUD-CROSS-ROLE", auditor_agent_id="CA1", target_subject="E1", audit_type="CODE_AUDIT", verdict="PASS", summary="cross", supersedes_audit_id="AUD-E1-EXP-VETO")
+                lr.register_audit(st, audit_id="AUD-CROSS-ROLE", auditor_agent_id="CA1", target_subject="E1", audit_type="CODE_AUDIT", verdict="PASS", summary="cross", supersedes_audit_id="AUD-E1-OTHER-ROLE")
             self.assertIn("INVALID_SUPERSEDE_SCOPE", str(ctx_sc.exception))
 
             # Cross-branch handoff theft blocked
@@ -1534,7 +1531,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
 
             # Whitespace IDs, zero context_limit_tokens, string life_summary
             st2 = lr.create_empty_state(router_conversation_id="r2", artifact_dir=str(tmp_dir))
-            st2["research_stage"] = "EXP_EXECUTION"
+            st2["research_stage"] = "CODE_IMPL"
             with self.assertRaises(ValueError):
                 lr.register_experiment(st2, exp_id="   ", name="Blank")
             with self.assertRaises(ValueError):
@@ -1949,11 +1946,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertEqual(lr.get_unresolved_stage_vetoes(st_v, "EXP_EXECUTION"), [])
 
             # register_audit auto-supersede must NOT cross auditor roles even on identical audit_track
+            st_v["research_stage"] = "CODE_IMPL"
             lr.register_experiment(st_v, exp_id="EXP-1", name="Active")
             lr.upsert_agent(st_v, agent_id="CA-1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
-            lr.upsert_agent(st_v, agent_id="EA-1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="cid-ea1")
-            st_v["audits"] = []
-            ea_veto = lr.register_audit(st_v, audit_id="EA-S1", auditor_agent_id="EA-1", target_subject="cfg", audit_type="EXPERIMENT_AUDIT", audit_track="SHARED", verdict="VETO_BLOCKER", summary="bad")
+            st_v["audits"] = [
+                {"audit_id": "EA-S1", "stage": "CODE_IMPL", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "SHARED", "auditor_role_id": "perf_equiv_auditor", "verdict": "VETO_BLOCKER"},
+            ]
+            ea_veto = st_v["audits"][0]
             lr.register_audit(st_v, audit_id="CA-S1", auditor_agent_id="CA-1", target_subject="code", audit_type="CODE_AUDIT", audit_track="SHARED", verdict="PASS", summary="ok")
             self.assertFalse(ea_veto.get("superseded_by"))
 
@@ -2171,7 +2170,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st_e["agents"] = [None]  # type: ignore[list-item]
             lr.emergency_stop(st_e, reason="stop")
             st_r = lr.create_empty_state(router_conversation_id="r-r", artifact_dir=td)
-            st_r["research_stage"] = "EXP_EXECUTION"
+            st_r["research_stage"] = "CODE_IMPL"
             lr.upsert_agent(st_r, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
             lr.emergency_stop(st_r, reason="freeze")
             st_r["global_frozen"] = False
@@ -2318,7 +2317,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
 
             # 4. Systematic None-entry resilience across all core runtime helpers
             st_n = lr.create_empty_state(router_conversation_id="r-n", artifact_dir=td)
-            st_n["research_stage"] = "EXP_EXECUTION"
+            st_n["research_stage"] = "CODE_IMPL"
             st_n["logs"] = [None]  # type: ignore[list-item]
             st_n["checkpoints"] = [None]  # type: ignore[list-item]
             st_n["agents"] = [None]  # type: ignore[list-item]
@@ -2521,7 +2520,8 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("model_reasoning_effort=max", cmd_new)
             self.assertIn("read-only", cmd_new)
             cmd_res = ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="max", workdir=tmp, output_file=out_f, resume_session_id="01a28f39-9aeb-76c2-b179-0aab900a6489")
-            self.assertEqual(cmd_res[1:3], ["exec", "resume"])
+            self.assertEqual(cmd_res[1:4], ["--search", "exec", "resume"])
+            self.assertEqual(cmd_new[1:3], ["--search", "exec"])
             self.assertNotIn("-s", cmd_res)
             self.assertNotIn("--color", cmd_res)
             self.assertNotIn("-C", cmd_res)
@@ -2626,18 +2626,20 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             tmp = pathlib.Path(td)
             lr.set_base_dir(tmp)
             st = lr.create_empty_state(router_conversation_id="r-19", artifact_dir=td)
-            self.assertEqual(st["version"], "v12.22_blue_codex_carryforward_arb_hardened")
+            self.assertEqual(st["version"], "v13.0_7stage_perf_opt_web_codex")
 
-            # IDLE -> SURVEY is OPTIONAL; SURVEY starts OPTIONAL too
-            st, _ = lr.advance_stage(st, "SURVEY")
+            # IDLE is OPTIONAL; SURVEY is now MANDATORY in v13.0!
             self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "OPTIONAL")
             self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+            st, _ = lr.advance_stage(st, "SURVEY")
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
             lr.upsert_agent(st, agent_id="BI1", role_id="baseline_inspector", conversation_id="cid-bi1")
             lr.register_audit(st, audit_id="AUD-S1", auditor_agent_id="BI1", target_subject="S1", audit_type="BASELINE_INSPECTION", verdict="PASS", summary="ok")
 
-            # If caller explicitly runs a GATE_REVIEW on SURVEY and Codex rejects, honor the block!
+            # Running SURVEY_REVIEW GATE_REVIEW and Codex rejecting blocks advancement!
             lr.consult_external_expert(
-                st, kind="PLAN_REVIEW", title="Optional S1 check R1", question="ok?",
+                st, kind="SURVEY_REVIEW", title="S1 check R1", question="ok?",
                 codex_bin="codex.exe", runner=_mk_runner("漏了 1 篇接收核验\nVERDICT: ADVISORY_CONCERNS"),
             )
             with self.assertRaises(RuntimeError) as ctx_c:
@@ -2678,7 +2680,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             )
             self.assertEqual(st["research_iteration"], 2)
             self.assertEqual(len(st["external_consults"]), cnt_before)
-            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "OPTIONAL")
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
             st = lr.adopt_workspace_in_new_session(st, router_conversation_id="r-19-new", artifact_dir=td, live_subagents=[], unfreeze=True)
             self.assertEqual(len(st["external_consults"]), cnt_before)
 
@@ -2767,7 +2769,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 }),
             )
             cmd2 = seen_calls[-1]["cmd"]
-            self.assertEqual(cmd2[1:3], ["exec", "resume"])
+            self.assertEqual(cmd2[1:4], ["--search", "exec", "resume"])
             self.assertIn("22222222-3333-4444-5555-666666666666", cmd2)
             self.assertIn("B1", seen_calls[-1]["input"])
             self.assertIn("plan.md (MODIFIED)", seen_calls[-1]["input"])
@@ -2805,20 +2807,18 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             plan_f.write_text("# Plan v4 post-arb tamper\n", encoding="utf-8")
             self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "STALE")
 
-            # 6. Stage 4 per-experiment isolation: approving EXP-1 MUST NOT unlock EXP-2; killing EXP-1 clears its blocker!
+            # 6. Stage 6 (EXP_EXECUTION) per-experiment isolation: approving EXP-1 MUST NOT unlock EXP-2!
             st["research_stage"] = "EXP_EXECUTION"
             lr.register_experiment(st, exp_id="EXP-1", name="E1")
             lr.register_experiment(st, exp_id="EXP-2", name="E2")
-            lr.upsert_agent(st, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
+            lr.upsert_agent(st, agent_id="ER1", role_id="exp_runner", experiment_id="EXP-1", conversation_id="cid-er1")
             lr.upsert_agent(st, agent_id="EA1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="cid-ea1")
-            lr.upsert_agent(st, agent_id="CA2", role_id="code_auditor", experiment_id="EXP-2", conversation_id="cid-ca2")
+            lr.upsert_agent(st, agent_id="ER2", role_id="exp_runner", experiment_id="EXP-2", conversation_id="cid-er2")
             lr.upsert_agent(st, agent_id="EA2", role_id="experiment_auditor", experiment_id="EXP-2", conversation_id="cid-ea2")
-            lr.register_audit(st, audit_id="A-C1", auditor_agent_id="CA1", target_subject="E1", audit_type="CODE_AUDIT", verdict="PASS", summary="ok")
             lr.register_audit(st, audit_id="A-E1", auditor_agent_id="EA1", target_subject="E1", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
-            lr.register_audit(st, audit_id="A-C2", auditor_agent_id="CA2", target_subject="E2", audit_type="CODE_AUDIT", verdict="PASS", summary="ok")
             lr.register_audit(st, audit_id="A-E2", auditor_agent_id="EA2", target_subject="E2", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
             lr.consult_external_expert(
-                st, kind="CODE_REVIEW", experiment_id="EXP-1", title="E1 code", question="ok?",
+                st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", title="E1 run", question="ok?",
                 attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
                 runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E1 good"}),
             )
@@ -2829,9 +2829,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx_s4:
                 lr.advance_stage(st, "VERIFY_CONCLUDE")
             self.assertIn("exp=EXP-2", str(ctx_s4.exception))
-            # Approve EXP-2 -> unlocks Stage 4 -> Stage 5!
+            # Approve EXP-2 -> unlocks Stage 6 -> Stage 7!
             lr.consult_external_expert(
-                st, kind="CODE_REVIEW", experiment_id="EXP-2", title="E2 code", question="ok?",
+                st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-2", title="E2 run", question="ok?",
                 attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
                 runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E2 good"}),
             )
@@ -3004,7 +3004,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st["audits"].append({"audit_id": "A-BAD", "stage": "EXP_PLAN", "iteration": "bad", "verdict": "PASS"})
             st["experiments"].append({"exp_id": "E-BAD", "iteration": "bad", "status": "RUNNING"})
             with self.assertRaises(RuntimeError) as ctx_blk:
-                lr.advance_stage(st, "EXP_EXECUTION")
+                lr.advance_stage(st, "CODE_IMPL")
             self.assertIn("STAGE_EXIT_DUAL_AUDIT_INCOMPLETE", str(ctx_blk.exception))
 
             # 6. Pass-3 fixes: non-dict items in blocking_issues/issue_resolutions fail closed to REVISE; bad review_round safe; None checkpoint in rewind_stage safe
@@ -3283,6 +3283,104 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 st["research_stage"] = "SURVEY"
                 with self.assertRaises(ValueError):
                     lr.register_paper(st, {"arxiv_id": "2501.00001", "size_bytes": True, "local_path": str(base / "no.pdf")})
+
+
+    def test_v13_0_7stage_perf_opt_web_codex_and_lock(self) -> None:
+        """v13.0 regression: 7 stages, 18 roles, all-stage mandatory web-enabled Codex (--search), PERF_OPT->EXP_EXECUTION SHA-256 lock, and safe PERF_OPT rewind."""
+        import json
+        import re
+        import subprocess
+        import sys
+        import tempfile
+        from unittest import mock
+
+        sys.path.insert(0, str(REPO_ROOT))
+        import external_expert as ee
+        import live_runtime as lr
+
+        def _mk_runner(payload_text: str, sid: str = "sid-v13"):
+            def _r(cmd, **kw):
+                out = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": sid}),
+                    json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": payload_text}}),
+                ]) + "\n"
+                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+            return _r
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            # 1. --search position & toggle
+            c_on = ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="max", workdir=base, output_file=base / "o.txt", enable_web_search=True)
+            c_off = ee.build_codex_command(codex_bin="codex.exe", model="gpt-6.3-astra", effort="max", workdir=base, output_file=base / "o.txt", enable_web_search=False)
+            self.assertEqual(c_on[1:3], ["--search", "exec"])
+            self.assertNotIn("--search", c_off)
+
+            # 2. Kind mode defaults
+            self.assertEqual(ee.resolve_consult_mode("SURVEY_SEARCH_PLAN", ""), "DISCUSSION")
+            self.assertEqual(ee.resolve_consult_mode("PERF_STRATEGY", ""), "DISCUSSION")
+            for gk in ("SURVEY_REVIEW", "IDEA_REVIEW", "PLAN_REVIEW", "CODE_REVIEW", "PERF_OPT_REVIEW", "CONFIG_REVIEW", "RUN_AUDIT_REVIEW", "FINAL_REVIEW"):
+                self.assertEqual(ee.resolve_consult_mode(gk, ""), "GATE_REVIEW")
+
+            # 3. Full PERF_OPT -> EXP_EXECUTION cross-stage kernel SHA-256 anti-tamper lock
+            kernel_f = base / "fused_kernel.py"
+            kernel_f.write_text("def fused_op(x):\n    return x * 2\n", encoding="utf-8")
+            run_cfg = base / "run.yaml"
+            run_cfg.write_text("batch: 32\n", encoding="utf-8")
+            with mock.patch.object(lr, "BASE_DIR", REPO_ROOT), \
+                 mock.patch.object(lr, "RUNTIME_DIR", base / "rt"), \
+                 mock.patch.object(lr, "STATE_FILE", base / "rt" / "state.json"), \
+                 mock.patch.object(lr, "CHECKPOINTS_DIR", base / "rt" / "checkpoints"), \
+                 mock.patch.object(lr, "VAULT_DIR", base / "rt" / "vault"), \
+                 mock.patch.object(lr, "PAPER_VAULT_DIR", base / "rt" / "papers"), \
+                 mock.patch.object(lr, "DELIVERABLES_DIR", base / "rt" / "deliverables"):
+                st = lr.create_empty_state(router_conversation_id="r-v13", artifact_dir=str(base))
+                st["research_stage"] = "PERF_OPT"
+                lr.register_experiment(st, exp_id="EXP-1", name="SpeedTest")
+                lr.upsert_agent(st, agent_id="PK1", role_id="perf_kernel_engineer", experiment_id="EXP-1", conversation_id="cid-pk1")
+                lr.upsert_agent(st, agent_id="PA1", role_id="perf_equiv_auditor", experiment_id="EXP-1", conversation_id="cid-pa1")
+                lr.register_audit(st, audit_id="AUD-P1", auditor_agent_id="PA1", target_subject="EXP-1", audit_type="PERF_EQUIV_AUDIT", verdict="PASS", summary="equiv & saturated")
+                # PERF_STRATEGY does not unlock gate
+                rs = lr.consult_external_expert(st, kind="PERF_STRATEGY", experiment_id="EXP-1", title="strategy", question="profile", workdir=str(base), codex_bin="c", runner=_mk_runner("Use Triton\nVERDICT: DISCUSSION_NOTE"))
+                self.assertTrue(rs["web_search_enabled"])
+                self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
+                # PERF_OPT_REVIEW APPROVE unlocks and locks kernel SHA-256 into EXP_EXECUTION
+                lr.consult_external_expert(
+                    st, kind="PERF_OPT_REVIEW", experiment_id="EXP-1", title="perf gate", question="saturated?",
+                    attached_files=[str(kernel_f)], workdir=str(base), codex_bin="c",
+                    runner=_mk_runner('{"verdict":"APPROVE","summary":"Roofline saturated"}'),
+                )
+                st, _ = lr.advance_stage(st, "EXP_EXECUTION")
+                self.assertIn("iter1#EXP-1", st["perf_locked_hashes"])
+
+                # Approve Stage 6 run config
+                lr.consult_external_expert(
+                    st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", title="run gate", question="ok?",
+                    attached_files=[str(run_cfg)], workdir=str(base), codex_bin="c",
+                    runner=_mk_runner('{"verdict":"APPROVE","summary":"ok"}'),
+                )
+                self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+
+                # Tampering with PERF_OPT kernel file in Stage 6 flips gate to STALE with PERF_LOCK_MODIFIED!
+                kernel_f.write_text("def fused_op(x):\n    return x * 999  # TAMPERED\n", encoding="utf-8")
+                tampered_gate = lr.get_external_expert_gate_status(st)
+                self.assertEqual(tampered_gate["status"], "STALE")
+                self.assertFalse(tampered_gate["approved"])
+                self.assertTrue(any("PERF_LOCK_MODIFIED" in sf["reason"] for sf in tampered_gate["stale_files"]))
+
+                # Rewinding EXP_EXECUTION -> PERF_OPT preserves active experiment group (not killed!)
+                st, _ = lr.rewind_stage(st, "PERF_OPT", reason="kernel regression, re-tune")
+                self.assertEqual(st["experiments"][0]["status"], "DESIGNING")
+
+                # 4. UI STAGE_ALLOWED_UI exact parity + 3 new SVG icons
+                g_js = (REPO_ROOT / "assets" / "dashboard_graph.js").read_text(encoding="utf-8")
+                for role in ("perf_kernel_engineer", "perf_equiv_auditor", "exp_runner"):
+                    self.assertIn(f"{role}:", g_js)
+                m_ui = re.search(r"const STAGE_ALLOWED_UI = \{(.*?)\};", g_js, re.S)
+                self.assertIsNotNone(m_ui)
+                ui_map = {}
+                for st_name, roles_raw in re.findall(r"(\w+):\s*new Set\(\[(.*?)\]\)", m_ui.group(1)):
+                    ui_map[st_name] = set(re.findall(r'"([^"]+)"', roles_raw))
+                self.assertEqual(ui_map, lr.STAGE_ALLOWED_ROLES)
 
 
 if __name__ == "__main__":

@@ -2,19 +2,38 @@
       const items = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
       const extGate = getExternalGateMeta();
       const extCls = (v) => ["ADVISORY_PASS", "APPROVE", "ARBITRATION_APPROVED"].includes(v) ? "pill-emerald" : ["ADVISORY_CONCERNS", "REVISE", "STALE"].includes(v) ? "pill-amber" : ["ADVISORY_BLOCKER", "REJECT_FATAL", "ARBITRATION_NEEDED", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-blue";
-      const gateKinds = [
-        ["PLAN_REVIEW", "正式审方案"],
-        ["CODE_REVIEW", "正式审代码"],
-        ["CONFIG_REVIEW", "正式审配置"],
+      const STAGE_GATE_KINDS = {
+        SURVEY: [["SURVEY_REVIEW", "正式审综述与基线"]],
+        IDEA_DESIGN: [["IDEA_REVIEW", "正式审Idea与防撞车"]],
+        EXP_PLAN: [["PLAN_REVIEW", "正式审实验方案"], ["CONFIG_REVIEW", "正式审配置"]],
+        CODE_IMPL: [["CODE_REVIEW", "正式审参考代码"]],
+        PERF_OPT: [["PERF_OPT_REVIEW", "正式审极致提速/算子"]],
+        EXP_EXECUTION: [["RUN_AUDIT_REVIEW", "正式审运行监控"], ["CONFIG_REVIEW", "复核锁定配置"]],
+        VERIFY_CONCLUDE: [["FINAL_REVIEW", "正式审终稿与数据"]],
+      };
+      const STAGE_CHAT_KINDS = {
+        SURVEY: [["SURVEY_SEARCH_PLAN", "联网扩检索词/论文"]],
+        IDEA_DESIGN: [["IDEA_DISCUSSION", "自由讨论Idea"]],
+        PERF_OPT: [["PERF_STRATEGY", "联网会诊融合算子方案"]],
+      };
+      const gateKinds = hasOwn(STAGE_GATE_KINDS, extGate.stage) ? STAGE_GATE_KINDS[extGate.stage] : [
+        ["SURVEY_REVIEW", "审综述"],
+        ["IDEA_REVIEW", "审Idea"],
+        ["PLAN_REVIEW", "审方案"],
+        ["CODE_REVIEW", "审代码"],
+        ["PERF_OPT_REVIEW", "审提速"],
+        ["CONFIG_REVIEW", "审配置"],
       ];
+      const stageChat = hasOwn(STAGE_CHAT_KINDS, extGate.stage) ? STAGE_CHAT_KINDS[extGate.stage] : [];
       const chatKinds = [
-        ["IDEA_DISCUSSION", "自由讨论 Idea"],
+        ...stageChat,
+        ...(stageChat.some(([k]) => k === "IDEA_DISCUSSION") ? [] : [["IDEA_DISCUSSION", "自由讨论 Idea"]]),
         ["CUSTOM", "自定义问答"],
       ];
       const perExpKeys = Object.keys(extGate.perExperiment || {}).filter(k => extGate.perExperiment[k] && typeof extGate.perExperiment[k] === "object");
       const statusTextMap = {
         APPROVED: "已获有效认可（APPROVE，且送审文件指纹未变动），可与内部审查官一同放行",
-        OPTIONAL: "阶段 0/1 为按需关口（未强制阻塞；若显式正式送审被打回仍须整改）",
+        OPTIONAL: "阶段 0（IDLE）为按需讨论阶段，不阻塞立项",
         STALE: `指纹已过期！过审后检测到 ${extGate.staleFiles.length} 份文件被修改/删除，须重新送审`,
         ARBITRATION: "已触发双审冲突或连续 ≥3 轮打回熔断，等待最高权限用户拍板仲裁！",
         BLOCKED: "致命打回（REJECT_FATAL），建议整改重构或触发 kill_experiment / rewind_stage",
@@ -35,10 +54,10 @@
                       <span class="text-sm font-semibold xq-blue">外援专家 · Codex</span>
                       <span class="pill pill-blue mono">max</span>
                       <span class="pill pill-blue mono">gpt-6.3-astra</span>
-                      <span class="pill pill-slate">只读沙箱</span>
+                      <span class="pill pill-slate">只读·联网检索</span>
                       <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
                     </div>
-                    <div class="xq-muted">v12.22 蓝色常驻审稿闸门：免 70% 生命周期换代 · 阶段 2/3/4/5 必过 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
+                    <div class="xq-muted">v13.0 蓝色常驻联网审稿闸门：免 70% 生命周期换代 · 阶段 1–7 全必过 + PERF_OPT 算子指纹锁 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>

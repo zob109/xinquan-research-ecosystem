@@ -30,7 +30,21 @@ from typing import Any, Callable, Optional
 
 DEFAULT_CODEX_MODEL = "gpt-6.3-astra"
 DEFAULT_CODEX_EFFORT = "max"
-ALLOWED_CONSULT_KINDS = ("PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW", "IDEA_DISCUSSION", "CUSTOM")
+DEFAULT_ENABLE_WEB_SEARCH = True
+ALLOWED_CONSULT_KINDS = (
+    "SURVEY_SEARCH_PLAN",
+    "SURVEY_REVIEW",
+    "IDEA_REVIEW",
+    "PLAN_REVIEW",
+    "CODE_REVIEW",
+    "PERF_STRATEGY",
+    "PERF_OPT_REVIEW",
+    "CONFIG_REVIEW",
+    "RUN_AUDIT_REVIEW",
+    "FINAL_REVIEW",
+    "IDEA_DISCUSSION",
+    "CUSTOM",
+)
 ALLOWED_CONSULT_MODES = ("GATE_REVIEW", "DISCUSSION")
 ALLOWED_EFFORTS = ("low", "medium", "high", "xhigh", "max", "ultra", "persistent")
 ALLOWED_EXPERT_VERDICTS = (
@@ -60,7 +74,16 @@ VERDICT_CANONICAL_MAP = {
     "DISCUSSION_NOTE": "DISCUSSION_NOTE",
     "ERROR": "ERROR",
 }
-_GATE_DEFAULT_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
+_GATE_DEFAULT_KINDS = {
+    "SURVEY_REVIEW",
+    "IDEA_REVIEW",
+    "PLAN_REVIEW",
+    "CODE_REVIEW",
+    "PERF_OPT_REVIEW",
+    "CONFIG_REVIEW",
+    "RUN_AUDIT_REVIEW",
+    "FINAL_REVIEW",
+}
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
     r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets?\.(?:json|ya?ml|toml|env|ini|conf)|token\.json|service[-_]account.*\.json|client[-_]secret.*\.json|kubeconfig(?:\..*)?|\.kube/config|\.aws/credentials|\.ssh/config|\.?netrc|_netrc|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
@@ -70,32 +93,75 @@ _MAX_FILE_BYTES = 180_000
 _MAX_TOTAL_ATTACH_BYTES = 360_000
 
 _KIND_GUIDANCE = {
+    "SURVEY_SEARCH_PLAN": (
+        "你是独立顶会级文献检索规划与联网情报外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请：\n"
+        "1. 主动联网检索该课题近 2–3 年顶会（NeurIPS/ICML/ICLR/ACL/CVPR/SC/ASPLOS/MLSys 等）及最新 arXiv 预印本，补齐奠基经典、SOTA 主基线与强反例流派；\n"
+        "2. 输出结构化检索关键词树（同义词/子赛道/核心作者/代码仓库）、必追论文清单（标明 URL / arXiv ID 与是否已核实接收状态，**严禁编造编号**）；\n"
+        "3. 明确提醒内部 `xq_literature_scout` 仍须通过 `paper_fetcher.py` 实盘下载 PDF 并校验 64 位 SHA-256 与三态接收状态方可入库。"
+    ),
+    "SURVEY_REVIEW": (
+        "你是独立顶会级文献综述与基线严审外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请主动联网交叉核查：\n"
+        "1. 综述是否遗漏近 2 年高影响强基线、竞品方法或最新已录用 SOTA（发现关键遗漏直接列为 `blocking_issues`）；\n"
+        "2. 论文清单中每一篇的同行评审接收状态是否准确，严禁把 `PREPRINT_UNREVIEWED` / `UNDER_REVIEW` 混充顶会已接收成果；\n"
+        "3. 横向对比指标是否跨数据集/跨模型规模/跨硬件层级乱拼，科学空白提炼是否站得住脚。"
+    ),
+    "IDEA_REVIEW": (
+        "你是独立顶会级 Idea 原创性与理论红队审稿外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请主动联网查重并重点核查：\n"
+        "1. 撞车查重：联网检索是否已有高度相似的方法/定理/系统，发现实质撞车直接打回；\n"
+        "2. 数学定理/推导严密性、极端反例漏洞与硬件可行性边界；\n"
+        "3. 成功阈值与硬证伪 Kill Criteria 是否定量可证伪、是否完整避开历史《斩杀尸检报告》的旧坑。"
+    ),
     "PLAN_REVIEW": (
-        "你是独立顶会级实验方案审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
+        "你是独立顶会级实验方案审稿外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请重点核查：\n"
         "1. 假设与实验矩阵是否严格单变量、是否存在稻草人基线或超参预算不公平；\n"
         "2. VRAM / FLOPs / MFU / 卡时 / 磁盘预算与快验止损里程碑（Kill Criteria）是否自洽可证伪；\n"
         "3. 多 seed 统计功效、评测口径与潜在泄漏隐患。"
     ),
     "CODE_REVIEW": (
-        "你是独立顶会级科研代码审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
+        "你是独立顶会级科研代码审稿外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请重点核查阶段 4 (`CODE_IMPL`) Golden Reference 正确性：\n"
         "1. 数学公式/算法实现一致性、数值稳定性（FP16/BF16 溢出、除零、缩放地板、NaN 风险）；\n"
         "2. 训练/评测隔离、RNG 种子可控性、数据泄漏、边界条件与静默默认值回退；\n"
-        "3. 性能瓶颈、内存泄漏与可复现性缺陷（每条发现尽量附 `path:line` 与复现/修复建议）。"
+        "3. 是否已备妥 2 步健康探针与 Golden Reference 数值指纹供阶段 5 等价性对齐（每条发现尽量附 `path:line` 与验收标准）。"
+    ),
+    "PERF_STRATEGY": (
+        "你是世界级 HPC / 深度学习系统与自定义算子优化外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。目标：**把训练与实验速度拉满到硬件物理极限！**\n"
+        "1. 根据提交的 Profiler 轨迹（`torch.profiler`/`nsys`/`ncu`/`msprof`）、硬件峰值 TFLOPS/HBM 带宽与 Top-K 热点算子，精准判定瓶颈类型（compute / memory-bw / launch / comm / IO-bound）；\n"
+        "2. 主动联网查找该硬件与算子形态的最新前沿融合技巧（Triton / CUDA / Cutlass / Ascend C / FlashAttention / FP8 / CUDA Graph / NPU Graph / async prefetch / overlap）；\n"
+        "3. 给出按 ROI 排序的具体融合/Tiling/内存布局/通信重叠优化路线图，明确理论上限与每步预期加速比（以及如何保持数值等价与基线公平）。"
+    ),
+    "PERF_OPT_REVIEW": (
+        "你是世界级训练速度极致压缩与算子验收闸门外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。**铁律：绝不允许半吊子速度蒙混放行！**请逐项严审：\n"
+        "1. **Roofline 榨干程度（核心必审！）**：对照硬件理论峰值核算实测 MFU / HBM 带宽利用率 / Kernel Launch 空泡 / DataLoader 与通信等待占比；只要仍存在明显的低成本融合/自定义算子（Triton/CUDA/Ascend C）/Graph/`torch.compile`/IO 预取余量，**坚决裁定 `REVISE`**，并点名下一个最值钱的瓶颈与具体改法！\n"
+        "2. **算子实现与数值等价**：逐行核查自定义算子边界 mask、越界读写、reduction 精度塌缩、反向梯度一致性与 NaN/Inf 风险，对比阶段 4 Golden Reference 误差是否在公差内；\n"
+        "3. **计时反作弊**：确认 warmup、显式设备同步 Event、L2 Flush、同 batch / 同 seq / 同精度；\n"
+        "4. **基线同等加速公平性**：对照组必须同步开启通用算子与编译优化，严禁“只优化自己、拿慢基线吹倍数”。"
     ),
     "CONFIG_REVIEW": (
-        "你是独立实验参数配置审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
+        "你是独立实验参数配置审稿外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请重点核查：\n"
         "1. 学习率/批大小/warmup/权重衰减/精度/梯度裁剪/步数/token 预算是否匹配底座规模与论文口径；\n"
         "2. 对照组与实验组配置 diff 是否存在隐性不公平、调度混杂或漏改参数；\n"
         "3. 硬件拓扑、并发度、检查点频率与评测脚本配置风险。"
     ),
+    "RUN_AUDIT_REVIEW": (
+        "你是独立正式实验运行监控与公平性审查外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请核查阶段 6 (`EXP_EXECUTION`)：\n"
+        "1. 运行代码与算子指纹是否与阶段 5 `PERF_OPT` 过审版 100% 一致（严禁中途私改算子或关闭加速）；\n"
+        "2. 训练/评测曲线是否存在发散、退化或已触及 Kill Criteria 应立即局部止损或回退；\n"
+        "3. 命令行与多 seed 资源配置是否严格公平无漏跑。"
+    ),
+    "FINAL_REVIEW": (
+        "你是独立顶会级终稿与数据一致性审稿外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请核查阶段 7 (`VERIFY_CONCLUDE`)：\n"
+        "1. 论文/结题报告中每个数字、误差棒、显著性检验与加速比是否 100% 溯源至原始实验日志（严查抄错与口径漂移）；\n"
+        "2. 是否存在过度宣称（Overclaiming）、隐藏负结果或未披露局限性；\n"
+        "3. 引用论文的同行评审接收状态徽章是否完整准确、可复现代码/配置说明是否齐全。"
+    ),
     "IDEA_DISCUSSION": (
-        "你是独立顶会级科研合作讨论外援（只读顾问，严禁修改任何文件）。请：\n"
-        "1. 直击核心创新点与最致命反例/撞车风险，不阿谀奉承、不使用模糊吹捧词；\n"
+        "你是独立顶会级科研合作讨论外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请：\n"
+        "1. 直击核心创新点与最致命反例/撞车风险（必要时联网查重），不阿谀奉承、不使用模糊吹捧词；\n"
         "2. 提出可证伪的最小验证实验与清晰的 Kill Criteria；\n"
         "3. 若思路存在根本缺陷，直接指出并给出可行的重构方向。"
     ),
     "CUSTOM": (
-        "你是独立科研顾问外援（只读模式，严禁修改任何文件）。请严谨、直接、基于证据回答下列问题，避免模糊措辞。"
+        "你是独立科研顾问外援（只读沙箱 + 已启用实时联网 `web_search`，严禁修改本地文件）。请严谨、直接、基于证据回答下列问题，避免模糊措辞。"
     ),
 }
 
@@ -460,7 +526,7 @@ def infer_advisory_verdict(kind: str, response_text: str) -> str:
     )
     if matches:
         return matches[-1].upper()
-    if str(kind or "").upper() in ("IDEA_DISCUSSION", "CUSTOM"):
+    if str(kind or "").upper() in ("IDEA_DISCUSSION", "SURVEY_SEARCH_PLAN", "PERF_STRATEGY", "CUSTOM"):
         return "DISCUSSION_NOTE"
     return "ADVISORY_CONCERNS"
 
@@ -598,7 +664,7 @@ def parse_structured_review(
     if eff_mode == "DISCUSSION":
         if canonical not in ("DISCUSSION_NOTE", "REVISE", "REJECT_FATAL", "APPROVE"):
             canonical = "DISCUSSION_NOTE"
-        if not parsed_obj and raw_verdict == "ADVISORY_CONCERNS" and str(kind).upper() in ("IDEA_DISCUSSION", "CUSTOM"):
+        if not parsed_obj and raw_verdict == "ADVISORY_CONCERNS" and str(kind).upper() in ("IDEA_DISCUSSION", "SURVEY_SEARCH_PLAN", "PERF_STRATEGY", "CUSTOM"):
             canonical = "DISCUSSION_NOTE"
         return {
             "verdict": canonical,
@@ -683,16 +749,18 @@ def build_codex_command(
     workdir: Path,
     output_file: Path,
     resume_session_id: str = "",
+    enable_web_search: bool = DEFAULT_ENABLE_WEB_SEARCH,
 ) -> list[str]:
     safe_model = _validate_safe_arg("MODEL", model)
     safe_effort = str(effort or "").strip().lower()
     if safe_effort not in ALLOWED_EFFORTS:
         raise ValueError(f"INVALID_EFFORT: 非法思考强度 {effort!r}，允许 {ALLOWED_EFFORTS}")
+    prefix = [codex_bin, "--search"] if enable_web_search else [codex_bin]
     if resume_session_id:
         safe_sid = _validate_safe_arg("SESSION_ID", resume_session_id)
-        # 注意：`codex exec resume` 不接受 -s / --color / -C，沙箱继承原只读会话，工作目录由 subprocess cwd 指定
+        # 注意：`codex --search exec resume` 中 `--search` 必须位于 `exec` 之前，且 resume 不接受 -s / --color / -C
         return [
-            codex_bin, "exec", "resume",
+            *prefix, "exec", "resume",
             "-m", safe_model,
             "-c", f"model_reasoning_effort={safe_effort}",
             "--skip-git-repo-check",
@@ -702,7 +770,7 @@ def build_codex_command(
             "-",
         ]
     return [
-        codex_bin, "exec",
+        *prefix, "exec",
         "-m", safe_model,
         "-c", f"model_reasoning_effort={safe_effort}",
         "-s", "read-only",
@@ -732,6 +800,7 @@ def run_codex_consultation(
     model: str = DEFAULT_CODEX_MODEL,
     effort: str = DEFAULT_CODEX_EFFORT,
     resume_session_id: str = "",
+    enable_web_search: bool = DEFAULT_ENABLE_WEB_SEARCH,
     timeout_sec: int = 600,
     codex_bin: str = "",
     save_dir: Optional[str | Path] = None,
@@ -808,6 +877,7 @@ def run_codex_consultation(
             workdir=wd,
             output_file=last_msg_path,
             resume_session_id=session_id,
+            enable_web_search=bool(enable_web_search),
         )
         run_fn = runner or subprocess.run
         try:
@@ -881,6 +951,7 @@ def run_codex_consultation(
         "model": str(model).strip(),
         "effort": str(effort).strip().lower(),
         "sandbox": "read-only",
+        "web_search_enabled": bool(enable_web_search),
         "mode": eff_mode,
         "advisory_only": not is_gate,
         "gate_enforced": is_gate,
@@ -926,7 +997,7 @@ def run_codex_consultation(
         md_lines = [
             f"# [{consult_id}] 外援专家{'正式审稿' if is_gate else '自由讨论'}：{clean_title}",
             "",
-            f"- **模式 / 类型**：`{eff_mode}` / `{clean_kind}`（只读沙箱 · 免生命周期换代）",
+            f"- **模式 / 类型**：`{eff_mode}` / `{clean_kind}`（只读沙箱 · {'实时联网 web_search' if enable_web_search else '离线'} · 免生命周期换代）",
             f"- **轮次 / 实验组**：`R{record['review_round']}` / `{record['experiment_id'] or 'STAGE'}`",
             f"- **模型 / 思考强度**：`{record['model']}` / `{record['effort']}`",
             f"- **裁定 / 状态**：`{verdict}`（原始 `{raw_verdict}`，状态 `{status}`，耗时 `{duration_sec}s`）",
@@ -976,6 +1047,7 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_CODEX_MODEL)
     parser.add_argument("--effort", default=DEFAULT_CODEX_EFFORT, choices=ALLOWED_EFFORTS)
     parser.add_argument("--resume", default="", help="Optional Codex thread/session UUID for multi-turn follow-up")
+    parser.add_argument("--no-web-search", action="store_true", help="Disable Codex live web search (--search)")
     parser.add_argument("--timeout", type=int, default=600)
     parser.add_argument("--save-dir", default="")
     args = parser.parse_args()
@@ -992,6 +1064,7 @@ def main() -> int:
         model=args.model,
         effort=args.effort,
         resume_session_id=args.resume,
+        enable_web_search=not args.no_web_search,
         timeout_sec=args.timeout,
         save_dir=args.save_dir or None,
     )

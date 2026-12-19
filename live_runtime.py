@@ -109,6 +109,8 @@ def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
             st[list_k] = []
     if not isinstance(st.get("external_expert_threads"), dict):
         st["external_expert_threads"] = {}
+    if not isinstance(st.get("perf_locked_hashes"), dict):
+        st["perf_locked_hashes"] = {}
     return st
 
 
@@ -169,16 +171,27 @@ def resolve_artifact_html_path(
 
 DEFAULT_ARTIFACT_HTML = resolve_artifact_html_path()
 
-STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"]
+STAGE_ORDER = [
+    "SURVEY",
+    "IDEA_DESIGN",
+    "EXP_PLAN",
+    "CODE_IMPL",
+    "PERF_OPT",
+    "EXP_EXECUTION",
+    "VERIFY_CONCLUDE",
+]
 STAGE_INDEX = {
     "IDLE": 0,
     "SURVEY": 1,
     "IDEA_DESIGN": 2,
     "EXP_PLAN": 3,
-    "EXP_EXECUTION": 4,
-    "VERIFY_CONCLUDE": 5,
+    "CODE_IMPL": 4,
+    "PERF_OPT": 5,
+    "EXP_EXECUTION": 6,
+    "VERIFY_CONCLUDE": 7,
 }
 PRE_EXECUTION_STAGES = {"IDLE", "SURVEY", "IDEA_DESIGN", "EXP_PLAN"}
+PER_EXPERIMENT_STAGES = {"CODE_IMPL", "PERF_OPT", "EXP_EXECUTION"}
 
 # 跨阶段全局治理角色（仅指挥、交接审核、档案沉淀；绝不越权承担具体阶段的科研执行任务）
 GOVERNANCE_ROLES = {"chief_director", "handoff_auditor", "archivist_scribe"}
@@ -190,23 +203,44 @@ STAGE_AUDITOR_ROLES: dict[str, tuple[str, ...]] = {
     "SURVEY": ("baseline_inspector",),
     "IDEA_DESIGN": ("idea_redteam_reviewer",),
     "EXP_PLAN": ("plan_fairness_auditor",),
-    "EXP_EXECUTION": ("code_auditor", "experiment_auditor"),
+    "CODE_IMPL": ("code_auditor",),
+    "PERF_OPT": ("perf_equiv_auditor",),
+    "EXP_EXECUTION": ("experiment_auditor",),
     "VERIFY_CONCLUDE": ("result_verifier",),
 }
 VALID_AUDIT_VERDICTS = {"PASS", "VETO_BLOCKER", "REJECT"}
 EXTERNAL_EXPERT_LIFECYCLE_EXEMPT = True
-EXTERNAL_GATE_REVIEW_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
-EXTERNAL_MANDATORY_STAGES = {"IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"}
-EXTERNAL_OPTIONAL_STAGES = {"IDLE", "SURVEY"}
+EXTERNAL_GATE_REVIEW_KINDS = {
+    "SURVEY_REVIEW",
+    "IDEA_REVIEW",
+    "PLAN_REVIEW",
+    "CODE_REVIEW",
+    "PERF_OPT_REVIEW",
+    "CONFIG_REVIEW",
+    "RUN_AUDIT_REVIEW",
+    "FINAL_REVIEW",
+}
+EXTERNAL_MANDATORY_STAGES = {
+    "SURVEY",
+    "IDEA_DESIGN",
+    "EXP_PLAN",
+    "CODE_IMPL",
+    "PERF_OPT",
+    "EXP_EXECUTION",
+    "VERIFY_CONCLUDE",
+}
+EXTERNAL_OPTIONAL_STAGES = {"IDLE"}
 EXTERNAL_MAX_REVISE_ROUNDS = 3
 
-# 五阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
+# 七阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
     "IDLE": (),
     "SURVEY": ("literature_scout", "survey_synthesizer", "baseline_inspector"),
     "IDEA_DESIGN": ("theory_architect", "idea_redteam_reviewer"),
     "EXP_PLAN": ("experiment_designer", "plan_fairness_auditor"),
-    "EXP_EXECUTION": ("research_engineer", "code_auditor", "experiment_auditor"),
+    "CODE_IMPL": ("research_engineer", "code_auditor"),
+    "PERF_OPT": ("perf_kernel_engineer", "perf_equiv_auditor"),
+    "EXP_EXECUTION": ("exp_runner", "experiment_auditor"),
     "VERIFY_CONCLUDE": ("result_verifier", "paper_writer"),
 }
 
@@ -214,7 +248,12 @@ STAGE_ALLOWED_ROLES: dict[str, set[str]] = {
     st: (set(roles) | GOVERNANCE_ROLES) for st, roles in STAGE_DEDICATED_ROLES.items()
 }
 
-EXECUTION_ONLY_ROLES = set(STAGE_DEDICATED_ROLES["EXP_EXECUTION"]) | {"experiment_operator"}
+EXECUTION_ONLY_ROLES = (
+    set(STAGE_DEDICATED_ROLES["CODE_IMPL"])
+    | set(STAGE_DEDICATED_ROLES["PERF_OPT"])
+    | set(STAGE_DEDICATED_ROLES["EXP_EXECUTION"])
+    | {"experiment_operator"}
+)
 
 ROLE_OWNER_STAGE: dict[str, str] = {
     **{r: "ALL_STAGES" for r in GOVERNANCE_ROLES},
@@ -316,52 +355,81 @@ ROLE_META = {
         "effort": "high",
         "mission": "仅限阶段 3 (EXP_PLAN)：零信任独立编写只读 Python 脚本复算 VRAM/FLOPs/MFU/卡时/磁盘/Roofline 与统计功效，严查稻草人基线、隐性偏袒与阶段 3 零源码边界，持有 VETO_BLOCKER 一票否决权。",
     },
-    # ── 阶段 4 · EXP_EXECUTION（实验子网代码严审与执行，3 专职角色，强制绑定 experiment_id）──
+    # ── 阶段 4 · CODE_IMPL（Golden Reference 算法实现与代码严审，2 专职角色，强制绑定 experiment_id）──
     "research_engineer": {
         "role_name": "算法实现工程师",
         "subagent_type": "xq_research_engineer",
-        "owner_stage": "EXP_EXECUTION",
+        "owner_stage": "CODE_IMPL",
         "stage_label": "阶段4专属",
-        "tag": "实验实现与探针 · high",
+        "tag": "参考实现与探针 · high",
         "effort": "high",
-        "mission": "仅限阶段 4 (EXP_EXECUTION) 按实验组动态拉起：实现受控算法代码、2 步健康探针与真机实验执行，逐条闭环代码审核与执行公平审核否决项。",
+        "mission": "仅限阶段 4 (CODE_IMPL) 按实验组动态拉起：实现数学正确、零泄漏的 Golden Reference 代码与 2 步健康探针并锁定参考数值快照，过审后交阶段 5 极致提速。",
     },
     "code_auditor": {
         "role_name": "代码审核员",
         "subagent_type": "xq_code_auditor",
-        "owner_stage": "EXP_EXECUTION",
+        "owner_stage": "CODE_IMPL",
         "stage_label": "阶段4专属",
-        "tag": "实验专属代码闸 · high",
+        "tag": "正确性代码闸 · high",
         "effort": "high",
-        "mission": "仅限阶段 4 (EXP_EXECUTION) 随每组实验 1 对 1 动态拉起：逐行核查算法代码、数值精度、缩放地板与数据零泄漏，拥有一票否决权。",
+        "mission": "仅限阶段 4 (CODE_IMPL) 随每组实验 1 对 1 动态拉起：逐行核查 Golden Reference 代码、数值精度、缩放地板与数据零泄漏，拥有一票否决权。",
+    },
+    # ── 阶段 5 · PERF_OPT（训练速度极致压缩与算子优化，2 专职角色，强制绑定 experiment_id）──
+    "perf_kernel_engineer": {
+        "role_name": "性能与算子优化工程师",
+        "subagent_type": "xq_perf_kernel_engineer",
+        "owner_stage": "PERF_OPT",
+        "stage_label": "阶段5专属",
+        "tag": "融合算子与极限提速 · high",
+        "effort": "high",
+        "mission": "仅限阶段 5 (PERF_OPT) 按实验组动态拉起：执行 Profiler/Roofline 定位，编写自定义融合算子（Triton/CUDA/Ascend C/Graph/编译/IO 优化）并保持数值等价，把训练速度拉满。",
+    },
+    "perf_equiv_auditor": {
+        "role_name": "等价性与性能真实性严审官",
+        "subagent_type": "xq_perf_equiv_auditor",
+        "owner_stage": "PERF_OPT",
+        "stage_label": "阶段5专属",
+        "tag": "等价与Roofline闸 · high",
+        "effort": "high",
+        "mission": "仅限阶段 5 (PERF_OPT) 随每组实验 1 对 1 动态拉起：独立核验与 Golden Reference 数值等价、反作弊计时、基线同等加速公平与 Roofline 榨干程度，未拉满坚决打回。",
+    },
+    # ── 阶段 6 · EXP_EXECUTION（正式实验执行与公平监控，2 专职角色，强制绑定 experiment_id）──
+    "exp_runner": {
+        "role_name": "实验执行与监控员",
+        "subagent_type": "xq_exp_runner",
+        "owner_stage": "EXP_EXECUTION",
+        "stage_label": "阶段6专属",
+        "tag": "正式实验执行 · high",
+        "effort": "high",
+        "mission": "仅限阶段 6 (EXP_EXECUTION) 按实验组动态拉起：使用阶段 5 锁定 SHA-256 指纹的极致提速代码运行正式多 seed 实验并保存完整日志，严禁中途私改算子。",
     },
     "experiment_auditor": {
         "role_name": "执行公平审核员",
         "subagent_type": "xq_experiment_auditor",
         "owner_stage": "EXP_EXECUTION",
-        "stage_label": "阶段4专属",
+        "stage_label": "阶段6专属",
         "tag": "实验专属执行闸 · high",
         "effort": "high",
-        "mission": "仅限阶段 4 (EXP_EXECUTION) 随每组实验 1 对 1 动态拉起：审核实际运行配置 diff、单变量控制、评测公平性并实时监测 Kill Criteria（一旦触发立即呈报斩杀回退），拥有一票否决权。",
+        "mission": "仅限阶段 6 (EXP_EXECUTION) 随每组实验 1 对 1 动态拉起：审核实际运行配置 diff、阶段 5 算子指纹未篡改、公平性并实时监测 Kill Criteria（越线立即呈报止损），拥有一票否决权。",
     },
-    # ── 阶段 5 · VERIFY_CONCLUDE（统计验真、消融与结题，2 专职角色）──
+    # ── 阶段 7 · VERIFY_CONCLUDE（统计验真、消融与结题，2 专职角色）──
     "result_verifier": {
         "role_name": "统计与结果验真员",
         "subagent_type": "xq_result_verifier",
         "owner_stage": "VERIFY_CONCLUDE",
-        "stage_label": "阶段5专属",
+        "stage_label": "阶段7专属",
         "tag": "原始日志统计验真 · high",
         "effort": "high",
-        "mission": "仅限阶段 5 (VERIFY_CONCLUDE)：从原始逐条 JSONL/训练日志独立重算多 seed 均值/方差/置信区间与显著性检验，终判是否触发 Kill Criteria 并拦截假阳性，拥有一票否决权。",
+        "mission": "仅限阶段 7 (VERIFY_CONCLUDE)：从原始逐条 JSONL/训练日志独立重算多 seed 均值/方差/置信区间与显著性检验，终判是否触发 Kill Criteria 并拦截假阳性，拥有一票否决权。",
     },
     "paper_writer": {
         "role_name": "顶会论文与实验报告编纂员",
         "subagent_type": "xq_paper_writer",
         "owner_stage": "VERIFY_CONCLUDE",
-        "stage_label": "阶段5专属",
+        "stage_label": "阶段7专属",
         "tag": "论文与结题编纂 · high",
         "effort": "high",
-        "mission": "仅限阶段 5 (VERIFY_CONCLUDE)：严格基于统计与结果验真员 PASS 的原始数据与已接收文献白名单撰写顶会级论文/实验结题报告，严禁夸大与无出处数字。",
+        "mission": "仅限阶段 7 (VERIFY_CONCLUDE)：严格基于统计与结果验真员 PASS 的原始数据与已接收文献白名单撰写顶会级论文/实验结题报告，严禁夸大与无出处数字。",
     },
 }
 
@@ -612,7 +680,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.22_blue_codex_carryforward_arb_hardened",
+        "version": "v13.0_7stage_perf_opt_web_codex",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -635,6 +703,7 @@ def create_empty_state(
         "audits": [],
         "external_consults": [],
         "external_expert_threads": {},
+        "perf_locked_hashes": {},
         "handoffs": [],
         "archived_agents": [],
         "killed_ideas": [],
@@ -1022,10 +1091,14 @@ def _infer_audit_stage(audit: dict[str, Any]) -> str:
     if st in STAGE_INDEX:
         return st
     blob = f"{audit.get('audit_id', '')} {audit.get('audit_type', '')} {audit.get('auditor_role', '')}".upper()
-    if "STAGE5" in blob or "RESULT_VERIF" in blob or "FINAL_MANUSCRIPT" in blob:
+    if "STAGE7" in blob or "RESULT_VERIF" in blob or "FINAL_MANUSCRIPT" in blob:
         return "VERIFY_CONCLUDE"
-    if "STAGE4" in blob or "CODE_AUDIT" in blob or "EXPERIMENT_AUDIT" in blob:
+    if "STAGE6" in blob or "EXPERIMENT_AUDIT" in blob or "RUN_AUDIT" in blob:
         return "EXP_EXECUTION"
+    if "STAGE5" in blob or "PERF_OPT" in blob or "PERF_EQUIV" in blob or "ROOFLINE" in blob:
+        return "PERF_OPT"
+    if "STAGE4" in blob or "CODE_AUDIT" in blob:
+        return "CODE_IMPL"
     if "STAGE3" in blob or "EXP_PLAN" in blob or "PLAN_FAIRNESS" in blob:
         return "EXP_PLAN"
     if "STAGE2" in blob or "IDEA_REDTEAM" in blob or "REDTEAM_KILLGATE" in blob or "ACCEPTED_POOL" in blob:
@@ -1041,6 +1114,8 @@ def _infer_auditor_role_id(audit: dict[str, Any]) -> str:
         return rid
     atype = str(audit.get("audit_type") or "").upper()
     arole = str(audit.get("auditor_role") or "")
+    if "PERF" in atype or "EQUIV" in atype or "ROOFLINE" in atype or "等价" in arole or "性能" in arole:
+        return "perf_equiv_auditor"
     if "CODE" in atype or "代码" in arole:
         return "code_auditor"
     if "EXPERIMENT" in atype or "EXEC" in atype or "实验数据" in arole:
@@ -1268,7 +1343,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.22_blue_codex_carryforward_arb_hardened"
+    state["version"] = "v13.0_7stage_perf_opt_web_codex"
     if archived_ids:
         append_log(
             state,
@@ -1359,7 +1434,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.22_blue_codex_carryforward_arb_hardened"
+    state["version"] = "v13.0_7stage_perf_opt_web_codex"
 
     append_log(
         state,
@@ -1398,8 +1473,8 @@ def register_experiment(
     """在阶段 4 注册受控里程碑实验组（1 experiment_id = 1 个里程碑实验组，严禁按单 seed 爆炸拆组）。"""
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁注册新实验组！")
-    if state.get("research_stage") != "EXP_EXECUTION":
-        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 4 (EXP_EXECUTION) 注册实验组！")
+    if state.get("research_stage") not in PER_EXPERIMENT_STAGES:
+        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在 {sorted(PER_EXPERIMENT_STAGES)} 注册实验组！")
     clean_exp_id = str(exp_id or "").strip()
     if not clean_exp_id:
         raise ValueError("INVALID_EXPERIMENT_ID: exp_id 不能为空或纯空白！")
@@ -1541,8 +1616,8 @@ def kill_experiment(
     ensure_dirs()
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先解冻后再执行实验分支斩杀！")
-    if state.get("research_stage") != "EXP_EXECUTION":
-        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，kill_experiment() 仅用于阶段 4 (EXP_EXECUTION) 局部止损！")
+    if state.get("research_stage") not in PER_EXPERIMENT_STAGES:
+        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，kill_experiment() 仅用于 {sorted(PER_EXPERIMENT_STAGES)} 局部止损！")
     if not (reason or "").strip():
         raise ValueError("KILL_REASON_REQUIRED: 局部斩杀实验分支必须提供实证原因！")
     exp = next((e for e in state.get("experiments", []) if isinstance(e, dict) and e.get("exp_id") == exp_id), None)
@@ -1690,7 +1765,7 @@ def register_audit(
             f"AUDITOR_EXPERIMENT_MISMATCH: 审核员 {auditor_agent_id} 专属于实验组 {bound_exp_id}，严禁越权代签实验组 {req_exp_id} 的审计单！"
         )
     eff_exp_id = bound_exp_id or req_exp_id
-    if curr_stage == "EXP_EXECUTION" and eff_exp_id:
+    if curr_stage in PER_EXPERIMENT_STAGES and eff_exp_id:
         reg_exps = [e for e in state.get("experiments", []) if isinstance(e, dict) and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter]
         if reg_exps and not any(e.get("exp_id") == eff_exp_id for e in reg_exps):
             raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {eff_exp_id} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
@@ -1914,11 +1989,24 @@ def _evaluate_single_external_target(
         if rv in ("REVISE", "REJECT_FATAL"):
             reject_streak += 1
 
-    # Check SHA-256 fingerprint freshness on disk (prevents editing files after approval!)
+    # Check SHA-256 fingerprint freshness on disk (prevents editing files after approval OR mutating PERF_OPT kernels in Stage 6!)
     stale_files: list[dict[str, str]] = []
+    seen_stale_paths: set[str] = set()
     if check_disk_hashes and isinstance(latest.get("file_hashes"), dict) and latest["file_hashes"]:
         hash_base = Path(latest["workdir"]) if str(latest.get("workdir") or "").strip() else BASE_DIR
-        stale_files = detect_stale_files(latest["file_hashes"], base_dir=hash_base)
+        for sf in detect_stale_files(latest["file_hashes"], base_dir=hash_base):
+            stale_files.append(sf)
+            seen_stale_paths.add(str(sf.get("path") or ""))
+    if check_disk_hashes and target_stage == "EXP_EXECUTION" and exp_id:
+        locked_map = state.get("perf_locked_hashes") if isinstance(state.get("perf_locked_hashes"), dict) else {}
+        lock_entry = locked_map.get(f"iter{target_iter}#{exp_id}")
+        if isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]:
+            lock_base = Path(lock_entry["workdir"]) if str(lock_entry.get("workdir") or "").strip() else BASE_DIR
+            for sf in detect_stale_files(lock_entry["file_hashes"], base_dir=lock_base):
+                sp = str(sf.get("path") or "")
+                if sp not in seen_stale_paths:
+                    stale_files.append({"path": sp, "reason": f"PERF_LOCK_{sf.get('reason', 'MODIFIED')}"})
+                    seen_stale_paths.add(sp)
 
     conflict_detected = (
         (internal_st == "PASS" and cv in ("REVISE", "REJECT_FATAL"))
@@ -2002,7 +2090,7 @@ def get_external_expert_gate_status(
     target_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1) if iteration is None else max(1, _safe_nonneg_int(iteration, 1) or 1)
     clean_eid = str(experiment_id or "").strip()
 
-    if target_stage == "EXP_EXECUTION" and not clean_eid:
+    if target_stage in PER_EXPERIMENT_STAGES and not clean_eid:
         active_exps = [
             e for e in state.get("experiments", [])
             if isinstance(e, dict)
@@ -2082,6 +2170,10 @@ def build_stage_evidence_pack(
                     auto_files.append(str(cand_vf.resolve()))
 
     if stage == "EXP_EXECUTION" and experiment_id:
+        locked_map = state.get("perf_locked_hashes") if isinstance(state.get("perf_locked_hashes"), dict) else {}
+        lock_entry = locked_map.get(f"iter{curr_iter}#{experiment_id}")
+        if isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]:
+            lines.append(f"- 阶段 5 `PERF_OPT` 锁定指纹（{len(lock_entry['file_hashes'])} 份，源自 `{lock_entry.get('consult_id', '')}`）：禁止在阶段 6 篡改算子或关停加速！")
         exp = next((e for e in state.get("experiments", []) if isinstance(e, dict) and e.get("exp_id") == experiment_id), None)
         if exp:
             lines.append(f"- 实验组：`{exp.get('exp_id')}` · {exp.get('name', '')} · milestone=`{exp.get('milestone', '')}` · status=`{exp.get('status', '')}`")
@@ -2178,7 +2270,7 @@ def advance_stage(
                 raise RuntimeError(
                     f"STAGE_EXIT_DUAL_AUDIT_INCOMPLETE: 阶段 {curr_stage}（迭代 #{curr_iter}）缺少必审角色 {missing_roles} 的 PASS 放行单（严禁单审蒙混进入 {next_stage}）！"
                 )
-            if curr_stage == "EXP_EXECUTION":
+            if curr_stage in PER_EXPERIMENT_STAGES:
                 iter_exps = [
                     e for e in state.get("experiments", [])
                     if isinstance(e, dict) and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
@@ -2186,7 +2278,7 @@ def advance_stage(
                 active_exps = [e for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
                 if iter_exps and not active_exps:
                     raise RuntimeError(
-                        f"STAGE4_NO_SURVIVING_EXPERIMENTS: 阶段 4（迭代 #{curr_iter}）全部 {len(iter_exps)} 个实验组均已斩杀，无存活实证分支，请调用 rewind_stage() 科学回退至阶段 2/3，严禁空手推进至阶段 5！"
+                        f"STAGE4_NO_SURVIVING_EXPERIMENTS: 阶段 {curr_stage}（迭代 #{curr_iter}）全部 {len(iter_exps)} 个实验组均已斩杀，无存活实证分支，请调用 rewind_stage() 科学回退，严禁空手推进至 {next_stage}！"
                     )
                 for exp in active_exps:
                     eid = exp.get("exp_id", "")
@@ -2198,7 +2290,7 @@ def advance_stage(
                     missing_exp_roles = [r for r in expected_auditors if r not in exp_pass_roles]
                     if missing_exp_roles:
                         raise RuntimeError(
-                            f"STAGE4_EXPERIMENT_AUDIT_INCOMPLETE: 阶段 4 活跃实验组 {eid} 缺少 {missing_exp_roles} 的 PASS 放行单，严禁带未审实验进入阶段 5！"
+                            f"STAGE4_EXPERIMENT_AUDIT_INCOMPLETE: 阶段 {curr_stage} 活跃实验组 {eid} 缺少 {missing_exp_roles} 的 PASS 放行单，严禁带未审实验进入 {next_stage}！"
                         )
         if require_external_expert_approval and not (supreme_override_reason or "").strip():
             ext_gate = get_external_expert_gate_status(state, curr_stage, iteration=curr_iter)
@@ -2253,6 +2345,36 @@ def advance_stage(
                 cids_to_kill.append(cid)
         state["agents"] = kept_agents
     _sync_active_chief_pointers(state)
+
+    # 阶段 5 (PERF_OPT) 过审进入阶段 6 (EXP_EXECUTION) 时，锁定各实验组过审算子/代码 SHA-256 指纹，防正式实验前偷改！
+    if curr_stage == "PERF_OPT" and next_stage == "EXP_EXECUTION":
+        if not isinstance(state.get("perf_locked_hashes"), dict):
+            state["perf_locked_hashes"] = {}
+        active_lock_exps = [
+            str(e.get("exp_id") or "").strip()
+            for e in state.get("experiments", [])
+            if isinstance(e, dict)
+            and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
+            and e.get("status") not in KILLED_EXPERIMENT_STATUSES
+            and str(e.get("exp_id") or "").strip()
+        ]
+        for eid in active_lock_exps:
+            tkey = _external_target_key("PERF_OPT", curr_iter, eid)
+            th = (state.get("external_expert_threads") or {}).get(tkey)
+            if isinstance(th, dict) and isinstance(th.get("file_hashes"), dict) and th["file_hashes"]:
+                prev_g = next(
+                    (
+                        c for c in state.get("external_consults", [])
+                        if isinstance(c, dict) and c.get("consult_id") == th.get("last_consult_id")
+                    ),
+                    None,
+                )
+                state["perf_locked_hashes"][f"iter{curr_iter}#{eid}"] = {
+                    "consult_id": str(th.get("last_consult_id") or ""),
+                    "workdir": str((prev_g or {}).get("workdir") or BASE_DIR),
+                    "file_hashes": dict(th["file_hashes"]),
+                    "locked_at": now_ts(),
+                }
 
     state["research_stage"] = next_stage
     state["stage_gate"] = {
@@ -2361,7 +2483,7 @@ def conclude_research(
         "stage": "VERIFY_CONCLUDE",
         "next_stage": None,
         "status": "CONCLUDED",
-        "title": f"阶段 5 (VERIFY_CONCLUDE) 双闸终审通过 · 科研结题（迭代 #{curr_iter}）",
+        "title": f"阶段 7 (VERIFY_CONCLUDE) 双闸终审通过 · 科研结题（迭代 #{curr_iter}）",
         "summary": summary or "已完成原始数据独立验真（RESULT_VERIFICATION）与终稿一致性复核（FINAL_MANUSCRIPT_AUDIT）双闸 PASS，正式结题。",
         "final_deliverables": list(final_deliverables or []),
         "requested_at": now_ts(),
@@ -2431,6 +2553,10 @@ def rewind_stage(
             inferred_kind = "IDEA_KILL"
         elif target_stage == "EXP_PLAN":
             inferred_kind = "PLAN_REVISION"
+        elif target_stage == "PERF_OPT":
+            inferred_kind = "PERF_TUNING"
+        elif target_stage == "CODE_IMPL":
+            inferred_kind = "CODE_FIX"
         elif target_stage == "EXP_EXECUTION":
             inferred_kind = "VERIFY_SUPPLEMENT"
         else:
@@ -2492,8 +2618,8 @@ def rewind_stage(
         postmortem_file_str = str(pm_file)
         state.setdefault("killed_ideas", []).insert(0, pm)
 
-    # 2. 若回退至阶段 4 之前，将进行中实验标记为 KILLED_BY_REWIND（保留历史供大屏置灰折叠呈现探索脉络）
-    if target_idx < STAGE_INDEX["EXP_EXECUTION"]:
+    # 2. 若回退至阶段 4 (CODE_IMPL) 之前，将进行中实验标记为 KILLED_BY_REWIND（保留历史供大屏置灰折叠呈现探索脉络）
+    if target_idx < STAGE_INDEX["CODE_IMPL"]:
         for exp in state.get("experiments", []):
             if isinstance(exp, dict) and exp.get("status") not in KILLED_EXPERIMENT_STATUSES:
                 exp["status"] = "KILLED_BY_REWIND"
@@ -2737,9 +2863,9 @@ def upsert_agent(
             f"STAGE_ROLE_ISOLATION_VIOLATION: 当前处于阶段 {stage}，角色 {role_id} ({meta['role_name']}) 专属于阶段 {owner}，严禁跨阶段混用！当前阶段合法专职角色为：{list(STAGE_DEDICATED_ROLES.get(stage, ()))}"
         )
 
-    if stage == "EXP_EXECUTION" and role_id in STAGE_DEDICATED_ROLES["EXP_EXECUTION"] and not (experiment_id or (existing and existing.get("experiment_id"))):
+    if stage in PER_EXPERIMENT_STAGES and role_id in STAGE_DEDICATED_ROLES[stage] and not (experiment_id or (existing and existing.get("experiment_id"))):
         raise ValueError(
-            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组里程碑实验配 1 套专属子网）！"
+            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 {stage} 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组里程碑实验配 1 套专属子网）！"
         )
 
     # 严防绕开【工作交接审核员】直接偷开 Gen-2、重放已消费交接单、或同阶段同岗超 70% 替代节点！
@@ -3405,7 +3531,7 @@ def audit_runtime_handoff(
             aid = str(v.get("audit_id") or "").strip()
             if aid and aid not in eff_blockers:
                 eff_blockers.append(aid)
-        if out_ag.get("role_id") == "chief_director" or curr_stage in ("IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"):
+        if out_ag.get("role_id") == "chief_director" or curr_stage in ("IDEA_DESIGN", "EXP_PLAN", "CODE_IMPL", "PERF_OPT", "EXP_EXECUTION", "VERIFY_CONCLUDE"):
             for pm in state.get("killed_ideas", []):
                 if not isinstance(pm, dict):
                     continue
@@ -3553,9 +3679,9 @@ def complete_agent_rotation(
         raise RuntimeError(
             f"STAGE_ROLE_ISOLATION_VIOLATION: 当前处于阶段 {curr_stage}，待换代角色 {out_ag['role_id']} 已不属于本阶段，严禁在旧节点被归档前强行换代（请先推进/回退清理）！"
         )
-    if curr_stage == "EXP_EXECUTION" and out_ag["role_id"] in STAGE_DEDICATED_ROLES["EXP_EXECUTION"] and not str(out_ag.get("experiment_id") or "").strip():
+    if curr_stage in PER_EXPERIMENT_STAGES and out_ag["role_id"] in STAGE_DEDICATED_ROLES[curr_stage] and not str(out_ag.get("experiment_id") or "").strip():
         raise ValueError(
-            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {out_ag['role_id']} 缺少 experiment_id，严禁半提交换代！"
+            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 {curr_stage} 角色 {out_ag['role_id']} 缺少 experiment_id，严禁半提交换代！"
         )
     # 原子性预校验（严禁在修改 state 或落盘 vault 后才报错，并彻底堵死复用旧代 conversation_id 或撞车其他活跃节点 ID；允许原地复用 outgoing_agent_id 槽位升级 Gen-(N+1)！）
     if incoming_agent_id != outgoing_agent_id and any(isinstance(a, dict) and a.get("agent_id") == incoming_agent_id for a in state.get("agents", [])):
@@ -3686,6 +3812,7 @@ def consult_external_expert(
     model: str = "gpt-6.3-astra",
     effort: str = "max",
     resume_session_id: str = "",
+    enable_web_search: bool = True,
     timeout_sec: int = 600,
     codex_bin: str = "",
     runner: Any = None,
@@ -3733,7 +3860,7 @@ def consult_external_expert(
         state["external_expert_threads"] = {}
 
     if eff_mode == "GATE_REVIEW":
-        if curr_stage == "EXP_EXECUTION" and clean_eid:
+        if curr_stage in PER_EXPERIMENT_STAGES and clean_eid:
             iter_exps = [
                 e for e in state.get("experiments", [])
                 if isinstance(e, dict)
@@ -3793,6 +3920,7 @@ def consult_external_expert(
         model=model,
         effort=effort,
         resume_session_id=eff_resume,
+        enable_web_search=bool(enable_web_search),
         timeout_sec=timeout_sec,
         codex_bin=codex_bin,
         save_dir=DELIVERABLES_DIR / "external_consults",
@@ -3880,7 +4008,7 @@ def consult_external_expert(
         action=f"EXTERNAL_CODEX_{rec['verdict']}",
         detail=(
             f"{gate_note} [{rec['consult_id']}] R{rec['review_round']} "
-            f"({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, stage={curr_stage}, iter=#{curr_iter}, "
+            f"({rec['model']}/{rec['effort']}, web={rec.get('web_search_enabled', True)}, {rec['duration_sec']}s, stage={curr_stage}, iter=#{curr_iter}, "
             f"files={len(rec.get('file_hashes') or {})}{(' · 移除了上轮文件:' + ','.join(dropped_files)) if dropped_files else ''}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}"
         ),
         verdict="ARBITRATION_NEEDED" if rec.get("arbitration_needed") else rec["verdict"],
@@ -3919,7 +4047,7 @@ def resolve_external_arbitration(
         raise ValueError(f"INVALID_ARBITRATION_STAGE: 非法仲裁阶段 {target_stage!r}，允许 ('IDLE', *STAGE_ORDER)")
     target_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     clean_eid = str(experiment_id or "").strip()
-    if target_stage == "EXP_EXECUTION":
+    if target_stage in PER_EXPERIMENT_STAGES:
         iter_exps = [
             e for e in state.get("experiments", [])
             if isinstance(e, dict)

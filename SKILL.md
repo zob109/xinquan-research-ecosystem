@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 蓝色常驻免生命周期换代外援专家 Codex（默认 `gpt-6.3-astra` / `max`：关口分级强制门禁〔阶段1按需、2/3/4/5必过〕+ 阶段4逐实验组隔离 + 附件 SHA-256 防偷改 STALE 检测 + 结构化 JSON 三档裁定〔APPROVE/REVISE/REJECT_FATAL + minor_notes 不阻塞〕+ 同关口自动续聊增量核销 + 双审冲突/3轮熔断用户仲裁 + 讨论/送审彻底解耦） + 零绕过全链路运行时硬锁 + 按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产（主图主管右侧蓝色「外援·Codex」子 Agent 风格闸门节点与双模式抽屉/台账），严禁另行手写前端。
+description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`〕 + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 3 轮熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
 ---
-# 心泉科研生态系统 v12.22（Antigravity 原生 · 五阶段严格专职隔离 + 蓝色外援分级硬闸门与仲裁版）
+# 心泉科研生态系统 v13.0（Antigravity 原生 · 七阶段严格专职隔离 + 极致提速算子阶段 + 全阶段联网蓝色外援）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -75,16 +75,16 @@ description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28430 | `3c2fa69e300f` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33526 | `f8f8f9ace6ec` |
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23360 | `bf4a9bfb7623` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21956 | `2f4304c7621d` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 42792 | `1c3c37df09f5` |
-| `live_runtime.py` | `live_runtime.py` | 207921 | `4846cc967f19` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 49283 | `26b13a5cddd8` |
+| `live_runtime.py` | `live_runtime.py` | 214331 | `8aebe0c5bad3` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 53875 | `d965dcca3108` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 35166 | `a33a3386c39d` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 30818 | `6c82939397e1` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 55881 | `0fddda69f7c0` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 35614 | `30271106b46b` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32037 | `0174871d9df7` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -98,21 +98,23 @@ description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同
 
 ---
 
-## 一、核心拓扑与五阶段 15 角色严格专职隔离矩阵
+## 一、核心拓扑与七阶段 18 角色严格专职隔离矩阵
 
 1. **外层主会话 = 极简传令与生命周期守护壳（Router & Lifecycle Guardian）**：
    - 同级平铺挂载唯一科研主管 `Gen-N (xhigh)` 与当前阶段专职专家子会话 (`high`)；
    - 主管 `xq_chief_session` 不持有下属子会话树，因此满 70% 换代或被 `kill` 时**绝不误杀在岗科研下属**。
-2. **15 角色严格专职分工表（每个专业角色仅归属唯一阶段，零跨阶段混用！）**：
+2. **18 角色严格专职分工表（每个专业角色仅归属唯一阶段，零跨阶段混用！阶段 1–7 出口均必过蓝色联网外援 Codex）**：
 
-| 阶段 | 阶段代号 | 阶段专职执行/设计角色 | 阶段专职红队/审核角色（`VETO_BLOCKER`） | 本阶段严禁事项 |
+| 阶段 | 阶段代号 | 阶段专职执行/设计角色 | 阶段专职红队/审核角色（`VETO_BLOCKER`） | 蓝色联网外援（`codex --search exec -s read-only`） |
 | :--- | :--- | :--- | :--- | :--- |
-| **全局治理** | `ALL_STAGES` | `xq_chief_session`（科研主管 `xhigh` · 全局唯一单例锁）<br>`xq_archivist_scribe`（学术档案与沉淀编纂员 · **波次完工封存/换代归档/斩杀尸检必经编纂官**，复用长驻防空烧） | `xq_handoff_auditor`（工作交接审核员 · 10 闸 6 红线，**代码硬锁防绕开偷开 Gen-2/同岗替代**；自身满 70% 时由对等新代或主管代审破除死锁） | 不越权兼任具体阶段调研/设计/写代码；严禁直接调内部 `_archive_agent_to_vault()` 糊弄业务结项 |
-| **阶段 1** | `SURVEY` | `xq_literature_scout`（专项文献调研员，可多路并行）<br>`xq_survey_synthesizer`（前沿综述综合员） | `xq_baseline_inspector`（文献与基线纠察员 · `%PDF` 魔数 + SHA-256 + 接收状态两阶段严审） | 严禁越界写阶段 2 形式化 Idea 或阶段 3 方案 |
-| **阶段 2** | `IDEA_DESIGN` | `xq_theory_architect`（理论与 Idea 架构师 · 强制继承全部斩杀尸检避坑清单） | `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 独立数值反例/撞车查重，**授权调用 `paper_fetcher.py` 落盘撞车反证论文**） | 严禁兼职阶段 1 全景综述或阶段 3 实验排期/源码 |
-| **阶段 3** | `EXP_PLAN` | `xq_experiment_designer`（实验方案设计师 · 真实硬件/VRAM/卡时/Fast-Track/统计功效） | `xq_plan_fairness_auditor`（实验方案公平性预审官 · 独立 Python 复算/反稻草人/防偏袒） | **严禁输出可运行阶段 4 源码或占卡跑实验** |
-| **阶段 4** | `EXP_EXECUTION` | `xq_research_engineer`（算法实现工程师 · 强制按**里程碑实验组**绑定 `experiment_id`，禁按单 seed 拆组，单写者/分目录隔离） | `xq_code_auditor`（代码审核员 · 1 组 1 名）<br>`xq_experiment_auditor`（执行公平审核员 · 1 组 1 名，监测 Kill Criteria，支持 `kill_experiment()` 局部止损） | 须用户书面批准进入阶段 4；未获双审 PASS 严禁长训 |
-| **阶段 5** | `VERIFY_CONCLUDE` | `xq_paper_writer`（顶会论文与实验报告编纂员 · 初稿必送二审） | `xq_result_verifier`（统计与结果验真员 · **前后双闸**：第一闸原始日志统计验真，第二闸 `FINAL_MANUSCRIPT_AUDIT` 终稿数据-宣称一致性复核） | 第一闸未 PASS 严禁宣称成功；第二闸未 PASS 严禁结题 |
+| **全局治理** | `ALL_STAGES` | `xq_chief_session`（科研主管 `xhigh` · 单例锁）<br>`xq_archivist_scribe`（档案与沉淀编纂员） | `xq_handoff_auditor`（工作交接审核员 · 10 闸 6 红线） | 常驻免换代 · 随时 `CUSTOM` / `IDEA_DISCUSSION` |
+| **阶段 1** | `SURVEY` | `xq_literature_scout`（专项文献调研员）<br>`xq_survey_synthesizer`（前沿综述综合员） | `xq_baseline_inspector`（文献与基线纠察员 · `%PDF` + SHA-256 + 接收状态） | `SURVEY_SEARCH_PLAN`（联网扩检索）<br>**必过 `SURVEY_REVIEW`**（严审综述与漏检基线） |
+| **阶段 2** | `IDEA_DESIGN` | `xq_theory_architect`（理论与 Idea 架构师 · 继承尸检避坑） | `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 数值反例/撞车查重） | `IDEA_DISCUSSION`（头脑风暴）<br>**必过 `IDEA_REVIEW`**（联网查重与理论审查） |
+| **阶段 3** | `EXP_PLAN` | `xq_experiment_designer`（实验方案设计师 · 禁输出源码） | `xq_plan_fairness_auditor`（实验方案公平性预审官） | **必过 `PLAN_REVIEW` + `CONFIG_REVIEW`** |
+| **阶段 4** | `CODE_IMPL` | `xq_research_engineer`（算法实现工程师 · 绑 `experiment_id`，交付 Golden Reference） | `xq_code_auditor`（代码审核员 · 1 组 1 名，锁定数值参考指纹） | **必过 `CODE_REVIEW`**（逐 `experiment_id` 隔离） |
+| **阶段 5** | **`PERF_OPT`** | **`xq_perf_kernel_engineer`**（性能与算子优化工程师 · Profiler/Roofline/Triton/CUDA/Ascend C） | **`xq_perf_equiv_auditor`**（等价性与性能真实性严审官 · 未拉满坚决打回） | `PERF_STRATEGY`（联网会诊融合算子方案）<br>**必过 `PERF_OPT_REVIEW`**（榨干 Roofline + 锁指纹进阶段 6） |
+| **阶段 6** | `EXP_EXECUTION` | **`xq_exp_runner`**（实验执行与监控员 · 禁私改过审算子） | `xq_experiment_auditor`（执行公平审核员 · 监测 Kill 线） | **必过 `RUN_AUDIT_REVIEW` / `CONFIG_REVIEW`**（校验阶段 5 锁定指纹防偷改） |
+| **阶段 7** | `VERIFY_CONCLUDE` | `xq_paper_writer`（顶会论文与实验报告编纂员） | `xq_result_verifier`（统计与结果验真员 · 前后双闸） | **必过 `FINAL_REVIEW`**（原始日志↔终稿逐数复核） |
 
 ---
 
@@ -167,20 +169,17 @@ description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同
 
 ---
 
-## 五、蓝色常驻外援专家分级审稿闸门（v12.22 · 本地 Codex CLI · `gpt-6.3-astra` / `max`）
+## 五、蓝色常驻联网外援专家全阶段硬闸门（v13.0 · 本地 Codex CLI · `codex --search exec -s read-only` · `gpt-6.3-astra` / `max`）
 
 外援专家 Codex 在大屏中以**主管右侧的蓝色子 Agent 风格节点**（`外援·Codex`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert()` 调用本机 Codex CLI：
-1. **默认模型与安全边界**：`gpt-6.3-astra` / `max`（单次 `-c model_reasoning_effort=max` 覆盖，不改动用户 `~/.codex/config.toml`）；强制 `-s read-only` 只读沙箱 + `shell=False` + 敏感凭据自动拦截；全局急停冻结态禁止调用。
+1. **默认启用实时联网检索 + 只读安全沙箱**：默认构造 `codex --search exec -s read-only`（`--search` 严格置于 `exec` 之前，实测兼容 `codex-cli 0.177.1` 的 `exec` 与 `exec resume`；可显式 `--no-web-search` 关闭）；`shell=False` + 敏感凭据自动拦截 + 全局急停冻结态禁止调用。**任何经 Codex 联网搜回的候选论文仍须经内部 `paper_fetcher.py` 实盘下载 PDF 并校验 64 位 SHA-256 与三态接收状态方可入库！**
 2. **双模式彻底解耦**：
-   - `mode="GATE_REVIEW"`（默认用于 `PLAN_REVIEW` / `CODE_REVIEW` / `CONFIG_REVIEW`）：正式送审挂闸门、绑定 SHA-256 指纹与自动证据包；
-   - `mode="DISCUSSION"`（默认用于 `IDEA_DISCUSSION` / `CUSTOM`）：自由头脑风暴沙箱，**永远不触碰、解锁或锁定闸门**。
-3. **关口分级强制门禁 + 阶段 4 逐实验组隔离**：
-   - `IDLE` / `SURVEY`（阶段 1）：`OPTIONAL` 按需调用（未送审不阻塞；显式正式送审被打回仍拦截）；
-   - `IDEA_DESIGN` / `EXP_PLAN` / `EXP_EXECUTION` / `VERIFY_CONCLUDE`（阶段 2/3/4/5）：**必过硬锁**；阶段 4 按每个存活 `experiment_id` 独立核验（绝不“审 A 放 B”，已斩杀分支不死锁其余存活分支）。
-4. **结构化 JSON 三档裁定 + 防橡皮图章**：要求 `APPROVE`（认可放行，`minor_notes[]` 不阻断）/ `REVISE`（`blocking_issues[]` 未清零阻断）/ `REJECT_FATAL`（致命打回，建议回退或斩杀）；**若声明 `APPROVE` 但仍含 `OPEN` blocker 或 `STILL_OPEN` 核销项，自动降级为 `REVISE`**。
-5. **SHA-256 防偷改（`STALE`）**：记录 `file_hashes`；`advance_stage()`、`conclude_research()` 与 `render_dashboard()` 实时复算磁盘 SHA-256，任意文件改动或删除即判 **`STALE`** 失効须重审。
-6. **自动证据打包 + 同关口增量续聊 + 3 轮仲裁熔断**：
-   - 自动注入阶段论文接收表、历史 `POSTMORTEM` 尸检、实验元数据、`git diff --stat` 与内部裁定摘要；
-   - 同一 `(stage, iteration, experiment_id)` 第 2 轮起自动 `resume` 复用 `session_id` 并投喂上轮 `OPEN` blocker 与变化文件清单；
-   - 连续打回 **`>= 3` 轮**，或与内部审查官结论冲突（`REJECT_FATAL` 即升，一般 `REVISE` 第 2 轮升）自动置 **`ARBITRATION`**，由最高权限用户调用 `resolve_external_arbitration(decision="ACCEPT_APPROVE"|"FORCE_REVISE"|"RECOMMEND_REWIND", reason=...)` 拍板。
-7. **大屏可视**：主图蓝色节点实时反映 `按需` / `待审` / `✓认可` / `↻过期` / `⚠改N项` / `✗打回` / `⚖仲裁`；抽屉拆分为「🛡 正式送审」与「💬 自由讨论」，展示 `blocking_issues[]`、`minor_notes[]`、`STALE` 文件与一键仲裁按钮。
+   - `mode="GATE_REVIEW"`（默认用于 `SURVEY_REVIEW` / `IDEA_REVIEW` / `PLAN_REVIEW` / `CODE_REVIEW` / `PERF_OPT_REVIEW` / `CONFIG_REVIEW` / `RUN_AUDIT_REVIEW` / `FINAL_REVIEW`）：正式送审挂闸门、绑定 SHA-256 指纹与自动证据包；
+   - `mode="DISCUSSION"`（默认用于 `SURVEY_SEARCH_PLAN` / `PERF_STRATEGY` / `IDEA_DISCUSSION` / `CUSTOM`）：自由检索规划、算子策略会诊与头脑风暴沙箱，**永远不触碰、解锁或锁定闸门**。
+3. **阶段 1–7 全部必过 + `PERF_OPT` 跨阶段算子指纹锁**：
+   - 仅阶段 0 `IDLE` 为 `OPTIONAL`；**阶段 1–7（含 `SURVEY` 与 `PERF_OPT`）全部必过**；
+   - 阶段 4 (`CODE_IMPL`) / 阶段 5 (`PERF_OPT`) / 阶段 6 (`EXP_EXECUTION`) 按存活 `experiment_id` 逐组独立核验；
+   - **阶段 5 `PERF_OPT` 极致提速硬标准**：`PERF_OPT_REVIEW` 强制审查 Roofline / MFU / 带宽利用率、融合与自定义算子（Triton/CUDA/Ascend C/Graph/编译/IO 预取）、Golden Reference 数值等价、反作弊计时与基线同等加速，只要仍有明显未榨干速度余量必须裁定 `REVISE`；
+   - 从 `PERF_OPT` 推进至 `EXP_EXECUTION` 时自动将各实验组过审算子/代码指纹快照至 `state["perf_locked_hashes"]`，阶段 6 若任一算子或核心代码被修改立即触发 `PERF_LOCK_MODIFIED` **`STALE`** 拦截！
+4. **结构化 JSON 三档裁定 + 防橡皮图章 + 同关口增量续聊 + 3 轮仲裁熔断**：保持 v12.22 全套防绕过硬锁；`fresh_session=True` 仅清空续聊上下文，绝不丢失历史 `OPEN` blocker 与文件移除告警。
+5. **大屏可视**：主图升级为 7 阶段专职进度条与 18 角色独立 SVG 简笔画（新增 `perf_kernel_engineer`、`perf_equiv_auditor`、`exp_runner`）；点击主管右侧蓝色节点打开抽屉时按当前阶段自动置顶本阶段专属「联网协作讨论」与「正式送审」按钮。

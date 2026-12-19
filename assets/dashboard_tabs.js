@@ -13,11 +13,18 @@
             "查岗：同步全部在岗子会话实况并刷新大屏",
             "演练 70% 上下文换代：让工作交接审核员按 10 闸 6 红线严审"
           ]
+        : currStage === "PERF_OPT"
+          ? [
+              "运行 Profiler 定位 Top-K 热点算子并呼请外援 Codex (PERF_STRATEGY) 制定算子融合方案",
+              "提交优化算子源码、Golden 误差对照与 Roofline 基准送审 PERF_OPT_REVIEW",
+              "仅需调整算法正确性：回退至阶段 4 (CODE_IMPL)",
+              "全局急停并终止全部后台 Subagent"
+            ]
         : currStage === "EXP_EXECUTION" || currStage === "VERIFY_CONCLUDE"
           ? [
               "实验效果触发 Kill 线：斩杀当前 Idea 并科学回退至阶段 2（保留全部论文与尸检教训）",
+              "训练速度偏慢：保留 Idea 并回退至阶段 5 (PERF_OPT) 压榨算子与吞吐",
               "仅实验方案有缺陷：保留当前 Idea 并科学回退至阶段 3 重构实验方案",
-              "方向整体受阻：斩杀当前路线并回退至阶段 1 补充前沿调研",
               "全局急停并终止全部后台 Subagent"
             ]
           : [
@@ -48,10 +55,10 @@
             <div class="net-scroll" style="max-height: 54vh;">${buildNetworkSVG()}</div>
           </div>
 
-          <!-- 五阶段门控与科学回退状态条 -->
+          <!-- 七阶段门控与科学回退状态条 -->
           <div class="xq-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="font-semibold xq-teal mr-1">五阶段专职门控：</span>
+              <span class="font-semibold xq-teal mr-1">七阶段专职门控：</span>
               ${STAGE_ORDER.map((sid, i) => {
                 const n = i + 1;
                 const cls = currIdx > n ? "pill-emerald" : currIdx === n ? "pill-xhigh" : "pill-slate";
@@ -195,7 +202,7 @@
             </div>
             <button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, mode=GATE_REVIEW) 只读正式送审当前阶段产出并输出结构化 JSON 裁定，写入大屏">📋 正式送审指令</button>
           </div>
-          ${perExpKeys.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="xq-muted">阶段 4 分实验组独立闸门：</span>${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; const cls = ev.status === "APPROVED" ? "pill-emerald" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"; return `<span class="pill ${cls} mono">${esc(k)}: ${esc(ev.status)}${ev.open_blocker_count ? `(${ev.open_blocker_count})` : ""}</span>`; }).join("")}</div>` : ""}
+          ${perExpKeys.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="xq-muted">分实验组独立闸门（阶段 4/5/6）：</span>${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; const cls = ev.status === "APPROVED" ? "pill-emerald" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"; return `<span class="pill ${cls} mono">${esc(k)}: ${esc(ev.status)}${ev.open_blocker_count ? `(${ev.open_blocker_count})` : ""}</span>`; }).join("")}</div>` : ""}
           ${extConsults.length ? extConsults.map(c => {
             const bis = asArr(c.blocking_issues).filter(b => b && typeof b === "object");
             const mns = asArr(c.minor_notes).filter(m => m && typeof m === "object");
@@ -222,7 +229,7 @@
               <div class="p-2 rounded bg-[#050b11] border border-blue-500/25 whitespace-pre-wrap">${esc(c.response_body || c.error || c.summary || "")}</div>
               ${c.report_md_path ? `<div class="mono xq-muted">落盘报告：${esc(c.report_md_path)}</div>` : ""}
             </div>`;
-          }).join("") : `<div class="xq-muted text-center p-2">尚无外援审核记录。阶段 2/3/4/5 推进前须获蓝色「外援·Codex」节点 APPROVE（阶段 1 按需）；点击主图主管右侧蓝色节点可切换「正式送审」或「自由讨论」。</div>`}
+          }).join("") : `<div class="xq-muted text-center p-2">尚无外援审核记录。阶段 1–7 推进前均须获蓝色联网外援「外援·Codex」APPROVE（阶段 0 按需）；点击主图主管右侧蓝色节点可切换「正式送审」或「协作讨论」。</div>`}
         </div>`;
       return `
         <div class="space-y-3 text-xs">

@@ -16,14 +16,16 @@
       return String(Math.round(n));
     };
 
-    const STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"];
+    const STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "CODE_IMPL", "PERF_OPT", "EXP_EXECUTION", "VERIFY_CONCLUDE"];
     const STAGE_META = {
       IDLE:            { idx: 0, short: "静候立项", title: "阶段 0 · 静候立项" },
-      SURVEY:          { idx: 1, short: "① 文献与基线调研", title: "阶段 1 · 文献与基线调研" },
-      IDEA_DESIGN:     { idx: 2, short: "② Idea 与理论假设", title: "阶段 2 · Idea 与理论假设" },
-      EXP_PLAN:        { idx: 3, short: "③ 实验方案预审", title: "阶段 3 · 实验方案与公平性预审" },
-      EXP_EXECUTION:   { idx: 4, short: "④ 代码严审与实验", title: "阶段 4 · 实验子网代码严审与执行" },
-      VERIFY_CONCLUDE: { idx: 5, short: "⑤ 消融验真与沉淀", title: "阶段 5 · 消融验真与 70% 沉淀" }
+      SURVEY:          { idx: 1, short: "① 调研与综述", title: "阶段 1 · 文献与基线调研" },
+      IDEA_DESIGN:     { idx: 2, short: "② Idea假设", title: "阶段 2 · Idea 与理论假设" },
+      EXP_PLAN:        { idx: 3, short: "③ 方案预审", title: "阶段 3 · 实验方案与公平性预审" },
+      CODE_IMPL:       { idx: 4, short: "④ 代码严审", title: "阶段 4 · Golden Reference 实现与严审" },
+      PERF_OPT:        { idx: 5, short: "⑤ 极致提速", title: "阶段 5 · 训练速度极致压缩与算子优化" },
+      EXP_EXECUTION:   { idx: 6, short: "⑥ 正式实验", title: "阶段 6 · 锁定加速代码正式实验与监控" },
+      VERIFY_CONCLUDE: { idx: 7, short: "⑦ 验真沉淀", title: "阶段 7 · 消融验真与 70% 沉淀" }
     };
 
     const ui = {
@@ -48,7 +50,9 @@
       SURVEY: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "literature_scout", "survey_synthesizer", "baseline_inspector"]),
       IDEA_DESIGN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "theory_architect", "idea_redteam_reviewer"]),
       EXP_PLAN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "experiment_designer", "plan_fairness_auditor"]),
-      EXP_EXECUTION: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "research_engineer", "code_auditor", "experiment_auditor"]),
+      CODE_IMPL: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "research_engineer", "code_auditor"]),
+      PERF_OPT: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "perf_kernel_engineer", "perf_equiv_auditor"]),
+      EXP_EXECUTION: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "exp_runner", "experiment_auditor"]),
       VERIFY_CONCLUDE: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "result_verifier", "paper_writer"])
     };
     const getActiveStageAgents = () => {
@@ -110,6 +114,9 @@
         code_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><path d="M45 31 L56 34.5 V43.5 C56 48.5, 51.5 52, 45 54 C38.5 52, 34 48.5, 34 43.5 V34.5 Z" stroke="${sub}" fill="rgba(34,211,238,0.12)"/><path d="M41 42 L44 45 L49.5 39" stroke="${stroke}"/>`,
         experiment_auditor: `<circle cx="32" cy="23" r="8" stroke="${stroke}"/><path d="M18 53 C19 41, 24 36, 32 36 C40 36, 45 41, 46 53" stroke="${stroke}"/><line x1="12" y1="35" x2="52" y2="35" stroke="${sub}"/><path d="M14 35 L10 43 H18 Z" stroke="${sub}"/><path d="M50 35 L46 43 H54 Z" stroke="${sub}"/>`,
         research_engineer: `<circle cx="27" cy="24" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><rect x="39" y="34" width="17" height="12" rx="2" stroke="${sub}"/><path d="M44 38 L42 40 L44 42 M51 38 L53 40 L51 42" stroke="${stroke}"/>`,
+        perf_kernel_engineer: `<circle cx="26" cy="24" r="8" stroke="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><path d="M49 17 L41 33 H48 L45 48 L57 29 H49 Z" stroke="${sub}" fill="rgba(34,211,238,0.2)"/>`,
+        perf_equiv_auditor: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><rect x="40" y="29" width="16" height="18" rx="3" stroke="${sub}" fill="rgba(52,211,153,0.12)"/><line x1="43" y1="35" x2="53" y2="35" stroke="${stroke}"/><line x1="43" y1="41" x2="53" y2="41" stroke="${stroke}"/>`,
+        exp_runner: `<circle cx="26" cy="24" r="8" stroke="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><circle cx="47" cy="39" r="9" stroke="${sub}" fill="rgba(45,212,191,0.12)"/><path d="M44.5 34.5 L52 39 L44.5 43.5 Z" stroke="${stroke}" fill="rgba(45,212,191,0.35)"/>`,
         result_verifier: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 26 36 C32 36, 37 41, 38 53" stroke="${stroke}"/><rect x="42" y="39" width="4" height="13" stroke="${sub}"/><rect x="48" y="32" width="4" height="20" stroke="${sub}"/><rect x="54" y="25" width="4" height="27" stroke="${stroke}"/>`,
         paper_writer: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><rect x="41" y="29" width="14" height="20" rx="2" stroke="${sub}" fill="rgba(45,212,191,0.1)"/><path d="M44 35 H52 M44 40 H52 M44 45 H49" stroke="${stroke}"/><path d="M50 48 L57 41" stroke="${sub}" stroke-width="2.4"/>`,
         handoff_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><rect x="41" y="28" width="15" height="21" rx="2" stroke="${sub}"/><path d="M45 36 L47 38 L52 33" stroke="${stroke}"/><line x1="45" y1="43" x2="52" y2="43" stroke="${sub}"/>`,
@@ -131,7 +138,7 @@
         && safeNum(STATE.external_gate_snapshot.iteration, 1) === currIter)
         ? STATE.external_gate_snapshot
         : null;
-      const optionalStages = new Set(["IDLE", "SURVEY"]);
+      const optionalStages = new Set(["IDLE"]);
       const mapCanonical = (v) => {
         const up = asStr(v).trim().toUpperCase();
         if (up === "ADVISORY_PASS" || up === "APPROVE" || up === "PASS") return "APPROVE";
@@ -145,8 +152,8 @@
         const m = asStr(c.mode).trim().toUpperCase();
         if (m) return m === "GATE_REVIEW";
         const cv = mapCanonical(c.verdict);
-        return ["APPROVE", "REVISE", "REJECT_FATAL", "ARBITRATION_APPROVED"].includes(cv)
-          || ["PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"].includes(asStr(c.kind).trim().toUpperCase());
+        return ["SURVEY_REVIEW", "IDEA_REVIEW", "PLAN_REVIEW", "CODE_REVIEW", "PERF_OPT_REVIEW", "CONFIG_REVIEW", "RUN_AUDIT_REVIEW", "FINAL_REVIEW"].includes(asStr(c.kind).trim().toUpperCase())
+          || ["APPROVE", "REVISE", "REJECT_FATAL", "ARBITRATION_APPROVED"].includes(cv);
       };
 
       let status = "";
@@ -194,7 +201,7 @@
         const stageRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter);
         stageCount = stageRecs.length;
         const KILLED_SET = new Set(["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"]);
-        const activeExps = currStage === "EXP_EXECUTION"
+        const activeExps = ["CODE_IMPL", "PERF_OPT", "EXP_EXECUTION"].includes(currStage)
           ? asArr(STATE.experiments).filter(e => e && typeof e === "object" && safeNum(e.iteration, 1) === currIter && !KILLED_SET.has(e.status) && asStr(e.exp_id).trim())
           : [];
         if (activeExps.length) {
@@ -266,7 +273,9 @@
         "survey_synthesizer", "baseline_inspector",
         "theory_architect", "idea_redteam_reviewer",
         "experiment_designer", "plan_fairness_auditor",
-        "research_engineer", "code_auditor", "experiment_auditor",
+        "research_engineer", "code_auditor",
+        "perf_kernel_engineer", "perf_equiv_auditor",
+        "exp_runner", "experiment_auditor",
         "result_verifier", "paper_writer"
       ];
       const t2 = agents
@@ -276,8 +285,8 @@
         const expId = asStr(exp.exp_id).trim();
         if (!expId) return mx;
         const mems = agents.filter(a => asStr(a.experiment_id) === expId);
-        const audCnt = mems.filter(a => a.role_id === "code_auditor" || a.role_id === "experiment_auditor").length;
-        const engCnt = mems.filter(a => a.role_id === "research_engineer").length;
+        const audCnt = mems.filter(a => ["code_auditor", "perf_equiv_auditor", "experiment_auditor"].includes(a.role_id)).length;
+        const engCnt = mems.filter(a => ["research_engineer", "perf_kernel_engineer", "exp_runner"].includes(a.role_id)).length;
         const verCnt = mems.filter(a => a.role_id === "result_verifier").length;
         return Math.max(mx, audCnt, engCnt, verCnt, 2);
       }, 2);
@@ -333,9 +342,12 @@
         plan_fairness_auditor: "阶段3·公平预审",
         research_engineer: "阶段4·未挂组实现",
         code_auditor: "阶段4·未挂组代码审",
-        experiment_auditor: "阶段4·未挂组公平审",
-        result_verifier: "阶段5·统计验真",
-        paper_writer: "阶段5·论文编纂"
+        perf_kernel_engineer: "阶段5·未挂组提速",
+        perf_equiv_auditor: "阶段5·未挂组等价审",
+        exp_runner: "阶段6·未挂组执行",
+        experiment_auditor: "阶段6·未挂组公平审",
+        result_verifier: "阶段7·统计验真",
+        paper_writer: "阶段7·论文编纂"
       };
       const t2Span = t2.length <= 2 ? Math.min(235, canvasW * 0.23) : t2Step;
       const t2StartX = t2.length === 1 ? cx : (t2.length === 2 ? cx - t2Span : cx - ((t2.length - 1) * t2Span) / 2);
@@ -396,8 +408,8 @@
           const ex = startX + ei * colW;
           const expId = asStr(exp.exp_id).trim();
           const mems = expId ? agents.filter(a => asStr(a.experiment_id) === expId) : [];
-          const engs = mems.filter(a => a.role_id === "research_engineer");
-          const cAuds = mems.filter(a => a.role_id === "code_auditor");
+          const engs = mems.filter(a => ["research_engineer", "perf_kernel_engineer", "exp_runner"].includes(a.role_id));
+          const cAuds = mems.filter(a => a.role_id === "code_auditor" || a.role_id === "perf_equiv_auditor");
           const eAuds = mems.filter(a => a.role_id === "experiment_auditor");
           const vers = mems.filter(a => a.role_id === "result_verifier");
           const cH = vers.length ? 416 : 284;
@@ -411,12 +423,12 @@
           });
           const audY = engs.length ? expBaseY + 148 : expBaseY + 44;
           const audRow = [
-            ...cAuds.map(ag => ({ ag, edgeLabel: "代码送审", anim: true })),
+            ...cAuds.map(ag => ({ ag, edgeLabel: ag.role_id === "perf_equiv_auditor" ? "等价/Roofline审" : "代码送审", anim: true })),
             ...eAuds.map(ag => ({ ag, edgeLabel: "公平送审", anim: false })),
           ];
           audRow.forEach(({ ag, edgeLabel, anim }, idx) => {
             const agId = asStr(ag.agent_id);
-            const ax = audRow.length === 1 ? (ag.role_id === "code_auditor" ? ex - 96 : ex + 96) : spreadX(ex, idx, audRow.length, 192);
+            const ax = audRow.length === 1 ? ((ag.role_id === "code_auditor" || ag.role_id === "perf_equiv_auditor") ? ex - 96 : ex + 96) : spreadX(ex, idx, audRow.length, 192);
             addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
             engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", edgeLabel, anim));
           });
