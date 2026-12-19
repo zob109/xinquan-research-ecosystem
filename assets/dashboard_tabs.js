@@ -1,0 +1,233 @@
+    function renderStageTab() {
+      const currStage = STATE.research_stage || "IDLE";
+      const currIdx = STAGE_META[currStage]?.idx || 0;
+      const quickCmds = currStage === "SURVEY"
+        ? [
+            "再派一个专项文献调研员专门深挖 MoE 低比特路由与训推对齐",
+            "批准进入阶段 2（Idea 与理论假设）",
+            "把某篇论文的实测对比表展开讲清楚",
+            "演练 70% 上下文换代：让工作交接审核员按 10 闸 6 红线严审",
+            "撤回上一条命令并回溯状态"
+          ]
+        : [
+            "去帮我查查现在 LLM 低比特训练的最新研究进展与实测效果",
+            "再派一个专项文献调研员深挖特定方向",
+            "批准进入下一阶段",
+            "全局急停并终止全部后台 Subagent"
+          ];
+      return `
+        <div class="space-y-3">
+          <div class="net-stage">
+            <div class="px-3 py-2 border-b border-teal-500/15 flex flex-wrap items-center justify-between gap-2 text-xs bg-[#060d14]/90">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="live-dot" style="background:${STATE.global_frozen ? "#fb7185" : "#2dd4bf"}"></span>
+                <span class="font-semibold xq-teal">Antigravity 全真后台多会话生态（不占左侧项目栏）</span>
+                <span class="pill pill-cyan">👆 点击任意节点查看真实会话 I/O 与工具轨迹</span>
+                <span class="mono xq-muted">${(STATE.agents || []).length} 真实会话 · ${(STATE.papers || []).length} 实盘论文 · ${(STATE.audits || []).length} 严审 · ${(STATE.archived_agents || []).length} 沉淀</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button class="btn btn-amber-soft py-0.5 px-2" data-act="open-timeline">⏳ 时间节点 (${(STATE.checkpoints || []).length})</button>
+                <button class="btn py-0.5 px-2" data-act="zoom-out">−</button>
+                <button class="btn py-0.5 px-2" data-act="zoom-in">+</button>
+                <button class="btn py-0.5 px-2" data-act="zoom-reset">重置</button>
+              </div>
+            </div>
+            <div class="net-scroll" style="max-height: 54vh;">${buildNetworkSVG()}</div>
+          </div>
+
+          <!-- 五阶段门控条 -->
+          <div class="xq-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="font-semibold xq-teal mr-1">五阶段门控：</span>
+              ${STAGE_ORDER.map((sid, i) => {
+                const n = i + 1;
+                const cls = currIdx > n ? "pill-emerald" : currIdx === n ? "pill-xhigh" : "pill-slate";
+                const pre = currIdx > n ? "✓ " : currIdx === n ? "● " : "🔒 ";
+                return `<span class="pill ${cls}">${pre}${esc(STAGE_META[sid].short)}</span>${i < STAGE_ORDER.length - 1 ? '<span class="xq-muted">→</span>' : ""}`;
+              }).join("")}
+            </div>
+            ${STATE.stage_gate ? `<span class="pill pill-amber">${esc(STATE.stage_gate.title || "")}</span>` : ""}
+          </div>
+
+          <!-- 真实主会话指挥台说明 + 真实对话实录（绝无假聊天框！） -->
+          <div class="xq-panel p-3.5 space-y-2.5 text-xs">
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-teal-500/15 pb-2">
+              <div class="flex items-center gap-2.5">
+                ${renderRoleSVG("chief_director", 36, "cyan")}
+                <div>
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="font-semibold">极简守护壳 ↔ 独立科研主管 Gen-${STATE.chief_generation || 1}</span>
+                    <span class="pill pill-emerald">⚡ 独立真会话 · 可 70% 无感换代</span>
+                    <span class="pill pill-cyan mono">同级平铺防误杀</span>
+                    <span class="pill pill-xhigh mono">${esc(STATE.default_model || "Gemini 4 Neon")}</span>
+                  </div>
+                  <div class="xq-muted">你在左侧同一个 Antigravity 聊天框发令，外层极简守护壳自动转发给当前在岗的独立主管子会话（满 70% 时经 10 闸严审自动换代 Gen-(N+1) 接棒且绝不误杀在岗科研下属）。</div>
+                </div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="xq-muted">点选复制常用命令发往主聊天框：</span>
+              ${quickCmds.map(c => `<button class="btn py-0.5 px-2" data-copy-cmd="${esc(c)}">📋 ${esc(c)}</button>`).join("")}
+            </div>
+            <div class="space-y-2 max-h-[240px] overflow-y-auto pr-1">
+              ${(STATE.chief_chat || []).map(m => {
+                const isU = m.sender === "user";
+                return `<div class="flex items-start gap-2 ${isU ? "flex-row-reverse" : ""}">${renderRoleSVG(isU ? "user_supreme" : "chief_director", 30, isU ? "cyan" : "teal")}<div class="max-w-[86%] space-y-1"><div class="flex items-center gap-1.5 ${isU ? "justify-end" : ""}"><span class="font-semibold ${isU ? "xq-cyan" : "xq-teal"}">${esc(m.sender_label)}</span><span class="mono xq-muted">${esc(m.timestamp || "")}</span></div><div class="${isU ? "chat-user" : "chat-chief"} px-3 py-2 whitespace-pre-line">${esc(m.text)}</div></div></div>`;
+              }).join("") || `<div class="xq-sub p-3 xq-muted text-center">等待你在左侧主聊天框向唯一科研主管下达第一条真实指令…</div>`}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function renderAcceptanceBadge(p) {
+      const st = String(p.acceptance_status || "STATUS_UNVERIFIED");
+      if (st === "ACCEPTED") {
+        return `<span class="pill pill-emerald font-semibold">✓ 已接收 · ${esc(p.accepted_venue || "已同行评审")}</span>`;
+      }
+      if (st === "UNDER_REVIEW") {
+        return `<span class="pill pill-amber font-semibold">⏳ 投稿在审（尚未接收）</span>`;
+      }
+      if (st === "PREPRINT_UNREVIEWED") {
+        return `<span class="pill pill-rose font-semibold">⚠️ 未接收 · 仅 arXiv 预印本</span>`;
+      }
+      return `<span class="pill pill-rose font-semibold">❓ 接收状态未核实（暂按未接收）</span>`;
+    }
+
+    function renderPapersTab() {
+      const papers = STATE.papers || [];
+      const accCnt = papers.filter(p => p.acceptance_status === "ACCEPTED").length;
+      const revCnt = papers.filter(p => p.acceptance_status === "UNDER_REVIEW").length;
+      const preCnt = papers.length - accCnt - revCnt;
+      return `
+        <div class="space-y-3 text-xs">
+          <div class="xq-panel p-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-3">
+              ${renderRoleSVG("paper_vault", 42, "teal")}
+              <div>
+                <div class="text-sm font-semibold xq-teal">真实磁盘论文实证库（已实盘拉取校验 ${papers.length} 篇）</div>
+                <div class="xq-muted">每篇论文均经 arXiv API 实盘拉取校验 64 位 SHA-256，并<strong class="xq-amber">强制标明是否已被同行评审接收</strong>（严禁把未接收预印本混同为顶会录用）。</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="pill pill-emerald font-semibold">✓ 已接收 ${accCnt} 篇</span>
+              ${revCnt ? `<span class="pill pill-amber font-semibold">⏳ 在审 ${revCnt} 篇</span>` : ""}
+              <span class="pill pill-rose font-semibold">⚠️ 仅预印本/未接收 ${preCnt} 篇</span>
+            </div>
+          </div>
+          ${papers.length ? papers.map(p => `
+            <div class="xq-panel p-3.5 space-y-2">
+              <div class="flex flex-wrap items-start justify-between gap-2 border-b border-teal-500/15 pb-2">
+                <div class="space-y-1 min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    ${renderAcceptanceBadge(p)}
+                    <span class="pill pill-emerald">✓ 原文已落盘</span>
+                    <span class="mono font-semibold xq-cyan">${esc(p.paper_id)}</span>
+                    <span class="pill pill-teal mono">arXiv:${esc(p.arxiv_id)}</span>
+                    ${p.submitted_date ? `<span class="pill pill-slate mono">提交 ${esc(p.submitted_date)}</span>` : ""}
+                  </div>
+                  <div class="text-sm font-semibold">${esc(p.title)}</div>
+                  <div class="xq-muted">${esc((p.authors || []).slice(0, 6).join(", "))} · 拉取会话：<span class="xq-teal">${esc(p.fetched_by)}</span> · ${esc(p.fetched_at || "")}</div>
+                </div>
+                <div class="flex gap-1.5">
+                  <a href="${esc(p.source_url)}" target="_blank" rel="noopener noreferrer" class="btn py-0.5 px-2">arXiv 摘要 ↗</a>
+                  <a href="${esc(p.pdf_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-teal py-0.5 px-2">PDF 原文 ↗</a>
+                </div>
+              </div>
+              <div class="xq-sub px-2.5 py-1.5 flex flex-wrap justify-between gap-2">
+                <span><strong class="${p.acceptance_status === "ACCEPTED" ? "xq-emerald" : "xq-amber"}">接收状态核验依据：</strong>${esc(p.acceptance_evidence || "未核实，请基线纠察员补查 arXiv comment / journal_ref")}</span>
+                ${p.journal_ref ? `<span class="mono xq-emerald">journal_ref: ${esc(p.journal_ref)}</span>` : (p.arxiv_comment ? `<span class="mono xq-muted">comment: ${esc(p.arxiv_comment.slice(0, 80))}</span>` : "")}
+              </div>
+              <div class="xq-sub p-2 mono flex flex-wrap justify-between gap-2">
+                <span>磁盘路径：<strong class="xq-teal">${esc(p.local_path)}</strong> (${((p.size_bytes || 0) / 1024).toFixed(1)} KB)</span>
+                <span class="xq-muted">SHA-256: <span class="xq-cyan">${esc((p.sha256 || "").slice(0, 28))}…</span></span>
+              </div>
+              ${p.abstract_excerpt ? `<div class="xq-sub p-2.5"><span class="xq-teal font-semibold">原文摘要：</span>${esc(p.abstract_excerpt)}</div>` : ""}
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div class="xq-sub p-2.5"><div class="font-semibold xq-emerald mb-1">核验核心指标与实测效果</div><ul class="list-disc pl-4 space-y-0.5">${(p.extracted_metrics || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>详见落盘原文</li>"}</ul></div>
+                <div class="xq-sub p-2.5"><div class="font-semibold xq-cyan mb-1">关键方法与超参口径</div><ul class="list-disc pl-4 space-y-0.5">${(p.key_hyperparams || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>详见落盘原文</li>"}</ul></div>
+              </div>
+            </div>`).join("") : `<div class="xq-panel p-6 text-center xq-muted">暂无落盘论文。请在左侧主聊天框命令主管启动阶段 1 调研。</div>`}
+        </div>`;
+    }
+
+    function renderAuditsTab() {
+      const audits = STATE.audits || [];
+      return `
+        <div class="space-y-3 text-xs">
+          <div class="xq-panel p-3"><span class="text-sm font-semibold xq-teal">全生态真实严审台账（共 ${audits.length} 份）</span></div>
+          ${audits.length ? audits.map(a => `
+            <div class="xq-panel p-3.5 space-y-2">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <span class="pill ${a.verdict === "VETO_BLOCKER" ? "pill-rose" : "pill-emerald"} mono">${esc(a.verdict)}</span>
+                <span class="mono font-semibold xq-cyan">${esc(a.audit_id)}</span>
+                <span class="pill pill-slate">${esc(a.audit_type)}</span>
+                <span class="font-semibold text-sm">${esc(a.target_subject)}</span>
+              </div>
+              <div class="xq-muted">审核会话：${esc(a.auditor_role)} → 审查对象：${esc(a.target_label)} · ${esc(a.created_at || "")}</div>
+              <div class="xq-sub p-2.5">${esc(a.summary)}</div>
+              ${(a.findings || []).map(f => `<div class="xq-sub p-2"><span class="pill ${f.resolved ? "pill-emerald" : "pill-rose"}">${esc(f.severity || "INFO")}</span> <strong>${esc(f.category || "")}</strong>：${esc(f.description || "")} <div class="mono xq-muted mt-0.5">溯源：${esc(f.evidence_ref || "")}</div></div>`).join("")}
+            </div>`).join("") : `<div class="xq-panel p-6 text-center xq-muted">尚无严审记录。</div>`}
+        </div>`;
+    }
+
+    function renderHandoffsTab() {
+      const hos = STATE.handoffs || [];
+      if (!hos.length) return `<div class="xq-panel p-6 text-center space-y-2 text-xs"><div class="flex justify-center">${renderRoleSVG("handoff_auditor", 48, "amber")}</div><div class="text-sm font-semibold">尚无 70% 上下文代际交接单</div><p class="xq-muted">当任意真实后台会话（含独立科研主管 Gen-N）上下文达到 70% 或你发令演练 70% 换代时，工作交接审核员真实会话将执行 10 闸 6 红线严审并把全文与逐项得分公开展示在此。</p></div>`;
+      return `<div class="space-y-3 text-xs">${hos.map(h => `
+        <div class="xq-panel p-3.5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-teal-500/15 pb-2">
+            <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-semibold xq-cyan">${esc(h.handoff_id)}</span><span class="font-semibold">${esc(h.outgoing_label)} → ${esc(h.incoming_label)}</span><span class="pill ${h.status === "APPROVED_TRANSFERRED" ? "pill-emerald" : "pill-rose"}">${esc(h.status)}</span></div>
+            <span class="mono xq-amber">触发水位 ${h.trigger_context_pct || 70}%</span>
+          </div>
+          ${(h.audit_history || []).map(a => `
+            <div class="xq-sub p-3 space-y-2">
+              <div class="flex flex-wrap justify-between items-center gap-2 font-semibold">
+                <span>Round ${a.review_round} · ${esc(a.auditor_label)}</span>
+                <span class="${a.verdict === "PASS" ? "xq-emerald" : "xq-rose"} mono">${a.total_score}/100 · ${esc(a.verdict)}</span>
+              </div>
+              ${(a.vague_terms_detected || []).length ? `<div class="xq-rose">⛔ 命中模糊词：${esc(a.vague_terms_detected.join("、"))}</div>` : ""}
+              ${(a.gate_scores || []).length ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-1.5">${a.gate_scores.map(g => `<div class="p-2 rounded bg-[#050b11] border border-teal-500/15"><div class="flex justify-between gap-1"><span><span class="mono font-semibold">${esc(g.gate_id)}</span> ${esc(g.gate_name)} ${g.fatal ? '<span class="pill pill-rose">红线</span>' : ""}</span><span class="mono font-semibold ${g.passed ? "xq-emerald" : "xq-rose"}">${g.score}/${g.weight}</span></div><div class="xq-muted mt-0.5">${esc(g.findings)}</div></div>`).join("")}</div>` : ""}
+              ${(a.required_revisions || []).length ? `<div class="xq-amber">整改清单：${esc(a.required_revisions.join("；"))}</div>` : `<div class="xq-emerald">✓ 10 闸 6 红线全项达标放行，准予同级换代与封存。</div>`}
+            </div>`).join("")}
+        </div>`).join("")}</div>`;
+    }
+
+    function renderVaultTab() {
+      const arch = STATE.archived_agents || [];
+      if (!arch.length) return `<div class="xq-panel p-6 text-center space-y-2 text-xs"><div class="flex justify-center">${renderRoleSVG("vault_node", 48, "teal")}</div><div class="text-sm font-semibold">智能体沉淀库当前为空</div><p class="xq-muted">待任意真实会话（含科研主管 Gen-N）达 70% 并通过工作交接审核员 10 闸放行后，其完整人生轨迹、人生总结与生前真实输入输出将永久沉积于此。</p></div>`;
+      return `<div class="space-y-3 text-xs">${arch.map(a => {
+        const ls = a.life_summary || {};
+        return `
+        <div class="xq-panel p-3.5 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-teal-500/15 pb-2">
+            <div class="flex items-center gap-2.5">${renderRoleSVG(a.role_id, 42, "teal")}<div><div class="flex flex-wrap items-center gap-1.5"><span class="font-semibold text-sm">${esc(displayName(a))}</span><span class="pill pill-slate mono">已退役封存</span>${a.handoff_id ? `<span class="pill pill-teal mono">${esc(a.handoff_id)}</span>` : ""}</div><div class="mono xq-muted">原会话 ${esc(a.conversation_id || "")} · 归档于 ${esc(a.archived_at || "")} · 继任 ${esc(a.successor_id || "")}</div></div></div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div class="xq-sub p-2.5"><div class="font-semibold xq-emerald mb-1">人生总结 · 核心贡献</div><ul class="list-disc pl-4 space-y-0.5">${(ls.core_contributions || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>无</li>"}</ul></div>
+            <div class="xq-sub p-2.5"><div class="font-semibold xq-rose mb-1">人生总结 · 拦截隐患</div><ul class="list-disc pl-4 space-y-0.5">${(ls.defects_intercepted || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>无</li>"}</ul></div>
+            <div class="xq-sub p-2.5"><div class="font-semibold xq-amber mb-1">人生总结 · 踩坑反思</div><ul class="list-disc pl-4 space-y-0.5">${(ls.mistakes_and_reflections || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>无</li>"}</ul></div>
+            <div class="xq-sub p-2.5"><div class="font-semibold xq-cyan mb-1">人生总结 · 给继任者忠告</div><ul class="list-disc pl-4 space-y-0.5">${(ls.advice_to_successor || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>无</li>"}</ul></div>
+          </div>
+          ${(a.life_trajectory || []).length ? `<div class="space-y-1"><div class="font-semibold xq-teal">生前人生轨迹（${a.life_trajectory.length} 条）</div>${a.life_trajectory.map(e => `<div class="xq-sub p-2 flex justify-between gap-2"><span><strong>[${esc(e.phase)}]</strong> ${esc(e.summary)} — <span class="xq-muted">${esc(e.detail)}</span></span><span class="mono xq-muted">${e.context_pct}%</span></div>`).join("")}</div>` : ""}
+        </div>`;
+      }).join("")}</div>`;
+    }
+
+    function renderLogsTab() {
+      const logs = [...(STATE.logs || [])].reverse().filter(l => {
+        if (ui.logCat !== "ALL" && l.category !== ui.logCat) return false;
+        if (ui.logSearch.trim() && !`${l.action} ${l.actor_label} ${l.target_label} ${l.detail} ${l.verdict}`.toLowerCase().includes(ui.logSearch.trim().toLowerCase())) return false;
+        return true;
+      });
+      const cats = ["ALL", "GOAL", "STAGE_GATE", "SUBAGENT", "PAPER_GROUNDING", "AUDIT", "HANDOFF", "ARCHIVE", "TIME_TRAVEL", "SYSTEM"];
+      return `
+        <div class="space-y-3 text-xs">
+          <div class="xq-panel p-2.5 flex flex-wrap gap-2">
+            <input id="log-q-in" class="xq-input flex-1 min-w-[160px]" value="${esc(ui.logSearch)}" placeholder="按会话、角色、论文号或关键字检索真实日志..." />
+            <select id="log-cat-sel" class="xq-input w-44">${cats.map(c => `<option value="${c}" ${ui.logCat === c ? "selected" : ""}>类别：${c}</option>`).join("")}</select>
+          </div>
+          ${logs.map(l => `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${l.seq}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK"].includes(l.verdict) ? "pill-rose" : "pill-emerald"}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${l.actor_context_pct}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`).join("")}
+        </div>`;
+    }
+

@@ -1,0 +1,259 @@
+  (() => {
+    "use strict";
+
+    // 由 Antigravity 主会话真实写入的生态状态（零假模拟、零外部 API Key！）
+    const STATE = __REAL_STATE_JSON__;
+
+    const STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"];
+    const STAGE_META = {
+      IDLE:            { idx: 0, short: "静候立项", title: "阶段 0 · 静候立项" },
+      SURVEY:          { idx: 1, short: "① 文献与基线调研", title: "阶段 1 · 文献与基线调研" },
+      IDEA_DESIGN:     { idx: 2, short: "② Idea 与理论假设", title: "阶段 2 · Idea 与理论假设" },
+      EXP_PLAN:        { idx: 3, short: "③ 实验方案预审", title: "阶段 3 · 实验方案与公平性预审" },
+      EXP_EXECUTION:   { idx: 4, short: "④ 代码严审与实验", title: "阶段 4 · 实验子网代码严审与执行" },
+      VERIFY_CONCLUDE: { idx: 5, short: "⑤ 消融验真与沉淀", title: "阶段 5 · 消融验真与 70% 沉淀" }
+    };
+
+    const ui = {
+      tab: "stage",
+      selectedAgentId: null,
+      drawerTab: "io",
+      selectedHandoffId: (STATE.handoffs && STATE.handoffs[0]?.handoff_id) || null,
+      selectedVaultId: (STATE.archived_agents && STATE.archived_agents[0]?.agent_id) || null,
+      modal: null,
+      netZoom: 0.94,
+      netOnlyAlerts: false,
+      logSearch: "",
+      logCat: "ALL",
+      expandedLogSeq: null,
+      nodeOffsets: {},
+      toast: null
+    };
+
+    const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    const displayName = (ag) => `${ag.role_name}${ag.experiment_id ? ` [${ag.experiment_id}]` : ag.scope_tag ? ` [${ag.scope_tag}]` : ""} Gen-${ag.generation || 1}`;
+    const showToast = (msg) => {
+      ui.toast = msg;
+      renderToast();
+      setTimeout(() => { if (ui.toast === msg) { ui.toast = null; renderToast(); } }, 3200);
+    };
+    function copyText(txt, tip) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => showToast(tip || `已复制：${txt}`)).catch(() => showToast(tip || `请在左侧主聊天框输入：${txt}`));
+      } else {
+        showToast(tip || `请在左侧主聊天框输入：${txt}`);
+      }
+    }
+
+    // 纯代码 SVG 简笔画角色库（零光栅图片）
+    function getRoleSVGPaths(roleId, stroke = "#2dd4bf", sub = "#67e8f9") {
+      const map = {
+        user_supreme: `<path d="M21 15 L25 9 L32 13 L39 9 L43 15 Z" stroke="${sub}" fill="rgba(34,211,238,0.2)"/><circle cx="32" cy="25" r="8.5" stroke="${stroke}"/><circle cx="29" cy="24.5" r="1.1" fill="${stroke}"/><circle cx="35" cy="24.5" r="1.1" fill="${stroke}"/><path d="M29 28 Q32 30.5 35 28" stroke="${stroke}"/><path d="M17 53 C18 41, 24 37, 32 37 C40 37, 46 41, 47 53" stroke="${stroke}"/>`,
+        router_guardian: `<path d="M32 11 L49 18 V32 C49 43, 41.5 50, 32 54 C22.5 50, 15 43, 15 32 V18 Z" stroke="${sub}" fill="rgba(34,211,238,0.12)"/><circle cx="32" cy="29" r="5" stroke="${stroke}"/><path d="M23 41 H41" stroke="${stroke}"/><circle cx="23" cy="41" r="2" fill="${sub}"/><circle cx="41" cy="41" r="2" fill="${sub}"/>`,
+        chief_director: `<ellipse cx="32" cy="13.5" rx="14" ry="3.4" stroke="${sub}" stroke-dasharray="3 2"/><circle cx="32" cy="24" r="8.5" stroke="${stroke}"/><circle cx="29" cy="24" r="1.1" fill="${stroke}"/><circle cx="35" cy="24" r="1.1" fill="${stroke}"/><path d="M29.5 28 Q32 30 34.5 28" stroke="${stroke}"/><path d="M17 53 C18 40, 24 36, 32 36 C40 36, 46 40, 47 53" stroke="${stroke}"/><path d="M47 44 L55 31" stroke="${sub}"/><circle cx="56" cy="29.5" r="2.1" fill="${sub}"/>`,
+        literature_scout: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><path d="M37 22 L53 16 L55 21 L39 27 Z" stroke="${sub}" fill="rgba(34,211,238,0.16)"/><rect x="43" y="34" width="12" height="15" rx="2" stroke="${sub}" fill="rgba(45,212,191,0.12)"/>`,
+        baseline_inspector: `<circle cx="28" cy="23" r="8" stroke="${stroke}"/><rect x="21.5" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><rect x="29" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><circle cx="46" cy="39" r="6.5" stroke="${sub}"/><line x1="50.8" y1="44" x2="56" y2="49.5" stroke="${sub}" stroke-width="2.6"/>`,
+        theory_architect: `<circle cx="28" cy="24" r="8" stroke="${stroke}"/><circle cx="25.5" cy="23.5" r="1" fill="${stroke}"/><circle cx="30.5" cy="23.5" r="1" fill="${stroke}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><circle cx="48" cy="20" r="6" stroke="${sub}" fill="rgba(34,211,238,0.14)"/><path d="M46 26 L50 26" stroke="${sub}"/>`,
+        code_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><path d="M45 31 L56 34.5 V43.5 C56 48.5, 51.5 52, 45 54 C38.5 52, 34 48.5, 34 43.5 V34.5 Z" stroke="${sub}" fill="rgba(34,211,238,0.12)"/><path d="M41 42 L44 45 L49.5 39" stroke="${stroke}"/>`,
+        experiment_auditor: `<circle cx="32" cy="23" r="8" stroke="${stroke}"/><path d="M18 53 C19 41, 24 36, 32 36 C40 36, 45 41, 46 53" stroke="${stroke}"/><line x1="12" y1="35" x2="52" y2="35" stroke="${sub}"/><path d="M14 35 L10 43 H18 Z" stroke="${sub}"/><path d="M50 35 L46 43 H54 Z" stroke="${sub}"/>`,
+        research_engineer: `<circle cx="27" cy="24" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><rect x="39" y="34" width="17" height="12" rx="2" stroke="${sub}"/><path d="M44 38 L42 40 L44 42 M51 38 L53 40 L51 42" stroke="${stroke}"/>`,
+        result_verifier: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 26 36 C32 36, 37 41, 38 53" stroke="${stroke}"/><rect x="42" y="39" width="4" height="13" stroke="${sub}"/><rect x="48" y="32" width="4" height="20" stroke="${sub}"/><rect x="54" y="25" width="4" height="27" stroke="${stroke}"/>`,
+        handoff_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><rect x="41" y="28" width="15" height="21" rx="2" stroke="${sub}"/><path d="M45 36 L47 38 L52 33" stroke="${stroke}"/><line x1="45" y1="43" x2="52" y2="43" stroke="${sub}"/>`,
+        archivist_scribe: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 19 36, 26 36 C33 36, 37 41, 38 53" stroke="${stroke}"/><rect x="41" y="26" width="14" height="25" rx="2" stroke="${sub}"/><line x1="45" y1="33" x2="51" y2="33" stroke="${stroke}"/><line x1="45" y1="39" x2="51" y2="39" stroke="${stroke}"/>`,
+        paper_vault: `<rect x="14" y="16" width="22" height="30" rx="2.5" stroke="${stroke}" fill="rgba(45,212,191,0.1)"/><rect x="28" y="20" width="22" height="30" rx="2.5" stroke="${sub}" fill="#050c13"/><line x1="33" y1="29" x2="45" y2="29" stroke="${stroke}"/><line x1="33" y1="35" x2="45" y2="35" stroke="${stroke}"/><path d="M33 42 L36.5 45 L44 39" stroke="${sub}"/>`,
+        vault_node: `<rect x="14" y="17" width="36" height="32" rx="4" stroke="${stroke}" fill="rgba(45,212,191,0.08)"/><circle cx="32" cy="33" r="6" stroke="${sub}"/><line x1="32" y1="27" x2="32" y2="39" stroke="${sub}"/>`
+      };
+      return map[roleId] || map.literature_scout;
+    }
+
+    function renderRoleSVG(roleId, size = 38, tone = "teal") {
+      const stroke = tone === "rose" ? "#fb7185" : tone === "amber" ? "#fbbf24" : tone === "cyan" ? "#22d3ee" : "#2dd4bf";
+      const sub = tone === "rose" ? "#fda4af" : tone === "amber" ? "#fde68a" : "#67e8f9";
+      return `<div class="avatar-ring" style="width:${size}px;height:${size}px;border-color:${stroke};"><svg viewBox="0 0 64 64" width="${size}" height="${size}" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(roleId, stroke, sub)}</svg></div>`;
+    }
+
+    // 自上而下真实生态网络布局（极简守护层 → 独立可真70%换代科研主管 Gen-N → 同级防误杀子会话群）
+    function computeGraph() {
+      const nodes = [], edges = [], clusters = [], byId = {};
+      const addNode = (n) => {
+        const off = ui.nodeOffsets[n.id] || { dx: 0, dy: 0 };
+        n.x = n.baseX + off.dx; n.y = n.baseY + off.dy;
+        nodes.push(n); byId[n.id] = n; return n;
+      };
+      const addEdge = (from, to, kind, label = "", animated = false) => {
+        if (!byId[from] || !byId[to] || from === to) return;
+        edges.push({ id: `${from}__${to}__${kind}`, from, to, kind, label, animated });
+      };
+
+      const agents = STATE.agents || [];
+      const exps = STATE.experiments || [];
+      const scouts = agents.filter(a => a.role_id === "literature_scout");
+      const colW = 360, scoutStep = 195;
+      const canvasW = Math.max(1060, Math.max(1, exps.length) * colW + 240, scouts.length * scoutStep + 240);
+      const cx = canvasW / 2;
+
+      addNode({ id: "NODE_USER", kind: "user", role_id: "user_supreme", title: "最高权限用户（你）", effort: "", subtag: "主聊天框发令", r: 22, baseX: cx, baseY: 42, ctx: 0 });
+      addNode({ id: "NODE_GUARDIAN", kind: "guardian", role_id: "router_guardian", title: "极简守护与换代外壳", effort: "", subtag: "同级平铺·防误杀", r: 22, baseX: cx, baseY: 158, ctx: 0 });
+      addEdge("NODE_USER", "NODE_GUARDIAN", "command", "主聊天框直达", true);
+
+      const chief = agents.find(a => a.role_id === "chief_director");
+      if (chief) {
+        addNode({ id: chief.agent_id, kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${chief.conversation_id.slice(-6)}` : "独立子会话", r: 30, baseX: cx, baseY: 294, ctx: chief.context_pct || 0, live_state: chief.live_state });
+        addEdge("NODE_GUARDIAN", chief.agent_id, "command", "70%可真换代", true);
+      } else {
+        addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: "独立科研主管（待命）", effort: "xhigh", subtag: "等待拉起 Gen-1", r: 29, baseX: cx, baseY: 294, ctx: 0 });
+        addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", "等待立项", true);
+        return { nodes, edges, clusters, byId, width: canvasW, height: 396 };
+      }
+
+      const t2 = agents.filter(a => !a.experiment_id && ["theory_architect", "baseline_inspector"].includes(a.role_id))
+        .sort((a, b) => (a.role_id === "theory_architect" ? -1 : 1) - (b.role_id === "theory_architect" ? -1 : 1));
+      const t2Span = Math.min(235, canvasW * 0.23);
+      t2.forEach((ag, i) => {
+        const bx = t2.length === 1 ? cx : (i === 0 ? cx - t2Span : cx + t2Span);
+        addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 24, baseX: bx, baseY: 438, ctx: ag.context_pct || 0, live_state: ag.live_state });
+        addEdge(chief.agent_id, ag.agent_id, "command", ag.role_id === "baseline_inspector" ? "原文核验" : "理论综合", true);
+      });
+      const thAg = t2.find(a => a.role_id === "theory_architect");
+      const bsAg = t2.find(a => a.role_id === "baseline_inspector");
+      if (thAg && bsAg) addEdge(thAg.agent_id, bsAg.agent_id, "peer", "综述↔纠察", false);
+
+      const paperCnt = (STATE.papers || []).length;
+      if (bsAg || scouts.length || paperCnt) {
+        const anchorX = bsAg ? Math.min(canvasW - 95, byId[bsAg.agent_id].baseX + 198) : Math.min(canvasW - 95, cx + 380);
+        addNode({ id: "NODE_PAPER_VAULT", kind: "papers", role_id: "paper_vault", title: `论文实证库(${paperCnt}篇)`, effort: "", subtag: "磁盘 SHA-256", r: 22, baseX: anchorX, baseY: 438, ctx: 0 });
+        if (bsAg) addEdge("NODE_PAPER_VAULT", bsAg.agent_id, "paper", `实拉${paperCnt}篇`, true);
+      }
+
+      if (scouts.length) {
+        const startX = cx - ((scouts.length - 1) * scoutStep) / 2;
+        scouts.forEach((sc, i) => {
+          addNode({
+            id: sc.agent_id, kind: "agent", agent: sc, role_id: "literature_scout",
+            title: displayName(sc), effort: "high",
+            subtag: sc.conversation_id ? `会话:${sc.conversation_id.slice(-6)}` : sc.live_state,
+            r: 22, baseX: startX + i * scoutStep, baseY: 582, ctx: sc.context_pct || 0, live_state: sc.live_state
+          });
+          addEdge(chief.agent_id, sc.agent_id, "command", sc.scope_tag || "专项深挖", true);
+          if (byId["NODE_PAPER_VAULT"]) addEdge("NODE_PAPER_VAULT", sc.agent_id, "paper", "", false);
+          if (thAg) addEdge(sc.agent_id, thAg.agent_id, "peer", "", false);
+        });
+      }
+
+      const expBaseY = scouts.length ? 736 : 584;
+      let maxExpBottomY = scouts.length ? 664 : (t2.length ? 518 : 384);
+      if (exps.length) {
+        const startX = cx - (exps.length * colW) / 2 + colW / 2;
+        exps.forEach((exp, ei) => {
+          const ex = startX + ei * colW;
+          const mems = agents.filter(a => a.experiment_id === exp.exp_id);
+          const engs = mems.filter(a => a.role_id === "research_engineer");
+          const cAuds = mems.filter(a => a.role_id === "code_auditor");
+          const eAuds = mems.filter(a => a.role_id === "experiment_auditor");
+          const vers = mems.filter(a => a.role_id === "result_verifier");
+          const cH = vers.length ? 350 : 234;
+          clusters.push({ exp_id: exp.exp_id, name: exp.name, status: exp.status, x: ex - colW * 0.46, y: expBaseY - 40, w: colW * 0.92, h: cH });
+          maxExpBottomY = Math.max(maxExpBottomY, expBaseY - 40 + cH);
+          engs.forEach(ag => {
+            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex, baseY: expBaseY + 14, ctx: ag.context_pct || 0, live_state: ag.live_state });
+            addEdge(chief.agent_id, ag.agent_id, "command", exp.exp_id, true);
+          });
+          const audY = engs.length ? expBaseY + 128 : expBaseY + 44;
+          cAuds.forEach(ag => {
+            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex - 82, baseY: audY, ctx: ag.context_pct || 0, live_state: ag.live_state });
+            engs.forEach(en => addEdge(en.agent_id, ag.agent_id, "audit", "代码送审", true));
+          });
+          eAuds.forEach(ag => {
+            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex + 82, baseY: audY, ctx: ag.context_pct || 0, live_state: ag.live_state });
+            engs.forEach(en => addEdge(en.agent_id, ag.agent_id, "audit", "公平送审", false));
+          });
+          vers.forEach(ag => {
+            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex, baseY: audY + 114, ctx: ag.context_pct || 0, live_state: ag.live_state });
+            addEdge(ag.agent_id, chief.agent_id, "feedback", "验真回传", false);
+          });
+        });
+      }
+
+      const bottomY = maxExpBottomY + 104;
+      const hoAud = agents.find(a => a.role_id === "handoff_auditor");
+      const arch = agents.find(a => a.role_id === "archivist_scribe");
+      const hoX = Math.max(250, cx - 190), archX = Math.min(canvasW - 150, cx + 190);
+      if (hoAud) addNode({ id: hoAud.agent_id, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${hoAud.conversation_id.slice(-6)}` : hoAud.live_state, r: 24, baseX: hoX, baseY: bottomY, ctx: hoAud.context_pct || 0, live_state: hoAud.live_state });
+      if (arch) {
+        addNode({ id: arch.agent_id, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${arch.conversation_id.slice(-6)}` : arch.live_state, r: 23, baseX: archX, baseY: bottomY, ctx: arch.context_pct || 0, live_state: arch.live_state });
+        if (hoAud) addEdge(hoAud.agent_id, arch.agent_id, "archive", "10闸过审→沉淀", false);
+      }
+      if (hoAud || arch || (STATE.archived_agents || []).length) {
+        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${(STATE.archived_agents || []).length}位)`, effort: "", subtag: "人生轨迹+总结", r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
+        if (arch) addEdge(arch.agent_id, "NODE_VAULT", "archive", "封存归档", false);
+        else if (hoAud) addEdge(hoAud.agent_id, "NODE_VAULT", "archive", "封存归档", false);
+      }
+
+      return { nodes, edges, clusters, byId, width: canvasW, height: (hoAud || arch || (STATE.archived_agents || []).length) ? bottomY + 216 : bottomY + 70 };
+    }
+
+    function buildNetworkSVG() {
+      const g = computeGraph();
+      const styles = {
+        command: { stroke: "#14b8a6", opacity: 0.72, width: 1.8, dash: "", marker: "arrow-teal" },
+        audit:   { stroke: "#22d3ee", opacity: 0.76, width: 1.7, dash: "", marker: "arrow-cyan" },
+        paper:   { stroke: "#34d399", opacity: 0.85, width: 1.8, dash: "", marker: "arrow-emerald" },
+        peer:    { stroke: "#38bdf8", opacity: 0.44, width: 1.4, dash: "4 4", marker: "" },
+        archive: { stroke: "#34d399", opacity: 0.56, width: 1.5, dash: "4 3", marker: "arrow-emerald" },
+        feedback:{ stroke: "#34d399", opacity: 0.5,  width: 1.4, dash: "5 4", marker: "arrow-emerald" }
+      };
+      const visEdges = ui.netOnlyAlerts ? g.edges.filter(e => ["command", "audit"].includes(e.kind)) : g.edges;
+      const edgeMarkup = visEdges.map(e => {
+        const a = g.byId[e.from], b = g.byId[e.to], st = styles[e.kind] || styles.command;
+        const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
+        const sx = a.x + (dx / dist) * (a.r + 5), sy = a.y + (dy / dist) * (a.r + 5);
+        const ex = b.x - (dx / dist) * (b.r + 9), ey = b.y - (dy / dist) * (b.r + 9);
+        const midY = (sy + ey) / 2;
+        const d = Math.abs(dy) < 28 ? `M ${sx} ${sy} Q ${(sx + ex) / 2} ${(sy + ey) / 2 - 24}, ${ex} ${ey}` : `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`;
+        const lx = (sx + ex) / 2, ly = Math.abs(dy) < 28 ? (sy + ey) / 2 - 14 : midY;
+        return `<g class="net-edge ${e.animated && !STATE.global_frozen ? "edge-flow" : ""}" data-edge-from="${e.from}" data-edge-to="${e.to}"><path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" opacity="${st.opacity}" ${st.dash && !e.animated ? `stroke-dasharray="${st.dash}"` : ""} ${st.marker ? `marker-end="url(#${st.marker})"` : ""}/>${e.label ? `<rect x="${lx - (e.label.length * 4.5 + 8)}" y="${ly - 9}" width="${e.label.length * 9 + 16}" height="18" rx="9" fill="#050b10" stroke="${st.stroke}" stroke-opacity="0.45" stroke-width="1"/><text x="${lx}" y="${ly + 4}" text-anchor="middle" fill="${st.stroke}" font-size="12" font-weight="500">${esc(e.label)}</text>` : ""}</g>`;
+      }).join("");
+
+      const nodeMarkup = g.nodes.map(n => {
+        const isDanger = (n.ctx || 0) >= 70 || n.live_state === "killed" || n.live_state === "errored";
+        const isWarn = !isDanger && (n.ctx || 0) >= 60;
+        const isRun = n.kind === "agent" && n.live_state === "running";
+        const isChief = n.role_id === "chief_director";
+        const ringCol = isDanger ? "#fb7185" : isWarn ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
+        const subCol = isDanger ? "#fda4af" : isWarn ? "#fde68a" : "#67e8f9";
+        const circ = 2 * Math.PI * (n.r + 4), dashOff = circ * (1 - Math.min(100, n.ctx || 0) / 100);
+        const a70 = (-90 + 252) * Math.PI / 180;
+        const m1x = Math.cos(a70) * (n.r + 1), m1y = Math.sin(a70) * (n.r + 1), m2x = Math.cos(a70) * (n.r + 8), m2y = Math.sin(a70) * (n.r + 8);
+        const sc = (n.r * 1.48) / 64;
+        const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
+        const effCol = n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
+        const nodeSub = isRun ? "● 正在干活" : (n.subtag || "");
+        return `
+          <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})">
+            ${(isChief || isRun) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : "0.1"}"/>` : ""}
+            <circle r="${n.r + 4}" fill="none" stroke="rgba(127,160,173,0.2)" stroke-width="3.2"/>
+            ${n.kind === "agent" ? `<circle r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
+            <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun ? 2.2 : 1.5}"/>
+            <g transform="translate(${(-32 * sc).toFixed(1)}, ${(-32 * sc).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(n.role_id, ringCol, subCol)}</g>
+            ${isRun ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
+            ${n.kind === "agent" ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(n.ctx || 0)}%</text>` : ""}
+            <rect x="-78" y="${n.r + 9}" width="156" height="${n.effort ? 44 : 38}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${isChief || isRun ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)"}" stroke-width="1"/>
+            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="#e8f6f8" font-size="12" font-weight="600">${esc(n.title.length > 13 ? n.title.slice(0, 12) + "…" : n.title)}</text>
+            ${n.effort ? `<rect x="-72" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-51" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="24" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(nodeSub.slice(0, 11))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="#8fb3c0" font-size="12">${esc(nodeSub)}</text>`}
+          </g>`;
+      }).join("");
+
+      const sw = Math.round(g.width * ui.netZoom), sh = Math.round(g.height * ui.netZoom);
+      return `
+        <svg id="ecosystem-svg" viewBox="0 0 ${g.width} ${g.height}" width="${sw}" height="${sh}" class="block mx-auto">
+          <defs>
+            <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#14b8a6"/></marker>
+            <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22d3ee"/></marker>
+            <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34d399"/></marker>
+          </defs>
+          ${g.clusters.map(c => `<g><rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="18" fill="rgba(13,148,136,0.06)" stroke="rgba(34,211,238,0.4)" stroke-width="1.3" stroke-dasharray="6 4"/><rect x="${c.x + 12}" y="${c.y - 12}" width="${Math.min(c.w - 24, (c.exp_id.length + c.name.length) * 10 + 28)}" height="22" rx="11" fill="#050e15" stroke="rgba(34,211,238,0.5)" stroke-width="1"/><text x="${c.x + 22}" y="${c.y + 3}" fill="#22d3ee" font-size="12" font-weight="600">${esc(c.exp_id)} · ${esc(c.name.slice(0, 14))}</text></g>`).join("")}
+          ${edgeMarkup}
+          ${nodeMarkup}
+        </svg>`;
+    }
+

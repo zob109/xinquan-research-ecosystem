@@ -1,0 +1,349 @@
+"""
+心泉科研生态系统 — 工作交接审核员核心规则引擎 (`XQ-Handoff-Strict-v1`)。
+
+极严 10 闸 100 分制 + 6 项红线一票否决（Zero-Mercy Handoff Rubric）：
+  G1 (15分, 红线): 事实 / 存疑 / 假设 三分法零混同
+  G2 (15分, 红线): 精确证据溯源（零孤立数字、禁用模糊词）
+  G3 (12分, 红线): 已知坑与失败/作废记录完整披露
+  G4 (12分, 红线): 精确断点与可冷启动首条原子动作
+  G5 (10分, 红线): 不变量与项目红线核对表完整
+  G6 (10分, 红线): 信息无损率（对照旧代原始未闭环 BLOCKER / 任务零遗漏）
+  G7 ( 8分, 重要): 跨智能体接口与待办承诺对齐
+  G8 ( 6分, 重要): 量化指标显式标注样本量/seed/口径
+  G9 ( 6分, 重要): 人生轨迹 Chronological Trace 完整性
+  G10( 6分, 重要): 人生总结 Life Summary 反思与忠告深度
+
+放行条件（缺一不可）：
+  1. auditor_id != outgoing_agent_id（严禁自审！）
+  2. G1..G6 全部 PASS（零红线失守）
+  3. 总分 >= 90 / 100
+"""
+from __future__ import annotations
+
+import re
+from typing import Iterable
+
+from models import (
+    AgentInstance,
+    HandoffAuditResult,
+    HandoffGateScore,
+    HandoffPackage,
+    Verdict,
+)
+
+# 严禁在交接文档中出现的模糊/粉饰/含糊表达
+VAGUE_TERMS_BLACKLIST: tuple[str, ...] = (
+    "效果不错",
+    "大致对齐",
+    "基本没问题",
+    "应该可以",
+    "似乎有效",
+    "看起来还行",
+    "差不多",
+    "略好一点",
+    "可能有效",
+    "后续再看",
+    "自行摸索",
+    "待定再说",
+    "表现良好",
+    "大概率没问题",
+)
+
+# 精确溯源模式（文件路径/行号/checkpoint/log/json/pdf/arXiv/seed/id）
+PROVENANCE_PATTERN = re.compile(
+    r"([A-Za-z0-9_\-./]+\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt)"
+    r"|#?L\d+|line\s*\d+|opt\d+|seed=\d+|avg@\d+|AUD-[A-Z0-9-]+|LOG-\d+|HO-[A-Z0-9-]+|TASK-[A-Z0-9-]+|PAPER-[A-Z0-9-]+|CP-\d+|arXiv:\d{4}\.\d{4,5})",
+    re.IGNORECASE,
+)
+
+# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐）
+PROTOCOL_QUANT_PATTERN = re.compile(
+    r"(seed=\d+|avg@\d+|n=\d+|N=\d+|\d+\s*题|\d+\s*步|\d+\s*轮|\d+\s*篇|64K|16K|GiB|eps=|lr=|FKL|RKL|TIM|std|SE|%|tokens?|tok/s|bpw|\d+(?:\.\d+)?[x×])",
+    re.IGNORECASE,
+)
+
+
+def _flatten_strings(obj) -> list[str]:
+    out: list[str] = []
+    if isinstance(obj, str):
+        out.append(obj)
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            out.extend(_flatten_strings(v))
+    elif isinstance(obj, (list, tuple)):
+        for v in obj:
+            out.extend(_flatten_strings(v))
+    return out
+
+
+def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
+    blob_parts = (
+        _flatten_strings(pkg.verified_facts)
+        + _flatten_strings(pkg.disputed_or_unverified)
+        + _flatten_strings(pkg.open_hypotheses)
+        + _flatten_strings(pkg.known_pitfalls_and_failures)
+        + _flatten_strings(pkg.exact_resume_breakpoint)
+        + _flatten_strings(pkg.redline_checklist)
+        + _flatten_strings(pkg.inter_agent_commitments)
+        + list(pkg.unresolved_blockers)
+        + list(pkg.life_summary.core_contributions)
+        + list(pkg.life_summary.defects_intercepted)
+        + list(pkg.life_summary.mistakes_and_reflections)
+        + list(pkg.life_summary.advice_to_successor)
+    )
+    full_text = "\n".join(blob_parts)
+    return [term for term in VAGUE_TERMS_BLACKLIST if term in full_text]
+
+
+def audit_handoff_package(
+    pkg: HandoffPackage,
+    outgoing: AgentInstance,
+    auditor: AgentInstance,
+    expected_unresolved_blockers: Iterable[str] = (),
+    review_round: int = 1,
+) -> HandoffAuditResult:
+    """执行极严 10 闸交接审计，返回结构化评分与打回/放行结论。"""
+    if auditor.agent_id == outgoing.agent_id:
+        raise ValueError(
+            f"ZERO_SELF_AUDIT_VIOLATION: Agent {outgoing.agent_id} cannot audit its own handoff!"
+        )
+
+    gates: list[HandoffGateScore] = []
+    fatal_failures: list[str] = []
+    revisions: list[str] = []
+
+    vague_terms = _detect_vague_terms(pkg)
+
+    # G1 (15分, 红线): 事实 / 存疑 / 假设 三分法零混同
+    g1_issues: list[str] = []
+    if len(pkg.verified_facts) == 0:
+        g1_issues.append("缺少【已实测验证事实】条目（不得为空）")
+    if len(pkg.disputed_or_unverified) == 0:
+        g1_issues.append("缺少【存疑/未验真风险项】独立分栏（科研交接严禁零风险粉饰）")
+    if len(pkg.open_hypotheses) == 0:
+        g1_issues.append("缺少【尚未验证假设与证伪计划】独立分栏")
+    # 检查已验证事实中是否混入了未经证实措辞
+    for f in pkg.verified_facts:
+        claim = f.get("claim", "")
+        if any(w in claim for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
+            g1_issues.append(f"已验证事实中混入推测/夸大措辞：{claim[:40]}")
+    g1_pass = len(g1_issues) == 0
+    g1_score = 15 if g1_pass else max(0, 15 - 6 * len(g1_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G1", gate_name="事实/存疑/假设三分法零混同", weight=15,
+        is_fatal_redline=True, passed=g1_pass, score=g1_score,
+        findings="三分法清晰，无事实与假设混同。" if g1_pass else "；".join(g1_issues),
+    ))
+    if not g1_pass:
+        fatal_failures.append("G1: 事实/存疑/假设三分法不达标")
+        revisions.extend([f"[G1红线] {x}" for x in g1_issues])
+
+    # G2 (15分, 红线): 证据溯源精确性（零孤立数字、零模糊词）
+    g2_issues: list[str] = []
+    if vague_terms:
+        g2_issues.append(f"命中禁用模糊/禁止词：{', '.join(vague_terms)}")
+    missing_prov = 0
+    for idx, f in enumerate(pkg.verified_facts, 1):
+        ev = f.get("evidence", "").strip()
+        if not ev or not PROVENANCE_PATTERN.search(ev):
+            missing_prov += 1
+            g2_issues.append(f"事实#{idx}缺少精确溯源（需含文件/行号/日志/Checkpoint/ID）")
+    for idx, d in enumerate(pkg.disputed_or_unverified, 1):
+        ev = d.get("evidence", "").strip()
+        if not ev or not PROVENANCE_PATTERN.search(ev):
+            missing_prov += 1
+            g2_issues.append(f"存疑项#{idx}缺少精确证据溯源")
+    g2_pass = len(g2_issues) == 0
+    g2_score = 15 if g2_pass else max(0, 15 - 5 * len(g2_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G2", gate_name="证据溯源精确性与零模糊词", weight=15,
+        is_fatal_redline=True, passed=g2_pass, score=g2_score,
+        findings="全部事实与存疑项均附带精确文件/行号/ID溯源，零禁用模糊词。" if g2_pass else "；".join(g2_issues),
+    ))
+    if not g2_pass:
+        fatal_failures.append("G2: 存在无溯源声明或模糊措辞")
+        revisions.extend([f"[G2红线] {x}" for x in g2_issues])
+
+    # G3 (12分, 红线): 已知坑与失败/作废记录完整披露
+    g3_issues: list[str] = []
+    if len(pkg.known_pitfalls_and_failures) == 0:
+        g3_issues.append("未披露任何已知坑、作废记录或禁忌事项（至少需列出当前已知风险与禁止动作）")
+    else:
+        for idx, p in enumerate(pkg.known_pitfalls_and_failures, 1):
+            if not p.get("pitfall", "").strip() or not p.get("prohibition", "").strip():
+                g3_issues.append(f"坑记录#{idx}缺少明确问题陈述或禁止措施(prohibition)")
+            if not p.get("evidence", "").strip() or not PROVENANCE_PATTERN.search(p.get("evidence", "")):
+                g3_issues.append(f"坑记录#{idx}缺少精确证据溯源")
+    g3_pass = len(g3_issues) == 0
+    g3_score = 12 if g3_pass else max(0, 12 - 5 * len(g3_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G3", gate_name="已知坑与失败记录完整披露", weight=12,
+        is_fatal_redline=True, passed=g3_pass, score=g3_score,
+        findings="已完整披露失败教训、禁忌动作与精确溯源。" if g3_pass else "；".join(g3_issues),
+    ))
+    if not g3_pass:
+        fatal_failures.append("G3: 已知坑/失败披露不完整")
+        revisions.extend([f"[G3红线] {x}" for x in g3_issues])
+
+    # G4 (12分, 红线): 精确断点与可冷启动下一步
+    bp = pkg.exact_resume_breakpoint or {}
+    g4_issues: list[str] = []
+    for k, label in (
+        ("current_state", "当前精确状态"),
+        ("first_atomic_action", "继任者第1条原子可执行动作"),
+        ("precheck_gate", "执行前硬性校验闸门"),
+        ("blockers", "当前阻塞点说明"),
+    ):
+        val = str(bp.get(k, "")).strip()
+        if len(val) < 10:
+            g4_issues.append(f"断点字段【{label}({k})】过短或缺失（需 >=10 字且具体可执行）")
+    g4_pass = len(g4_issues) == 0
+    g4_score = 12 if g4_pass else max(0, 12 - 4 * len(g4_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G4", gate_name="精确断点与冷启动可执行性", weight=12,
+        is_fatal_redline=True, passed=g4_pass, score=g4_score,
+        findings="断点精确、前置闸门清晰，继任者可直接冷启动。" if g4_pass else "；".join(g4_issues),
+    ))
+    if not g4_pass:
+        fatal_failures.append("G4: 断点不可冷启动")
+        revisions.extend([f"[G4红线] {x}" for x in g4_issues])
+
+    # G5 (10分, 红线): 不变量与红线核对表
+    g5_issues: list[str] = []
+    if len(pkg.redline_checklist) < 3:
+        g5_issues.append("红线核对表少于 3 条，未覆盖核心科研与运维约束")
+    for idx, r in enumerate(pkg.redline_checklist, 1):
+        if not r.get("redline", "").strip() or not r.get("status", "").strip():
+            g5_issues.append(f"红线项#{idx}缺少条文或核验状态")
+    g5_pass = len(g5_issues) == 0
+    g5_score = 10 if g5_pass else max(0, 10 - 4 * len(g5_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G5", gate_name="不变量与项目红线核对表", weight=10,
+        is_fatal_redline=True, passed=g5_pass, score=g5_score,
+        findings=f"已逐条核验 {len(pkg.redline_checklist)} 项硬红线。" if g5_pass else "；".join(g5_issues),
+    ))
+    if not g5_pass:
+        fatal_failures.append("G5: 红线核对表缺失")
+        revisions.extend([f"[G5红线] {x}" for x in g5_issues])
+
+    # G6 (10分, 红线): 信息无损率（对照原始未闭环 BLOCKER 与活跃任务）
+    g6_issues: list[str] = []
+    expected_set = {b.strip() for b in expected_unresolved_blockers if b.strip()}
+    declared_blob = "\n".join(
+        pkg.unresolved_blockers
+        + [bp.get("blockers", "")]
+        + [p.get("pitfall", "") for p in pkg.known_pitfalls_and_failures]
+    )
+    missing_blockers = [b for b in sorted(expected_set) if b not in declared_blob]
+    if missing_blockers:
+        g6_issues.append(f"遗漏未闭环高危项：{'; '.join(missing_blockers)}")
+    active_task_ids = [t.task_id for t in outgoing.tasks if t.status in ("IN_PROGRESS", "BLOCKED_AUDIT", "QUEUED")]
+    all_handoff_text = "\n".join(_flatten_strings({
+        "bp": pkg.exact_resume_breakpoint,
+        "commit": pkg.inter_agent_commitments,
+        "blockers": pkg.unresolved_blockers,
+        "facts": pkg.verified_facts,
+    }))
+    missing_tasks = [tid for tid in active_task_ids if tid not in all_handoff_text]
+    if missing_tasks:
+        g6_issues.append(f"未交代进行中/受阻任务去向：{', '.join(missing_tasks)}")
+    g6_pass = len(g6_issues) == 0
+    g6_score = 10 if g6_pass else max(0, 10 - 5 * len(g6_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G6", gate_name="信息无损率（对照原始任务与未闭环项）", weight=10,
+        is_fatal_redline=True, passed=g6_pass, score=g6_score,
+        findings="全部未闭环 BLOCKER 与在途任务 100% 映射无遗漏。" if g6_pass else "；".join(g6_issues),
+    ))
+    if not g6_pass:
+        fatal_failures.append("G6: 存在未闭环项或任务漏交接")
+        revisions.extend([f"[G6红线] {x}" for x in g6_issues])
+
+    # G7 (8分, 重要): 跨智能体接口与待办承诺对齐
+    g7_issues: list[str] = []
+    if len(pkg.inter_agent_commitments) == 0:
+        g7_issues.append("未写明与其他智能体的在途接口、等待审核单或交付承诺")
+    else:
+        for idx, c in enumerate(pkg.inter_agent_commitments, 1):
+            if not c.get("peer", "").strip() or not c.get("item", "").strip() or not c.get("status", "").strip():
+                g7_issues.append(f"跨角色接口#{idx}缺少对端/事项/状态")
+    g7_pass = len(g7_issues) == 0
+    g7_score = 8 if g7_pass else max(0, 8 - 4 * len(g7_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G7", gate_name="跨智能体接口与待办承诺对齐", weight=8,
+        is_fatal_redline=False, passed=g7_pass, score=g7_score,
+        findings=f"已对齐 {len(pkg.inter_agent_commitments)} 项跨角色协作接口。" if g7_pass else "；".join(g7_issues),
+    ))
+    if not g7_pass:
+        revisions.extend([f"[G7] {x}" for x in g7_issues])
+
+    # G8 (6分, 重要): 量化指标显式标注样本量/seed/口径
+    g8_issues: list[str] = []
+    for idx, f in enumerate(pkg.verified_facts, 1):
+        proto = f.get("protocol", "").strip()
+        if not proto or not PROTOCOL_QUANT_PATTERN.search(proto + " " + f.get("claim", "")):
+            g8_issues.append(f"事实#{idx}未显式标注评测/复现口径（如 seed/样本量/显存/步数/参数）")
+    g8_pass = len(g8_issues) == 0
+    g8_score = 6 if g8_pass else max(0, 6 - 3 * len(g8_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G8", gate_name="量化指标口径显式标注", weight=6,
+        is_fatal_redline=False, passed=g8_pass, score=g8_score,
+        findings="所有量化事实均已显式标注实验/统计口径。" if g8_pass else "；".join(g8_issues),
+    ))
+    if not g8_pass:
+        revisions.extend([f"[G8] {x}" for x in g8_issues])
+
+    # G9 (6分, 重要): 人生轨迹 Chronological Trace 完整性
+    g9_issues: list[str] = []
+    if len(pkg.life_trajectory_snapshot) < 3:
+        g9_issues.append("人生轨迹事件少于 3 条，无法还原完整工作演化脉络")
+    else:
+        for ev in pkg.life_trajectory_snapshot:
+            if not ev.timestamp or not ev.summary or len(ev.detail) < 8:
+                g9_issues.append("人生轨迹中存在缺时间戳或描述含糊的条目")
+                break
+    g9_pass = len(g9_issues) == 0
+    g9_score = 6 if g9_pass else max(0, 6 - 3 * len(g9_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G9", gate_name="人生轨迹（Life Trajectory）完整性", weight=6,
+        is_fatal_redline=False, passed=g9_pass, score=g9_score,
+        findings=f"共沉淀 {len(pkg.life_trajectory_snapshot)} 条时间戳完整的人生轨迹。" if g9_pass else "；".join(g9_issues),
+    ))
+    if not g9_pass:
+        revisions.extend([f"[G9] {x}" for x in g9_issues])
+
+    # G10 (6分, 重要): 人生总结 Life Summary 反思与忠告深度
+    ls = pkg.life_summary
+    g10_issues: list[str] = []
+    if len(ls.core_contributions) < 1:
+        g10_issues.append("人生总结缺少核心贡献清单")
+    if len(ls.mistakes_and_reflections) < 1:
+        g10_issues.append("人生总结缺少踩坑/误判反思（严禁只写功劳不写反思）")
+    if len(ls.advice_to_successor) < 2:
+        g10_issues.append("给下一代同型智能体的避坑忠告少于 2 条")
+    g10_pass = len(g10_issues) == 0
+    g10_score = 6 if g10_pass else max(0, 6 - 2 * len(g10_issues))
+    gates.append(HandoffGateScore(
+        gate_id="G10", gate_name="人生总结（Life Summary）反思深度", weight=6,
+        is_fatal_redline=False, passed=g10_pass, score=g10_score,
+        findings="人生总结包含具体贡献、教训反思与可执行继任忠告。" if g10_pass else "；".join(g10_issues),
+    ))
+    if not g10_pass:
+        revisions.extend([f"[G10] {x}" for x in g10_issues])
+
+    total_score = sum(g.score for g in gates)
+    passed_all = (len(fatal_failures) == 0) and (total_score >= 90)
+    verdict = Verdict.PASS if passed_all else Verdict.REJECT
+    if not passed_all and total_score < 90 and len(fatal_failures) == 0:
+        revisions.append(f"[总分未达标] 当前 {total_score}/100 < 90 分严审放行线，必须补齐扣分项后重审。")
+
+    return HandoffAuditResult(
+        review_round=review_round,
+        auditor_id=auditor.agent_id,
+        auditor_label=auditor.display_name,
+        verdict=verdict,
+        total_score=total_score,
+        fatal_failures=fatal_failures,
+        gate_scores=gates,
+        vague_terms_detected=vague_terms,
+        required_revisions=revisions,
+    )

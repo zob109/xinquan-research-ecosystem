@@ -1,0 +1,404 @@
+"""
+心泉科研生态系统 — 基线纠察员专用「目标论文强制拉取与防幻觉校验」模块。
+
+铁律：
+  基线纠察员在查找已有方法、竞品基线或相关工作时，必须先将目标论文原文/PDF
+  拉取至本地 paper_vault/ 并计算 SHA-256 校验和，严禁仅凭模型记忆引用或产生幻觉！
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import urllib.request
+import xml.etree.ElementTree as ET
+from typing import Optional
+
+from models import FetchedPaper, new_id, utc_now_iso
+
+
+ARXIV_ID_RE = re.compile(r"(\d{4}\.\d{4,5}(?:v\d+)?)", re.IGNORECASE)
+
+
+def normalize_arxiv_id(raw: str) -> str:
+    m = ARXIV_ID_RE.search(raw or "")
+    if not m:
+        raise ValueError(f"INVALID_ARXIV_ID: 无法解析合法的 arXiv 编号：{raw!r}")
+    return m.group(1)
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+ARXIV_NS = {
+    "a": "http://www.w3.org/2005/Atom",
+    "arxiv": "http://arxiv.org/schemas/atom",
+}
+
+VALID_ACCEPTANCE_STATUSES = {
+    "ACCEPTED",
+    "UNDER_REVIEW",
+    "PREPRINT_UNREVIEWED",
+    "STATUS_UNVERIFIED",
+}
+
+_UNDER_REVIEW_RE = re.compile(
+    r"\b(?:under\s+review|submitted\s+to|in\s+submission|under\s+submission|currently\s+under\s+review|reviewing)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_ACCEPT_RE = re.compile(
+    r"\b(?:accepted\s+(?:at|to|by|in|for)|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
+    re.IGNORECASE,
+)
+_VENUE_YEAR_RE = re.compile(
+    r"\b((?:NeurIPS|NIPS|ICML|ICLR|ACL|EMNLP|NAACL|COLM|CVPR|ICCV|ECCV|AAAI|IJCAI|MLSys|OSDI|SOSP|ASPLOS|ISCA|MICRO|HPCA|SC|PPoPP|KDD|WWW|SIGIR|SIGMOD|VLDB|TMLR|JMLR|PMLR|TPAMI|TAC|Nature|Science)(?:\s+(?:Workshop|Findings|Oral|Spotlight|Poster|Main))?(?:\s*['’]?(?:20\d{2}|\d{2}))?)\b",
+    re.IGNORECASE,
+)
+
+
+def infer_acceptance_from_arxiv(
+    *,
+    comment: str = "",
+    journal_ref: str = "",
+    doi: str = "",
+) -> dict[str, str]:
+    """
+    严格基于 arXiv 官方元数据（journal_ref / comment / doi）判定论文同行评审接收状态，
+    绝不凭记忆猜测！无明确录用声明一律按未接收预印本或投稿在审标注，防止误导判断。
+    """
+    c = " ".join((comment or "").split())
+    j = " ".join((journal_ref or "").split())
+    d = " ".join((doi or "").split())
+
+    if j:
+        return {
+            "acceptance_status": "ACCEPTED",
+            "accepted_venue": j[:120],
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:journal_ref> 声明：{j}",
+        }
+
+    # 先判断明确写明在审/投稿中（防止把 "Submitted to NeurIPS 2026" 误判为已接收！）
+    if c and _UNDER_REVIEW_RE.search(c) and not _EXPLICIT_ACCEPT_RE.search(c):
+        return {
+            "acceptance_status": "UNDER_REVIEW",
+            "accepted_venue": "投稿在审（尚未接收）",
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标明在审：{c}",
+        }
+
+    if c and _EXPLICIT_ACCEPT_RE.search(c):
+        vm = _VENUE_YEAR_RE.search(c)
+        venue = vm.group(1) if vm else c[:100]
+        return {
+            "acceptance_status": "ACCEPTED",
+            "accepted_venue": venue,
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 声明已接收/发表：{c}",
+        }
+
+    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含 preprint/rejected/withdrawn/submitted
+    if c and not re.search(r"\b(?:preprint|rejected|withdrawn|submitted|review|draft|working\s+paper)\b", c, re.IGNORECASE):
+        vm = _VENUE_YEAR_RE.search(c)
+        if vm and re.search(r"20\d{2}", vm.group(1)):
+            return {
+                "acceptance_status": "ACCEPTED",
+                "accepted_venue": vm.group(1),
+                "arxiv_comment": c,
+                "journal_ref": j,
+                "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标注会议：{c}",
+            }
+
+    if d and not d.lower().startswith("10.48550/arxiv"):
+        return {
+            "acceptance_status": "ACCEPTED",
+            "accepted_venue": f"已出版 (DOI:{d})",
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:doi> 外部出版 DOI：{d}",
+        }
+
+    ev = f"arXiv 无 journal_ref 且 comment 未声明录用（comment={c!r}）" if c else "arXiv 无 journal_ref 且无录用 comment（仅预印本）"
+    return {
+        "acceptance_status": "PREPRINT_UNREVIEWED",
+        "accepted_venue": "未接收（仅 arXiv 预印本）",
+        "arxiv_comment": c,
+        "journal_ref": j,
+        "acceptance_evidence": ev,
+    }
+
+
+def archive_verified_paper_local(
+    *,
+    vault_dir: str,
+    arxiv_id: str,
+    title: str,
+    authors: list[str],
+    venue_year: str,
+    abstract_excerpt: str,
+    extracted_metrics: list[str],
+    key_hyperparams: list[str],
+    fetched_by: str,
+    raw_content: Optional[bytes] = None,
+    code_repo_url: str = "",
+    acceptance_status: str = "STATUS_UNVERIFIED",
+    accepted_venue: str = "",
+    arxiv_comment: str = "",
+    journal_ref: str = "",
+    acceptance_evidence: str = "",
+) -> FetchedPaper:
+    """将目标论文原文或经核验元数据落盘至本地论文实证库并生成 SHA-256 校验指纹（含接收状态字段）。"""
+    clean_id = normalize_arxiv_id(arxiv_id)
+    os.makedirs(vault_dir, exist_ok=True)
+    source_url = f"https://arxiv.org/abs/{clean_id}"
+    pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
+    if acceptance_status not in VALID_ACCEPTANCE_STATUSES:
+        acceptance_status = "STATUS_UNVERIFIED"
+
+    if raw_content is not None:
+        ext = "pdf" if raw_content.startswith(b"%PDF") else "txt"
+        local_path = os.path.join(vault_dir, f"arxiv_{clean_id}.{ext}")
+        payload = raw_content
+    else:
+        local_path = os.path.join(vault_dir, f"arxiv_{clean_id}_verified.json")
+        payload = json.dumps(
+            {
+                "arxiv_id": clean_id,
+                "title": title,
+                "authors": authors,
+                "venue_year": venue_year,
+                "source_url": source_url,
+                "pdf_url": pdf_url,
+                "abstract_excerpt": abstract_excerpt,
+                "extracted_metrics": extracted_metrics,
+                "key_hyperparams": key_hyperparams,
+                "code_repo_url": code_repo_url,
+                "acceptance_status": acceptance_status,
+                "accepted_venue": accepted_venue,
+                "arxiv_comment": arxiv_comment,
+                "journal_ref": journal_ref,
+                "acceptance_evidence": acceptance_evidence,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ).encode("utf-8")
+
+    with open(local_path, "wb") as f:
+        f.write(payload)
+
+    digest = sha256_bytes(payload)
+    return FetchedPaper(
+        paper_id=new_id("PAPER"),
+        arxiv_id=clean_id,
+        title=title,
+        authors=list(authors),
+        venue_year=venue_year,
+        source_url=source_url,
+        pdf_url=pdf_url,
+        local_path=local_path,
+        sha256=digest,
+        size_bytes=len(payload),
+        fetched_by=fetched_by,
+        fetched_at=utc_now_iso(),
+        fetch_status="VERIFIED_LOCAL",
+        abstract_excerpt=abstract_excerpt,
+        extracted_metrics=list(extracted_metrics),
+        key_hyperparams=list(key_hyperparams),
+        code_repo_url=code_repo_url,
+        acceptance_status=acceptance_status,
+        accepted_venue=accepted_venue,
+        arxiv_comment=arxiv_comment,
+        journal_ref=journal_ref,
+        acceptance_evidence=acceptance_evidence,
+    )
+
+
+def fetch_paper_from_arxiv(
+    *,
+    arxiv_id: str,
+    vault_dir: str,
+    fetched_by: str,
+    download_pdf: bool = True,
+    timeout: int = 15,
+) -> FetchedPaper:
+    """
+    真实联网从 arXiv Atom API + PDF 源拉取目标论文落盘至 vault_dir，
+    校验 SHA-256 并严格提取同行评审接收状态（journal_ref / comment）。
+    若无网络权限或远端不可达，会抛出明确异常，绝不静默编造！
+    """
+    clean_id = normalize_arxiv_id(arxiv_id)
+    api_url = f"https://export.arxiv.org/api/query?id_list={clean_id}"
+    req = urllib.request.Request(api_url, headers={"User-Agent": "XinquanResearchEcosystem/2.1"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        xml_bytes = resp.read()
+
+    root = ET.fromstring(xml_bytes)
+    entry = root.find("a:entry", ARXIV_NS)
+    if entry is None:
+        raise ValueError(f"PAPER_NOT_FOUND_ON_ARXIV: arXiv 未返回 {clean_id} 对应条目")
+
+    title = " ".join((entry.findtext("a:title", default="", namespaces=ARXIV_NS) or "").split())
+    summary = " ".join((entry.findtext("a:summary", default="", namespaces=ARXIV_NS) or "").split())
+    published = (entry.findtext("a:published", default="", namespaces=ARXIV_NS) or "")[:4]
+    comment = entry.findtext("arxiv:comment", default="", namespaces=ARXIV_NS) or ""
+    journal_ref = entry.findtext("arxiv:journal_ref", default="", namespaces=ARXIV_NS) or ""
+    doi = entry.findtext("arxiv:doi", default="", namespaces=ARXIV_NS) or ""
+    acc = infer_acceptance_from_arxiv(comment=comment, journal_ref=journal_ref, doi=doi)
+    authors = [
+        " ".join((a.findtext("a:name", default="", namespaces=ARXIV_NS) or "").split())
+        for a in entry.findall("a:author", ARXIV_NS)
+    ]
+
+    raw_bytes: Optional[bytes] = None
+    if download_pdf:
+        pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
+        pdf_req = urllib.request.Request(pdf_url, headers={"User-Agent": "XinquanResearchEcosystem/2.1"})
+        with urllib.request.urlopen(pdf_req, timeout=timeout) as pdf_resp:
+            raw_bytes = pdf_resp.read()
+        if not raw_bytes or len(raw_bytes) < 1024:
+            raise RuntimeError(f"PAPER_PDF_INCOMPLETE: 拉取 {clean_id} PDF 内容异常过短")
+    else:
+        raw_bytes = xml_bytes
+
+    return archive_verified_paper_local(
+        vault_dir=vault_dir,
+        arxiv_id=clean_id,
+        title=title or f"arXiv:{clean_id}",
+        authors=authors or ["Unknown"],
+        venue_year=acc["accepted_venue"] if acc["acceptance_status"] == "ACCEPTED" else (f"arXiv {published}" if published else "arXiv"),
+        abstract_excerpt=summary[:600],
+        extracted_metrics=["已拉取 arXiv 原始全文，待逐表核验"],
+        key_hyperparams=["已落盘原始文件，请对照原文复核超参"],
+        fetched_by=fetched_by,
+        raw_content=raw_bytes,
+        acceptance_status=acc["acceptance_status"],
+        accepted_venue=acc["accepted_venue"],
+        arxiv_comment=acc["arxiv_comment"],
+        journal_ref=acc["journal_ref"],
+        acceptance_evidence=acc["acceptance_evidence"],
+    )
+
+
+def parse_arxiv_atom_entries(xml_bytes: bytes) -> list[dict]:
+    """解析 arXiv Atom XML 响应，返回结构化论文元数据及严格核验后的接收状态字段。"""
+    root = ET.fromstring(xml_bytes)
+    results: list[dict] = []
+    for entry in root.findall("a:entry", ARXIV_NS):
+        raw_id = entry.findtext("a:id", default="", namespaces=ARXIV_NS) or ""
+        m = ARXIV_ID_RE.search(raw_id)
+        if not m:
+            continue
+        arxiv_id = re.sub(r"v\d+$", "", m.group(1), flags=re.IGNORECASE)
+        title = " ".join((entry.findtext("a:title", default="", namespaces=ARXIV_NS) or "").split())
+        summary = " ".join((entry.findtext("a:summary", default="", namespaces=ARXIV_NS) or "").split())
+        published = (entry.findtext("a:published", default="", namespaces=ARXIV_NS) or "")[:10]
+        updated = (entry.findtext("a:updated", default="", namespaces=ARXIV_NS) or "")[:10]
+        comment = entry.findtext("arxiv:comment", default="", namespaces=ARXIV_NS) or ""
+        journal_ref = entry.findtext("arxiv:journal_ref", default="", namespaces=ARXIV_NS) or ""
+        doi = entry.findtext("arxiv:doi", default="", namespaces=ARXIV_NS) or ""
+        acc = infer_acceptance_from_arxiv(comment=comment, journal_ref=journal_ref, doi=doi)
+        authors = [
+            " ".join((a.findtext("a:name", default="", namespaces=ARXIV_NS) or "").split())
+            for a in entry.findall("a:author", ARXIV_NS)
+        ]
+        results.append(
+            {
+                "arxiv_id": arxiv_id,
+                "title": title or f"arXiv:{arxiv_id}",
+                "authors": authors or ["Unknown"],
+                "published": published,
+                "updated": updated,
+                "venue_year": acc["accepted_venue"] if acc["acceptance_status"] == "ACCEPTED" else f"arXiv:{arxiv_id} ({published or 'latest'})",
+                "abstract_excerpt": summary[:650],
+                "source_url": f"https://arxiv.org/abs/{arxiv_id}",
+                "pdf_url": f"https://arxiv.org/pdf/{arxiv_id}.pdf",
+                **acc,
+            }
+        )
+    return results
+
+
+def fetch_arxiv_acceptance_batch(arxiv_ids: list[str], timeout: int = 20) -> dict[str, dict[str, str]]:
+    """批量调用 arXiv Atom API 核查多篇论文的官方 comment / journal_ref 与接收状态。"""
+    clean_ids = [re.sub(r"v\d+$", "", normalize_arxiv_id(x), flags=re.IGNORECASE) for x in arxiv_ids]
+    if not clean_ids:
+        return {}
+    api_url = f"https://export.arxiv.org/api/query?id_list={','.join(clean_ids)}&max_results={len(clean_ids)}"
+    req = urllib.request.Request(api_url, headers={"User-Agent": "XinquanResearchEcosystem/2.1"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        xml_bytes = resp.read()
+    entries = parse_arxiv_atom_entries(xml_bytes)
+    return {
+        e["arxiv_id"]: {
+            "acceptance_status": e["acceptance_status"],
+            "accepted_venue": e["accepted_venue"],
+            "arxiv_comment": e["arxiv_comment"],
+            "journal_ref": e["journal_ref"],
+            "acceptance_evidence": e["acceptance_evidence"],
+            "published": e["published"],
+        }
+        for e in entries
+    }
+
+
+def search_arxiv_live(
+    *,
+    query: str,
+    max_results: int = 10,
+    sort_by: str = "submittedDate",
+    timeout: int = 15,
+) -> list[dict]:
+    """
+    真实联网调用 arXiv Atom API 按最新提交时间检索目标方向论文。
+    若网络不可达则抛出明确异常，绝不伪造搜索结果。
+    """
+    from urllib.parse import urlencode
+
+    has_field_prefix = bool(re.search(r"\b(?:all|ti|abs|au|cat|co|jr|rn|id):", query))
+    search_q = query if has_field_prefix else f"all:{query}"
+    params = urlencode(
+        {
+            "search_query": search_q,
+            "start": 0,
+            "max_results": max(1, min(30, int(max_results))),
+            "sortBy": sort_by,
+            "sortOrder": "descending",
+        }
+    )
+    api_url = f"https://export.arxiv.org/api/query?{params}"
+    req = urllib.request.Request(api_url, headers={"User-Agent": "XinquanResearchEcosystem/2.1"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        xml_bytes = resp.read()
+    return parse_arxiv_atom_entries(xml_bytes)
+
+
+def verify_paper_grounding(paper: FetchedPaper, *, require_acceptance_verified: bool = False) -> tuple[bool, str]:
+    """强校验目标论文是否已真实拉取到本地且哈希一致（防幻觉闸门，并支持强制校验接收状态已标明）。"""
+    if paper.fetch_status != "VERIFIED_LOCAL":
+        return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 状态为 {paper.fetch_status}，未完成本地拉取验真"
+    if not paper.local_path or not os.path.isfile(paper.local_path):
+        return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 本地文件不存在：{paper.local_path}"
+    if not paper.sha256:
+        return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 缺少 SHA-256 校验指纹"
+    actual = sha256_file(paper.local_path)
+    if actual != paper.sha256:
+        return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 本地文件哈希不匹配（期望 {paper.sha256[:12]}，实际 {actual[:12]}）"
+    if require_acceptance_verified:
+        if paper.acceptance_status not in VALID_ACCEPTANCE_STATUSES or paper.acceptance_status == "STATUS_UNVERIFIED":
+            return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 缺少明确接收状态标注（必须标明已接收顶会/在审/仅预印本）"
+        if paper.acceptance_status == "ACCEPTED" and not (paper.accepted_venue or "").strip():
+            return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 标为 ACCEPTED 但未给出确切接收会议/期刊名"
+    return True, "VERIFIED_LOCAL_OK"

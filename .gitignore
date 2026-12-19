@@ -1,0 +1,9 @@
+# Runtime state & user research data (NEVER commit!)
+runtime_state/
+web/
+__pycache__/
+*.py[cod]
+*.db
+*.log
+.DS_Store
+.env
