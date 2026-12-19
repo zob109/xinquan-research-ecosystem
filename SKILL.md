@@ -80,7 +80,7 @@ description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同
 | `paper_fetcher.py` | `paper_fetcher.py` | 23360 | `bf4a9bfb7623` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21956 | `2f4304c7621d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 42792 | `1c3c37df09f5` |
-| `live_runtime.py` | `live_runtime.py` | 206775 | `7679d2bd3015` |
+| `live_runtime.py` | `live_runtime.py` | 207921 | `4846cc967f19` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 53875 | `d965dcca3108` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 35166 | `a33a3386c39d` |

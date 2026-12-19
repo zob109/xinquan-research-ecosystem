@@ -3198,5 +3198,92 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("rawLim > 0 ? rawLim : 512000", i_js)
 
 
+    def test_v12_24_extra_pass_fresh_session_disk_json_arb_and_casts(self) -> None:
+        import json
+        import subprocess
+        import sys
+        import tempfile
+        from unittest import mock
+
+        sys.path.insert(0, str(REPO_ROOT))
+        import live_runtime as lr
+
+        def _mk_runner(payload_text: str, sid: str = "sid-1"):
+            def _r(cmd, **kw):
+                out = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": sid}),
+                    json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": payload_text}}),
+                ]) + "\n"
+                return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+            return _r
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            cfg = base / "cfg.yaml"
+            cfg.write_text("lr: 0.001\n", encoding="utf-8")
+            with mock.patch.object(lr, "BASE_DIR", REPO_ROOT), \
+                 mock.patch.object(lr, "RUNTIME_DIR", base / "rt"), \
+                 mock.patch.object(lr, "STATE_FILE", base / "rt" / "state.json"), \
+                 mock.patch.object(lr, "CHECKPOINTS_DIR", base / "rt" / "checkpoints"), \
+                 mock.patch.object(lr, "VAULT_DIR", base / "rt" / "vault"), \
+                 mock.patch.object(lr, "PAPER_VAULT_DIR", base / "rt" / "papers"), \
+                 mock.patch.object(lr, "DELIVERABLES_DIR", base / "rt" / "deliverables"):
+                st = lr.create_empty_state(router_conversation_id="r-ex", artifact_dir=str(base))
+                st["research_stage"] = "EXP_PLAN"
+
+                # 1. Timeout on initial attempt keeps retry at R1 (not jumping to R2)
+                def _timeout_runner(cmd, **kw):
+                    raise subprocess.TimeoutExpired(cmd, 1)
+                r0 = lr.consult_external_expert(
+                    st, kind="PLAN_REVIEW", title="t0", question="q",
+                    attached_files=[str(cfg)], workdir=str(base), codex_bin="c", runner=_timeout_runner,
+                )
+                self.assertEqual(r0["status"], "TIMEOUT")
+                self.assertEqual(r0["review_round"], 1)
+
+                # 2. Retry stays R1; saved disk JSON includes all live_runtime metadata fields
+                r1 = lr.consult_external_expert(
+                    st, kind="PLAN_REVIEW", title="t1", question="q",
+                    attached_files=[str(cfg)], workdir=str(base), codex_bin="c",
+                    runner=_mk_runner('{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"fix lr","location":"cfg.yaml:1","fix_criteria":"ok"}]}', "sid-r1"),
+                )
+                self.assertEqual(r1["review_round"], 1)
+                disk1 = json.loads(pathlib.Path(r1["report_json_path"]).read_text(encoding="utf-8"))
+                for key in ("stage", "iteration", "target_key", "lifecycle_exempt", "dropped_files", "arbitration_needed", "conflict_detected"):
+                    self.assertIn(key, disk1)
+                self.assertEqual(disk1["stage"], "EXP_PLAN")
+                self.assertEqual(disk1["iteration"], 1)
+
+                # 3. fresh_session=True clears resume sid but MUST NOT drop open blockers or reset round or skip dropped_files!
+                seen_cmds: list[list[str]] = []
+                def _cap_runner(cmd, **kw):
+                    seen_cmds.append(list(cmd))
+                    return _mk_runner('{"verdict":"APPROVE","blocking_issues":[],"issue_resolutions":[],"minor_notes":[]}', "sid-fresh")(cmd, **kw)
+                r2 = lr.consult_external_expert(
+                    st, kind="PLAN_REVIEW", title="t2-fresh", question="q",
+                    attached_files=[], workdir=str(base), fresh_session=True, codex_bin="c", runner=_cap_runner,
+                )
+                self.assertNotIn("resume", seen_cmds[0])
+                self.assertEqual(r2["review_round"], 2)
+                self.assertEqual(r2["verdict"], "REVISE")
+                self.assertIn("B1", r2["downgraded_reason"])
+                self.assertEqual(r2["dropped_files"], ["cfg.yaml (REMOVED)"])
+
+                # 4. resolve_external_arbitration rejects bogus stage & FORCE_REVISE carries forward open blockers
+                with self.assertRaises(ValueError) as ctx_st:
+                    lr.resolve_external_arbitration(st, decision="FORCE_REVISE", stage="BOGUS", reason="bad")
+                self.assertIn("INVALID_ARBITRATION_STAGE", str(ctx_st.exception))
+                arb = lr.resolve_external_arbitration(st, decision="FORCE_REVISE", reason="must fix B1 first")
+                self.assertEqual([b["id"] for b in arb["blocking_issues"]], ["B1"])
+                gs = lr.get_external_expert_gate_status(st, "EXP_PLAN", check_disk_hashes=False)
+                self.assertEqual(gs["status"], "NEEDS_REVISION")
+                self.assertEqual(gs["open_blocker_count"], 1)
+
+                # 5. Zero remaining raw int/float casts on dict fields across live_runtime? Verify bool size_bytes rejected cleanly!
+                st["research_stage"] = "SURVEY"
+                with self.assertRaises(ValueError):
+                    lr.register_paper(st, {"arxiv_id": "2501.00001", "size_bytes": True, "local_path": str(base / "no.pdf")})
+
+
 if __name__ == "__main__":
     unittest.main()

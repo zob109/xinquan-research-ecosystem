@@ -122,7 +122,7 @@ def _maybe_log_compaction_alert(state: dict[str, Any], ag: dict[str, Any], hv: d
             actor_label="极简守护层（压缩掉崖哨兵）",
             target_label=display_name(ag),
             action="COMPACTION_LEAK_DETECTED",
-            actor_context_pct=float(hv.get("context_pct") or 0.0),
+            actor_context_pct=_safe_float(hv.get("context_pct"), 0.0),
             detail=f"检测到 {display_name(ag)} 的 transcript.jsonl 发生 >30% 平台隐式有损压缩，请立即核查上下文完整性并安排交接换代！",
             verdict="COMPACTION_ALERT",
             evidence_refs=[ag["agent_id"], str(ag.get("conversation_id") or ""), tpath],
@@ -975,7 +975,7 @@ def retire_completed_agent(
         actor_label=arch_label,
         target_label=display_name(ag),
         action="COMPLETED_AGENT_RETIRED_TO_VAULT",
-        actor_context_pct=float(ag.get("context_pct", 0.0)),
+        actor_context_pct=_safe_float(ag.get("context_pct"), 0.0),
         detail=f"经【{arch_label}】核验编纂真实人生总结，已将完工节点 {display_name(ag)} (ctx={ag.get('context_pct', 0.0)}%) 封存入沉淀库（{retire_tag}）。{reason}",
         verdict="ARCHIVED",
         evidence_refs=[retire_tag, ag["agent_id"], old_cid],
@@ -1250,7 +1250,7 @@ def sanitize_stage_agents(
             and a.get("live_state") not in ("killed", "archived")
         ]
         if cands:
-            cands.sort(key=lambda x: int(x.get("generation") or 1), reverse=True)
+            cands.sort(key=lambda x: max(1, _safe_nonneg_int(x.get("generation"), 1) or 1), reverse=True)
             best_singleton_id[srole] = cands[0]["agent_id"]
 
     for ag in state.get("agents", []):
@@ -1332,7 +1332,7 @@ def adopt_workspace_in_new_session(
             and a.get("live_state") not in ("killed", "archived")
         ]
         if cands:
-            cands.sort(key=lambda x: int(x.get("generation") or 1), reverse=True)
+            cands.sort(key=lambda x: max(1, _safe_nonneg_int(x.get("generation"), 1) or 1), reverse=True)
             best_singleton_id[srole] = cands[0]["agent_id"]
 
     kept: list[dict[str, Any]] = []
@@ -1459,10 +1459,14 @@ def register_paper(
         p_dict = dict(paper)
     else:
         raise ValueError(f"INVALID_PAPER_PAYLOAD: paper 必须为 FetchedPaper 或字典（当前 {type(paper).__name__}）！")
-    try:
-        raw_sz = int(p_dict.get("size_bytes") or 0)
-    except (TypeError, ValueError):
+    raw_sz_val = p_dict.get("size_bytes")
+    if isinstance(raw_sz_val, bool):
         raw_sz = 0
+    else:
+        try:
+            raw_sz = int(raw_sz_val or 0)
+        except (TypeError, ValueError):
+            raw_sz = 0
     fp = FetchedPaper(
         paper_id=str(p_dict.get("paper_id") or "").strip() or mk_id("PAPER"),
         arxiv_id=re.sub(r"v\d+$", "", normalize_arxiv_id(str(p_dict.get("arxiv_id") or "")), flags=re.IGNORECASE),
@@ -1766,7 +1770,7 @@ def register_audit(
         actor_label=display_name(aud_ag),
         target_label=rec["target_label"],
         action=f"AUDIT_{verdict}",
-        actor_context_pct=float(aud_ag.get("context_pct", 0.0)),
+        actor_context_pct=_safe_float(aud_ag.get("context_pct"), 0.0),
         detail=f"[{audit_id}] ({curr_stage}/{audit_type}) 裁定 {verdict}：{summary[:180]}",
         verdict=verdict,
         evidence_refs=[audit_id, *([supersedes_audit_id] if supersedes_audit_id else [])],
@@ -2818,7 +2822,7 @@ def upsert_agent(
         int(context_limit_tokens)
         if context_limit_tokens is not None
         else (
-            int(harvest["context_limit_tokens"])
+            max(1, _safe_nonneg_int(harvest.get("context_limit_tokens"), 0) or resolve_context_limit_tokens(eff_model_hint))
             if (harvest and harvest.get("found") and harvest.get("model"))
             else resolve_context_limit_tokens(eff_model_hint)
         )
@@ -2843,7 +2847,7 @@ def upsert_agent(
             existing["tool_calls"] = harvest["tool_calls"]
             existing["transcript_excerpt"] = harvest["excerpt_lines"]
             existing["transcript_bytes"] = harvest["bytes"]
-            if existing["context_pct"] >= float(existing.get("handoff_threshold_pct", 70)) and existing.get("status") == "ACTIVE":
+            if existing["context_pct"] >= (_safe_float(existing.get("handoff_threshold_pct"), 70.0) or 70.0) and existing.get("status") == "ACTIVE":
                 existing["status"] = "HANDOFF_REQUIRED"
         if existing.get("role_id") == "chief_director":
             _sync_active_chief_pointers(state)
@@ -3071,7 +3075,7 @@ def sync_live_states(
                         ag["tool_calls"] = hv["tool_calls"]
                         ag["transcript_excerpt"] = hv["excerpt_lines"]
                         ag["transcript_bytes"] = hv["bytes"]
-                        if hv["context_pct"] >= float(ag.get("handoff_threshold_pct") or 70) and ag.get("status") == "ACTIVE":
+                        if hv["context_pct"] >= (_safe_float(ag.get("handoff_threshold_pct"), 70.0) or 70.0) and ag.get("status") == "ACTIVE":
                             ag["status"] = "HANDOFF_REQUIRED"
                         _maybe_log_compaction_alert(state, ag, hv, tpath)
             updated += 1
@@ -3124,7 +3128,7 @@ def record_agent_io(
             ag["tool_calls"] = hv["tool_calls"]
             ag["transcript_excerpt"] = hv["excerpt_lines"]
             ag["transcript_bytes"] = hv["bytes"]
-            if hv["context_pct"] >= float(ag.get("handoff_threshold_pct") or 70) and ag.get("status") == "ACTIVE":
+            if hv["context_pct"] >= (_safe_float(ag.get("handoff_threshold_pct"), 70.0) or 70.0) and ag.get("status") == "ACTIVE":
                 ag["status"] = "HANDOFF_REQUIRED"
             _maybe_log_compaction_alert(state, ag, hv, ag["transcript_uri"])
     raw_tools = ag.get("tool_calls") if isinstance(ag.get("tool_calls"), list) else []
@@ -3232,7 +3236,7 @@ def track_session_tokens(
         delta_tokens = int(delta_chars / 2.6) + max(0, int(overhead_tokens))
         ag["context_used_tokens"] = min(limit, _safe_nonneg_int(ag.get("context_used_tokens"), 0) + delta_tokens)
         ag["context_pct"] = round((ag["context_used_tokens"] / limit) * 100.0, 1)
-    threshold = float(ag.get("handoff_threshold_pct", 70))
+    threshold = _safe_float(ag.get("handoff_threshold_pct"), 70.0) or 70.0
     needs_handoff = ag["context_pct"] >= threshold
     if needs_handoff and ag.get("status") == "ACTIVE":
         ag["status"] = "HANDOFF_REQUIRED"
@@ -3636,7 +3640,7 @@ def complete_agent_rotation(
     ho["incoming_label"] = display_name(inc_ag)
     ho["completed_at"] = now_ts()
 
-    siblings_alive = [display_name(a) for a in state["agents"] if a["agent_id"] != incoming_agent_id]
+    siblings_alive = [display_name(a) for a in state["agents"] if isinstance(a, dict) and a.get("agent_id") != incoming_agent_id]
     append_log(
         state,
         category="ARCHIVE",
@@ -3757,10 +3761,10 @@ def consult_external_expert(
                     all_files.append(af)
                     seen_norm.add(norm_af)
         prev_thread = state["external_expert_threads"].get(target_key)
-        if isinstance(prev_thread, dict) and not fresh_session:
-            if not eff_resume and prev_thread.get("session_id"):
+        if isinstance(prev_thread, dict):
+            if not fresh_session and not eff_resume and prev_thread.get("session_id"):
                 eff_resume = str(prev_thread["session_id"]).strip()
-            review_round = max(1, _safe_nonneg_int(prev_thread.get("round"), 1) or 1) + 1
+            review_round = _safe_nonneg_int(prev_thread.get("round"), 0) + 1
             prev_open_issues = [x for x in (prev_thread.get("open_issues") or []) if isinstance(x, dict)]
             curr_hashes = compute_file_hashes(all_files, base_dir=eff_wd)
             changed_files = diff_file_hashes(prev_thread.get("file_hashes") or {}, curr_hashes)
@@ -3861,6 +3865,12 @@ def consult_external_expert(
         rec["conflict_detected"] = False
         gate_note = "【自由讨论沙箱·不触碰闸门】"
 
+    if rec.get("report_json_path"):
+        try:
+            _atomic_write_text(Path(rec["report_json_path"]), json.dumps(rec, ensure_ascii=False, indent=2))
+        except OSError:
+            pass
+
     append_log(
         state,
         category="EXTERNAL_EXPERT",
@@ -3905,6 +3915,8 @@ def resolve_external_arbitration(
         raise ValueError("INVALID_ARBITRATION_REASON: 仲裁裁决必须填写明确理由！")
 
     target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
+    if target_stage not in ("IDLE", *STAGE_ORDER):
+        raise ValueError(f"INVALID_ARBITRATION_STAGE: 非法仲裁阶段 {target_stage!r}，允许 ('IDLE', *STAGE_ORDER)")
     target_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     clean_eid = str(experiment_id or "").strip()
     if target_stage == "EXP_EXECUTION":
@@ -3960,6 +3972,13 @@ def resolve_external_arbitration(
         "RECOMMEND_REWIND": "REJECT_FATAL",
     }
     verdict = verdict_map[clean_dec]
+    carried_blockers: list[dict[str, Any]] = []
+    if clean_dec == "FORCE_REVISE":
+        raw_open = prev_t.get("open_issues") if isinstance(prev_t.get("open_issues"), list) and prev_t.get("open_issues") else (prev_gate.get("blocking_issues") or [])
+        carried_blockers = [
+            dict(b) for b in raw_open
+            if isinstance(b, dict) and str(b.get("status") or "OPEN").strip().upper() != "FIXED"
+        ]
     rec = {
         "consult_id": mk_id("ARB"),
         "provider": "human_arbitration",
@@ -3992,7 +4011,7 @@ def resolve_external_arbitration(
         "raw_verdict": clean_dec,
         "structured_json": True,
         "downgraded_reason": "",
-        "blocking_issues": [],
+        "blocking_issues": carried_blockers,
         "minor_notes": [],
         "issue_resolutions": [],
         "summary": clean_reason,
