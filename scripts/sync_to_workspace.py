@@ -38,16 +38,20 @@ def verify_source_against_skill_md(repo_root: pathlib.Path) -> None:
         skill_md.read_text(encoding="utf-8"),
     )
     manifest = {rel: (int(sz), sha) for rel, sz, sha in rows}
+    missing = [rel for rel in CORE_FILES if rel not in manifest]
+    if missing:
+        raise RuntimeError(
+            f"SKILL_MANIFEST_INCOMPLETE: SKILL.md 缺少核心文件校验项 {missing}！"
+        )
     for rel in CORE_FILES:
-        if rel in manifest:
-            src = repo_root / rel
-            exp_sz, exp_sha = manifest[rel]
-            raw = src.read_bytes()
-            act_sha = hashlib.sha256(raw).hexdigest()[:12]
-            if len(raw) != exp_sz or act_sha != exp_sha:
-                raise RuntimeError(
-                    f"SKILL_MANIFEST_MISMATCH: {rel} 源文件 ({len(raw)} B, {act_sha}) 与 SKILL.md 声明 ({exp_sz} B, {exp_sha}) 不一致！"
-                )
+        src = repo_root / rel
+        exp_sz, exp_sha = manifest[rel]
+        raw = src.read_bytes()
+        act_sha = hashlib.sha256(raw).hexdigest()[:12]
+        if len(raw) != exp_sz or act_sha != exp_sha:
+            raise RuntimeError(
+                f"SKILL_MANIFEST_MISMATCH: {rel} 源文件 ({len(raw)} B, {act_sha}) 与 SKILL.md 声明 ({exp_sz} B, {exp_sha}) 不一致！"
+            )
 
 
 def main() -> None:
@@ -76,8 +80,16 @@ def main() -> None:
         src = repo_root / rel
         dst = target_root / rel
         tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
-        shutil.copy2(src, tmp)
-        os.replace(tmp, dst)
+        try:
+            shutil.copy2(src, tmp)
+            os.replace(tmp, dst)
+        except Exception:
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
+            raise
         assert sha256_prefix(src) == sha256_prefix(dst)
         print(f"[SYNCED] {rel:34s} {dst.stat().st_size:6d} B  sha256={sha256_prefix(dst)}")
 

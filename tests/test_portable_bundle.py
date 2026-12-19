@@ -1,4 +1,4 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12.8."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.9."""
 from __future__ import annotations
 
 import hashlib
@@ -1718,6 +1718,144 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.register_audit(st_b10, audit_id="AUD-G2-FRESH", auditor_agent_id="RV1", target_subject="ms", audit_type="FINAL_MANUSCRIPT_AUDIT", verdict="PASS", summary="fresh ok")
             lr.conclude_research(st_b10, summary="fresh dual gate")
             self.assertEqual(st_b10["stage_gate"]["status"], "CONCLUDED")
+
+    def test_v12_9_final_surgical_and_property_fuzz_fixes(self) -> None:
+        """Regression suite for all 8 v12.9 surgical bugs + deterministic 500-op stateful invariant fuzzer."""
+        import copy
+        import importlib.util
+        import random
+        import handoff_auditor as ha
+        from models import AgentInstance, AgentStatus, HandoffPackage, LifeSummary
+
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            gp = _good_handoff_pkg()
+
+            # 1. Two-step upsert_agent retired cid reuse & chief cid sync & blank agent_id
+            st = lr.create_empty_state(router_conversation_id="r-1", artifact_dir=td)
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st, agent_id="   ", role_id="chief_director", conversation_id="cid-x")
+            lr.upsert_agent(st, agent_id="C1", role_id="chief_director", conversation_id="cid-old")
+            lr.upsert_agent(st, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            lr.audit_runtime_handoff(st, handoff_id="HO-1", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            lr.complete_agent_rotation(st, handoff_id="HO-1", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id="cid-c2", life_summary=gp["life_summary"])
+            lr.upsert_agent(st, agent_id="HO2", role_id="handoff_auditor", conversation_id="")
+            with self.assertRaises(ValueError) as ctx_2step:
+                lr.upsert_agent(st, agent_id="HO2", role_id="handoff_auditor", conversation_id="cid-old")
+            self.assertIn("RETIRED_CONVERSATION_ID_REUSE_VIOLATION", str(ctx_2step.exception))
+
+            st_ch = lr.create_empty_state(router_conversation_id="r-ch", artifact_dir=td)
+            lr.upsert_agent(st_ch, agent_id="C1", role_id="chief_director", conversation_id="")
+            lr.upsert_agent(st_ch, agent_id="C1", role_id="chief_director", conversation_id="cid-real-chief")
+            self.assertEqual(st_ch["active_chief_conversation_id"], "cid-real-chief")
+
+            # 2. complete_agent_rotation blank incoming_agent_id & atomic stage check (zero half-mutation!)
+            st_half = lr.create_empty_state(router_conversation_id="r-half", artifact_dir=td)
+            st_half["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_half, agent_id="B1", role_id="baseline_inspector", conversation_id="cid-b1")
+            lr.upsert_agent(st_half, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            lr.audit_runtime_handoff(st_half, handoff_id="HO-B1", outgoing_agent_id="B1", incoming_label="B2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            with self.assertRaises(ValueError):
+                lr.complete_agent_rotation(st_half, handoff_id="HO-B1", outgoing_agent_id="B1", incoming_agent_id="   ", incoming_conversation_id="cid-b2", life_summary=gp["life_summary"])
+            st_half["research_stage"] = "IDEA_DESIGN"
+            with self.assertRaises(RuntimeError) as ctx_atom:
+                lr.complete_agent_rotation(st_half, handoff_id="HO-B1", outgoing_agent_id="B1", incoming_agent_id="B2", incoming_conversation_id="cid-b2", life_summary=gp["life_summary"])
+            self.assertIn("STAGE_ROLE_ISOLATION_VIOLATION", str(ctx_atom.exception))
+            self.assertTrue(any(a["agent_id"] == "B1" for a in st_half["agents"]))
+
+            # 3. handoff_auditor double-space vague term & None in expected_unresolved_blockers
+            out = AgentInstance("A1", "chief_director", "主", 1, AgentStatus.HANDOFF_AUDITING, 90000)
+            aud = AgentInstance("A2", "handoff_auditor", "审", 1, AgentStatus.ACTIVE, 1000)
+            pkg = HandoffPackage(
+                revision=1,
+                verified_facts=[{"claim": "looks  good overall", "evidence": "a.py", "protocol": "seed=42"}],
+                disputed_or_unverified=[{"item": "r", "evidence": "AUD-1"}],
+                open_hypotheses=[{"hypothesis": "h", "falsification_plan": "f"}],
+                known_pitfalls_and_failures=[{"pitfall": "p", "evidence": "a.log", "prohibition": "no"}],
+                exact_resume_breakpoint={"current_state": "Stage 1 active now", "first_atomic_action": "Do next check safely", "precheck_gate": "Check sha256", "blockers": "None right now here"},
+                redline_checklist=[{"redline": "r1", "status": "ok"}, {"redline": "r2", "status": "ok"}, {"redline": "r3", "status": "ok"}],
+                inter_agent_commitments=[{"peer": "B1", "item": "x", "status": "open"}],
+                unresolved_blockers=[],
+                life_trajectory_snapshot=[],
+                life_summary=LifeSummary(["c1"], ["d1"], ["m1"], ["a1", "a2"], 70.0, 1, 1),
+            )
+            r_ha = ha.audit_handoff_package(pkg, out, aud, expected_unresolved_blockers=[None, "AUD-1"])  # type: ignore[list-item]
+            self.assertIn("looks good", r_ha.vague_terms_detected)
+
+            # 4. sync_to_workspace rejects incomplete SKILL.md manifest
+            spec = importlib.util.spec_from_file_location("sync_to_workspace", REPO_ROOT / "scripts" / "sync_to_workspace.py")
+            sync_mod = importlib.util.module_from_spec(spec)
+            assert spec and spec.loader
+            spec.loader.exec_module(sync_mod)
+            fake_repo = pathlib.Path(td) / "incomplete_repo"
+            fake_repo.mkdir()
+            (fake_repo / "SKILL.md").write_text("# incomplete\n", encoding="utf-8")
+            with self.assertRaises(RuntimeError) as ctx_inc:
+                sync_mod.verify_source_against_skill_md(fake_repo)
+            self.assertIn("SKILL_MANIFEST_INCOMPLETE", str(ctx_inc.exception))
+
+            # 5. Deterministic 500-op stateful invariant fuzzer
+            rng = random.Random(20261219)
+            fz = lr.create_empty_state(router_conversation_id="router-fuzz", artifact_dir=td)
+            seq = [0, 0]
+            ncid = lambda: (seq.__setitem__(0, seq[0] + 1) or f"cf-{seq[0]}")
+            naid = lambda p: (seq.__setitem__(1, seq[1] + 1) or f"{p}-{seq[1]}")
+            roles_all = list(lr.ROLE_META.keys())
+            stages = list(lr.STAGE_ORDER)
+            for _ in range(500):
+                op = rng.choice(["upsert", "dispatch", "io", "reg_exp", "kill_exp", "audit", "advance", "conclude", "rewind", "stop", "resume", "ho_audit", "rotate", "retire", "sanitize", "cp", "rollback", "sync"])
+                try:
+                    if op == "upsert":
+                        lr.upsert_agent(fz, agent_id=naid("AG"), role_id=rng.choice(roles_all), conversation_id=ncid(), experiment_id=rng.choice(["", "EXP-1", "EXP-2"]), generation=rng.choice([1, 2]))
+                    elif op == "dispatch" and fz["agents"]:
+                        lr.record_dispatch_started(fz, agent_id=rng.choice(fz["agents"])["agent_id"], title="t", input_from="c", input_prompt="p POSTMORTEM")
+                    elif op == "io" and fz["agents"]:
+                        lr.record_agent_io(fz, agent_id=rng.choice(fz["agents"])["agent_id"], title="t", input_from="c", input_prompt="p", output_to="c", output_verdict="DELIVERED", output_summary="s", output_deliverable="d")
+                    elif op == "reg_exp":
+                        lr.register_experiment(fz, exp_id=rng.choice(["EXP-1", "EXP-2", "EXP-3"]), name="E")
+                    elif op == "kill_exp":
+                        lr.kill_experiment(fz, rng.choice(["EXP-1", "EXP-2"]), reason="r")
+                    elif op == "audit" and fz["agents"]:
+                        lr.register_audit(fz, audit_id=naid("AUD"), auditor_agent_id=rng.choice(fz["agents"])["agent_id"], target_subject="s", audit_type=rng.choice(["BASELINE_INSPECTION", "CODE_AUDIT", "EXPERIMENT_AUDIT", "RESULT_VERIFICATION", "FINAL_MANUSCRIPT_AUDIT"]), verdict=rng.choice(["PASS", "VETO_BLOCKER", "REJECT"]), summary="s")
+                    elif op == "advance":
+                        fz, _ = lr.advance_stage(fz, rng.choice(stages))
+                    elif op == "conclude":
+                        lr.conclude_research(fz, summary="s")
+                    elif op == "rewind":
+                        fz, _ = lr.rewind_stage(fz, rng.choice(stages), reason="r", killed_idea={"idea_id": naid("I"), "root_cause_analysis": "x", "do_not_repeat_lessons": ["l"], "empirical_metrics_summary": "bad"})
+                    elif op == "stop":
+                        fz, _ = lr.emergency_stop(fz, reason="fuzz stop")
+                    elif op == "resume":
+                        fz = lr.resume_ecosystem(fz)
+                    elif op == "ho_audit" and len(fz["agents"]) >= 2:
+                        o, a = rng.sample(fz["agents"], 2)
+                        lr.audit_runtime_handoff(fz, handoff_id=naid("HO"), outgoing_agent_id=o["agent_id"], incoming_label="next", auditor_agent_id=a["agent_id"], pkg_dict=copy.deepcopy(gp), auto_inject_blockers=False)
+                    elif op == "rotate" and fz["handoffs"]:
+                        ho = rng.choice(fz["handoffs"])
+                        lr.complete_agent_rotation(fz, handoff_id=ho["handoff_id"], outgoing_agent_id=ho["outgoing_agent_id"], incoming_agent_id=naid("INC"), incoming_conversation_id=ncid(), life_summary=gp["life_summary"])
+                    elif op == "retire" and len(fz["agents"]) >= 2:
+                        o, a = rng.sample(fz["agents"], 2)
+                        fz, _ = lr.retire_completed_agent(fz, agent_id=o["agent_id"], archivist_agent_id=a["agent_id"], life_summary=gp["life_summary"])
+                    elif op == "sanitize":
+                        fz, _ = lr.sanitize_stage_agents(fz)
+                    elif op == "cp":
+                        lr.create_checkpoint(fz, label="fuzz")
+                    elif op == "rollback" and fz["checkpoints"]:
+                        fz, _ = lr.rollback_checkpoint(fz, rng.choice(fz["checkpoints"])["checkpoint_id"])
+                    elif op == "sync":
+                        lr.sync_live_states(fz, [{"conversationId": a["conversation_id"], "state": rng.choice(["running", "idle"])} for a in fz["agents"] if a.get("conversation_id")])
+                except (ValueError, RuntimeError, PermissionError):
+                    pass
+                active_chiefs = [a for a in fz["agents"] if a["role_id"] == "chief_director" and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED") and a.get("live_state") not in ("killed", "archived")]
+                self.assertLessEqual(len(active_chiefs), 1)
+                self.assertEqual(fz.get("active_chief_agent_id"), active_chiefs[0]["agent_id"] if active_chiefs else "")
+                ids = [a["agent_id"] for a in fz["agents"]]
+                self.assertEqual(len(ids), len(set(ids)))
+                arch_cids = {a.get("conversation_id") for a in fz["archived_agents"] if a.get("conversation_id")}
+                active_cids = [a.get("conversation_id") for a in fz["agents"] if a.get("conversation_id") and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")]
+                self.assertEqual(len(active_cids), len(set(active_cids)))
+                self.assertFalse(set(active_cids) & arch_cids)
+                self.assertNotIn(fz["router_conversation_id"], active_cids)
 
 
 if __name__ == "__main__":

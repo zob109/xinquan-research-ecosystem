@@ -528,7 +528,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.8_strict_stage_isolated_deep_hardened",
+        "version": "v12.9_strict_stage_isolated_fuzz_verified",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -1146,7 +1146,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.8_strict_stage_isolated_deep_hardened"
+    state["version"] = "v12.9_strict_stage_isolated_fuzz_verified"
     if archived_ids:
         append_log(
             state,
@@ -1230,7 +1230,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.8_strict_stage_isolated_deep_hardened"
+    state["version"] = "v12.9_strict_stage_isolated_fuzz_verified"
 
     append_log(
         state,
@@ -2119,6 +2119,10 @@ def upsert_agent(
 ) -> dict[str, Any]:
     if role_id not in ROLE_META:
         raise ValueError(f"UNKNOWN_ROLE_ID: 未知角色 {role_id!r}，合法角色为 {sorted(ROLE_META.keys())}")
+    clean_agent_id = str(agent_id or "").strip()
+    if not clean_agent_id:
+        raise ValueError("INVALID_AGENT_ID: agent_id 不能为空或纯空白！")
+    agent_id = clean_agent_id
     if int(context_limit_tokens or 0) <= 0:
         raise ValueError(f"INVALID_CONTEXT_LIMIT_TOKENS: context_limit_tokens 必须大于 0（当前 {context_limit_tokens!r}）！")
     experiment_id = str(experiment_id or "").strip()
@@ -2172,15 +2176,14 @@ def upsert_agent(
             raise ValueError(
                 f"DUPLICATE_CONVERSATION_ID_VIOLATION: 会话 ID {clean_cid} 已被活跃节点 {dup_holder['agent_id']} ({dup_holder['role_id']}) 占用，严禁两个角色复用同一真实子会话伪装独立审稿！"
             )
-        if existing is None:
-            arch_holder = next(
-                (a for a in state.get("archived_agents", []) if str(a.get("conversation_id") or "").strip() == clean_cid),
-                None,
+        arch_holder = next(
+            (a for a in state.get("archived_agents", []) if str(a.get("conversation_id") or "").strip() == clean_cid),
+            None,
+        )
+        if arch_holder is not None:
+            raise ValueError(
+                f"RETIRED_CONVERSATION_ID_REUSE_VIOLATION: 会话 ID {clean_cid} 属于已退役归档节点 {arch_holder['agent_id']}，严禁复用已退役旧会话！"
             )
-            if arch_holder is not None:
-                raise ValueError(
-                    f"RETIRED_CONVERSATION_ID_REUSE_VIOLATION: 会话 ID {clean_cid} 属于已退役归档节点 {arch_holder['agent_id']}，严禁新建节点复用已退役旧会话！"
-                )
 
     # 严格单例锁（唯一独立科研主管绝不允许并存两个活跃实例，必须经 complete_agent_rotation 换代！）
     if existing is None and role_id in SINGLETON_ROLES:
@@ -2302,6 +2305,8 @@ def upsert_agent(
             existing["transcript_bytes"] = harvest["bytes"]
             if existing["context_pct"] >= float(existing.get("handoff_threshold_pct", 70)) and existing.get("status") == "ACTIVE":
                 existing["status"] = "HANDOFF_REQUIRED"
+        if existing.get("role_id") == "chief_director":
+            _sync_active_chief_pointers(state)
         return existing
 
     init_pct = harvest["context_pct"] if (harvest and harvest["found"]) else 0.9
@@ -2958,6 +2963,20 @@ def complete_agent_rotation(
     if not inc_cid_clean:
         raise ValueError("INVALID_INCOMING_CONVERSATION_ID: 换代接棒必须提供真实非空的新代 conversation_id！")
     router_cid = str(state.get("router_conversation_id") or "").strip()
+    clean_inc_id = str(incoming_agent_id or "").strip()
+    if not clean_inc_id:
+        raise ValueError("INVALID_AGENT_ID: incoming_agent_id 不能为空或纯空白！")
+    incoming_agent_id = clean_inc_id
+    curr_stage = state.get("research_stage", "IDLE")
+    allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
+    if out_ag["role_id"] not in allowed:
+        raise RuntimeError(
+            f"STAGE_ROLE_ISOLATION_VIOLATION: 当前处于阶段 {curr_stage}，待换代角色 {out_ag['role_id']} 已不属于本阶段，严禁在旧节点被归档前强行换代（请先推进/回退清理）！"
+        )
+    if curr_stage == "EXP_EXECUTION" and out_ag["role_id"] in STAGE_DEDICATED_ROLES["EXP_EXECUTION"] and not str(out_ag.get("experiment_id") or "").strip():
+        raise ValueError(
+            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {out_ag['role_id']} 缺少 experiment_id，严禁半提交换代！"
+        )
     # 原子性预校验（严禁在修改 state 或落盘 vault 后才报错，并彻底堵死复用旧代 conversation_id 或撞车其他活跃节点 ID；允许原地复用 outgoing_agent_id 槽位升级 Gen-(N+1)！）
     if incoming_agent_id != outgoing_agent_id and any(a.get("agent_id") == incoming_agent_id for a in state.get("agents", [])):
         raise ValueError(

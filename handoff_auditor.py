@@ -111,8 +111,8 @@ def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
         + _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else [])
     )
     full_text = "\n".join(blob_parts)
-    full_lower = full_text.lower()
-    return [term for term in VAGUE_TERMS_BLACKLIST if term.lower() in full_lower]
+    full_norm = " ".join(full_text.lower().split())
+    return [term for term in VAGUE_TERMS_BLACKLIST if " ".join(term.lower().split()) in full_norm]
 
 
 def audit_handoff_package(
@@ -261,7 +261,7 @@ def audit_handoff_package(
 
     # G6 (10分, 红线): 信息无损率（对照原始未闭环 BLOCKER 与活跃任务）
     g6_issues: list[str] = []
-    expected_set = {b.strip() for b in expected_unresolved_blockers if b.strip()}
+    expected_set = {str(b).strip() for b in (expected_unresolved_blockers or ()) if b is not None and str(b).strip()}
     declared_blob = "\n".join(
         _flatten_strings(pkg.unresolved_blockers)
         + _flatten_strings(bp.get("blockers") or "")
