@@ -736,7 +736,7 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
             if has_stale:
                 sanitize_stage_agents(
                     st,
-                    reason=f"load_state 自动按 v12.7 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
+                    reason=f"load_state 自动按 v13.0 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
                 )
         return st
     st = create_empty_state()
@@ -1350,7 +1350,7 @@ def sanitize_stage_agents(
             state,
             category="STAGE_GATE",
             severity="MAJOR",
-            actor_label="极简守护层（v12.7 隔离巡检）",
+            actor_label="极简守护层（v13.0 隔离巡检）",
             target_label=curr_stage,
             action="STALE_STAGE_AGENTS_SANITIZED",
             detail=f"在阶段 {curr_stage} 自动清理归档跨阶段/已失效历史节点 {len(archived_ids)} 位：{', '.join(archived_ids)}。",
@@ -1376,7 +1376,7 @@ def adopt_workspace_in_new_session(
     1. 更新 router_conversation_id 与 artifact_dir 指向新主会话；
     2. 将所有不在新会话 live_subagents 活跃池中的前序会话/云端历史子会话（无论是否曾标 ACTIVE），
        以及全部跨阶段/急停旧节点一次性无损封存入 runtime_state/vault/（100% 保留论文、严审单、尸检档案与检查点！）；
-    3. 升级账本至 v12.2 并落盘检查点，保证新会话大屏 0 历史幽灵节点，干净起手拉起本会话主管与当前阶段专职团队！
+    3. 升级账本至 v13.0 并落盘检查点，保证新会话大屏 0 历史幽灵节点，干净起手拉起本会话主管与当前阶段专职团队！
     """
     ensure_dirs()
     clean_router_cid = str(router_conversation_id or "").strip()
@@ -2465,11 +2465,11 @@ def conclude_research(
     supreme_override_reason: str = "",
 ) -> dict[str, Any]:
     """
-    阶段 5 终审结题闸门（严格落实 xq_result_verifier 前后双闸 + 常驻外援专家 Codex 认可）：
-    1. 必须处于阶段 5 (VERIFY_CONCLUDE) 且全局未冻结；
-    2. 本迭代阶段 5 未闭环 VETO_BLOCKER 必须清零；
+    阶段 7 终审结题闸门（严格落实 xq_result_verifier 前后双闸 + 常驻联网外援专家 Codex 认可）：
+    1. 必须处于阶段 7 (VERIFY_CONCLUDE) 且全局未冻结；
+    2. 本迭代阶段 7 未闭环 VETO_BLOCKER 必须清零；
     3. 必须同时具备 xq_result_verifier 签发的第一闸（RESULT_VERIFICATION PASS）、第二闸（FINAL_MANUSCRIPT_AUDIT PASS）
-       以及外援专家 Codex 在本轮迭代阶段 5 的最新 ADVISORY_PASS 认可，除非最高权限用户显式填写 supreme_override_reason 特批；
+       以及外援专家 Codex 在本轮迭代阶段 7 的最新 APPROVE 认可，除非最高权限用户显式填写 supreme_override_reason 特批；
     4. 标记 stage_gate.status='CONCLUDED'、记日志并原子落盘最终检查点。
     """
     if state.get("global_frozen"):
