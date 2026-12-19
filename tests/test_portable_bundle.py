@@ -2626,7 +2626,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             tmp = pathlib.Path(td)
             lr.set_base_dir(tmp)
             st = lr.create_empty_state(router_conversation_id="r-19", artifact_dir=td)
-            self.assertEqual(st["version"], "v12.21_blue_codex_audited_hardened")
+            self.assertEqual(st["version"], "v12.22_blue_codex_carryforward_arb_hardened")
 
             # IDLE -> SURVEY is OPTIONAL; SURVEY starts OPTIONAL too
             st, _ = lr.advance_stage(st, "SURVEY")
@@ -2928,6 +2928,84 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st["external_consults"].append({"stage": "EXP_EXECUTION", "iteration": "corrupt", "review_round": "bad", "experiment_id": "EXP-2"})
             s4_agg = lr.get_external_expert_gate_status(st)
             self.assertEqual(s4_agg["stage_consult_count"], 2)
+
+    def test_v12_22_pass2_carryforward_arb_rawjson_and_nullsafety(self) -> None:
+        """Regression tests for v12.22 pass-2 audit fixes: unaddressed blocker downgrade, arbitration requires prior review, raw unfenced JSON, dropped file warning, extra secrets, malformed audit/exp iteration."""
+        import subprocess
+        import external_expert as ee
+
+        def _mk_runner(reply_text: str):
+            def _runner(cmd, **kw):
+                out_idx = cmd.index("-o") + 1
+                pathlib.Path(cmd[out_idx]).write_text(reply_text, encoding="utf-8")
+                jsonl = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": "44444444-5555-6666-7777-888888888888"}),
+                    json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": reply_text, "phase": "final_answer"}}),
+                ])
+                return subprocess.CompletedProcess(cmd, 0, stdout=jsonl, stderr="")
+            return _runner
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            f1 = tmp / "train.py"
+            f2 = tmp / "cfg.yaml"
+            f1.write_text("x = 1\n", encoding="utf-8")
+            f2.write_text("lr: 1e-4\n", encoding="utf-8")
+
+            # 1. Extra secret files blocked (.aws/credentials, service_account_prod.json, .netrc)
+            aws_d = tmp / ".aws"
+            aws_d.mkdir()
+            (aws_d / "credentials").write_text("AWS_SECRET", encoding="utf-8")
+            (tmp / "service_account_prod.json").write_text("GCP_SECRET", encoding="utf-8")
+            (tmp / ".netrc").write_text("NETRC_SECRET", encoding="utf-8")
+            pr, sk = ee.build_expert_prompt(
+                kind="CODE_REVIEW", title="t", question="q",
+                attached_files=[str(aws_d / "credentials"), str(tmp / "service_account_prod.json"), str(tmp / ".netrc")],
+                workdir=tmp,
+            )
+            self.assertNotIn("AWS_SECRET", pr)
+            self.assertNotIn("GCP_SECRET", pr)
+            self.assertNotIn("NETRC_SECRET", pr)
+            self.assertEqual(len(sk), 3)
+
+            # 2. Raw unfenced JSON parsed cleanly
+            sr_raw = ee.parse_structured_review("PLAN_REVIEW", "GATE_REVIEW", '{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"missing seed"}]}')
+            self.assertEqual(sr_raw["verdict"], "REVISE")
+            self.assertEqual(sr_raw["blocking_issues"][0]["id"], "B1")
+
+            # 3. Arbitration on PENDING stage with NO prior gate review MUST raise ARBITRATION_NO_PRIOR_GATE_REVIEW!
+            st = lr.create_empty_state(router_conversation_id="r-22", artifact_dir=td)
+            st["research_stage"] = "EXP_PLAN"
+            with self.assertRaises(ValueError) as ctx_no_prior:
+                lr.resolve_external_arbitration(st, decision="ACCEPT_APPROVE", reason="skip codex entirely")
+            self.assertIn("ARBITRATION_NO_PRIOR_GATE_REVIEW", str(ctx_no_prior.exception))
+
+            # 4. R1 finds [B1, B2] -> R2 says APPROVE resolving ONLY B1 (silently drops B2!) AND drops cfg.yaml -> MUST downgrade to REVISE, keep B2, and warn dropped_files!
+            lr.consult_external_expert(
+                st, kind="CODE_REVIEW", title="R1", question="check", attached_files=[str(f1), str(f2)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner('{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"div0"},{"id":"B2","description":"leak"}]}'),
+            )
+            r2 = lr.consult_external_expert(
+                st, kind="CODE_REVIEW", title="R2", question="recheck", attached_files=[str(f1)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner('{"verdict":"APPROVE","blocking_issues":[],"issue_resolutions":[{"id":"B1","status":"FIXED"}]}'),
+            )
+            self.assertEqual(r2["verdict"], "REVISE")
+            self.assertFalse(r2["approved"])
+            self.assertIn("B2", r2["downgraded_reason"])
+            self.assertEqual([b["id"] for b in r2["blocking_issues"] if b["status"] != "FIXED"], ["B2"])
+            self.assertEqual(r2["dropped_files"], ["cfg.yaml (REMOVED)"])
+            # Disk JSON matches downgraded record!
+            disk_r2 = json.loads(pathlib.Path(r2["report_json_path"]).read_text(encoding="utf-8"))
+            self.assertEqual(disk_r2["verdict"], "REVISE")
+            self.assertIn("B2", disk_r2["downgraded_reason"])
+
+            # 5. Malformed iteration in audits/experiments does not crash advance_stage() or conclude_research()
+            st["audits"].append({"audit_id": "A-BAD", "stage": "EXP_PLAN", "iteration": "bad", "verdict": "PASS"})
+            st["experiments"].append({"exp_id": "E-BAD", "iteration": "bad", "status": "RUNNING"})
+            with self.assertRaises(RuntimeError) as ctx_blk:
+                lr.advance_stage(st, "EXP_EXECUTION")
+            self.assertIn("STAGE_EXIT_DUAL_AUDIT_INCOMPLETE", str(ctx_blk.exception))
 
 
 if __name__ == "__main__":

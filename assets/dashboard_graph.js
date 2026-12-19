@@ -171,7 +171,7 @@
         perExp = (snap.per_experiment && typeof snap.per_experiment === "object") ? snap.per_experiment : {};
         reviewRound = safeNum(snap.review_round, 0);
         if (snap.latest_consult_id) latest = all.find(c => c.consult_id === snap.latest_consult_id) || null;
-        arbExpId = Object.keys(perExp).find(k => perExp[k] && perExp[k].arbitration_needed) || asStr(snap.experiment_id || "");
+        arbExpId = Object.keys(perExp).find(k => perExp[k] && typeof perExp[k] === "object" && perExp[k].arbitration_needed) || asStr(snap.experiment_id || "");
       } else {
         const evalOne = (eid) => {
           const sRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter && asStr(c.experiment_id).trim() === eid);

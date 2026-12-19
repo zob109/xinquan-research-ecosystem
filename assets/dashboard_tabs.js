@@ -181,7 +181,7 @@
       const extConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
       const extCls = (v) => ["ADVISORY_PASS", "APPROVE", "ARBITRATION_APPROVED"].includes(v) ? "pill-emerald" : ["ADVISORY_CONCERNS", "REVISE", "STALE"].includes(v) ? "pill-amber" : ["ADVISORY_BLOCKER", "REJECT_FATAL", "ARBITRATION_NEEDED", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-blue";
       const extGate = getExternalGateMeta();
-      const perExpKeys = Object.keys(extGate.perExperiment || {});
+      const perExpKeys = Object.keys(extGate.perExperiment || {}).filter(k => extGate.perExperiment[k] && typeof extGate.perExperiment[k] === "object");
       const extMarkup = `
         <div class="xq-panel p-3.5 space-y-2.5 border border-blue-500/30">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -216,6 +216,7 @@
               </div>
               <div class="xq-muted">发起方：${esc(c.requested_by || "唯一科研主管")}${fcnt ? ` · 指纹绑定 ${fcnt} 份文件` : ""}${bis.length ? ` · 必改 ${bis.length} 项` : ""}${mns.length ? ` · 建议 ${mns.length} 条` : ""}${c.session_id ? ` · session=${esc(tailId(c.session_id, 12))}` : ""}</div>
               ${c.downgraded_reason ? `<div class="xq-amber">⚠ 安全降级：${esc(c.downgraded_reason)}</div>` : ""}
+              ${asArr(c.dropped_files).length ? `<div class="xq-amber mono">⚠ 较上轮移除文件：${esc(asArr(c.dropped_files).join("、"))}</div>` : ""}
               ${bis.length ? `<div class="space-y-1">${bis.map(b => { const isFix = asStr(b.status).toUpperCase() === "FIXED"; return `<div class="p-1.5 rounded ${isFix ? "bg-[#062019] border border-emerald-500/35" : "bg-[#1a0910] border border-rose-500/30"}"><span class="pill ${isFix ? "pill-emerald" : "pill-rose"} mono">${esc(b.id)}·${esc(b.status || "OPEN")}</span> <span class="mono xq-muted">${esc(b.location || "")}</span> ${esc(b.description || "")}</div>`; }).join("")}</div>` : ""}
               ${mns.length ? `<div class="xq-muted">建议（不阻断）：${mns.map(m => `[${esc(m.id)}] ${esc(m.note || "")}`).join("；")}</div>` : ""}
               <div class="p-2 rounded bg-[#050b11] border border-blue-500/25 whitespace-pre-wrap">${esc(c.response_body || c.error || c.summary || "")}</div>

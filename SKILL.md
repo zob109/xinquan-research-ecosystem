@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.21」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 蓝色常驻免生命周期换代外援专家 Codex（默认 `gpt-6.3-astra` / `max`：关口分级强制门禁〔阶段1按需、2/3/4/5必过〕+ 阶段4逐实验组隔离 + 附件 SHA-256 防偷改 STALE 检测 + 结构化 JSON 三档裁定〔APPROVE/REVISE/REJECT_FATAL + minor_notes 不阻塞〕+ 同关口自动续聊增量核销 + 双审冲突/3轮熔断用户仲裁 + 讨论/送审彻底解耦） + 零绕过全链路运行时硬锁 + 按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产（主图主管右侧蓝色「外援·Codex」子 Agent 风格闸门节点与双模式抽屉/台账），严禁另行手写前端。
+description: 运行「心泉科研生态系统 v12.22」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 蓝色常驻免生命周期换代外援专家 Codex（默认 `gpt-6.3-astra` / `max`：关口分级强制门禁〔阶段1按需、2/3/4/5必过〕+ 阶段4逐实验组隔离 + 附件 SHA-256 防偷改 STALE 检测 + 结构化 JSON 三档裁定〔APPROVE/REVISE/REJECT_FATAL + minor_notes 不阻塞〕+ 同关口自动续聊增量核销 + 双审冲突/3轮熔断用户仲裁 + 讨论/送审彻底解耦） + 零绕过全链路运行时硬锁 + 按模型实测压缩水位自适应 `context_limit_tokens`（Neon/Carbon/Hydrogen/Helium=512K、tiered/gpt-oss=128K） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产（主图主管右侧蓝色「外援·Codex」子 Agent 风格闸门节点与双模式抽屉/台账），严禁另行手写前端。
 ---
-# 心泉科研生态系统 v12.21（Antigravity 原生 · 五阶段严格专职隔离 + 蓝色外援分级硬闸门与仲裁版）
+# 心泉科研生态系统 v12.22（Antigravity 原生 · 五阶段严格专职隔离 + 蓝色外援分级硬闸门与仲裁版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -75,16 +75,16 @@ description: 运行「心泉科研生态系统 v12.21」（自包含跨会话同
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28421 | `a02f078cb419` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28430 | `3c2fa69e300f` |
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 22950 | `8dcba85e4d4d` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21262 | `8b843a267fbc` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 39064 | `6bd79923a5f8` |
-| `live_runtime.py` | `live_runtime.py` | 202426 | `e1970f945d58` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 41264 | `930f8cb44dea` |
+| `live_runtime.py` | `live_runtime.py` | 203696 | `a960753b633c` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 53681 | `b55eba1c4667` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 34888 | `f7be2739c9c6` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 30428 | `b069f2f4ec5b` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 53714 | `7342f52c4dba` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 35134 | `ea8ed8c1e787` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 30733 | `3521d5afcf55` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -167,7 +167,7 @@ description: 运行「心泉科研生态系统 v12.21」（自包含跨会话同
 
 ---
 
-## 五、蓝色常驻外援专家分级审稿闸门（v12.21 · 本地 Codex CLI · `gpt-6.3-astra` / `max`）
+## 五、蓝色常驻外援专家分级审稿闸门（v12.22 · 本地 Codex CLI · `gpt-6.3-astra` / `max`）
 
 外援专家 Codex 在大屏中以**主管右侧的蓝色子 Agent 风格节点**（`外援·Codex`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert()` 调用本机 Codex CLI：
 1. **默认模型与安全边界**：`gpt-6.3-astra` / `max`（单次 `-c model_reasoning_effort=max` 覆盖，不改动用户 `~/.codex/config.toml`）；强制 `-s read-only` 只读沙箱 + `shell=False` + 敏感凭据自动拦截；全局急停冻结态禁止调用。

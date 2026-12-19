@@ -63,7 +63,7 @@ VERDICT_CANONICAL_MAP = {
 _GATE_DEFAULT_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
-    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets\.json|token\.json|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
+    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets\.json|token\.json|service[-_]account.*\.json|\.aws/credentials|\.ssh/config|\.?netrc|_netrc|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
     re.IGNORECASE,
 )
 _MAX_FILE_BYTES = 180_000
@@ -503,10 +503,17 @@ def _normalize_resolutions(raw: Any) -> list[dict[str, str]]:
     return out
 
 
-def parse_structured_review(kind: str, mode: str, response_text: str) -> dict[str, Any]:
+def parse_structured_review(
+    kind: str,
+    mode: str,
+    response_text: str,
+    *,
+    previous_open_issues: Optional[list[dict[str, Any]]] = None,
+) -> dict[str, Any]:
     """
-    严格解析 Codex 结构化 JSON 审稿结果（兼容旧版 `VERDICT:` 纯文本回退）：
-    - `GATE_REVIEW` 下若声明 `APPROVE` 但存在未闭环 `OPEN` blocker 或 `STILL_OPEN` 核销项，强制降级为 `REVISE`！
+    严格解析 Codex 结构化 JSON 审稿结果（兼容无围栏纯 JSON 与旧版 `VERDICT:` 纯文本回退）：
+    - `GATE_REVIEW` 下若声明 `APPROVE` 但存在未闭环 `OPEN` blocker、`STILL_OPEN` 核销项、
+      非 list 畸形字段，或漏核销上一轮 `previous_open_issues` 中的任意项，一律强制降级为 `REVISE`！
     - `DISCUSSION` 下默认返回 `DISCUSSION_NOTE`，永不误触闸门。
     """
     eff_mode = resolve_consult_mode(kind, mode)
@@ -521,6 +528,15 @@ def parse_structured_review(kind: str, mode: str, response_text: str) -> dict[st
         if isinstance(obj, dict) and ("verdict" in obj or "blocking_issues" in obj or "minor_notes" in obj):
             parsed_obj = obj
             break
+    if parsed_obj is None:
+        stripped = txt.strip()
+        if stripped.startswith("{") and stripped.endswith("}"):
+            try:
+                obj = json.loads(stripped)
+                if isinstance(obj, dict) and ("verdict" in obj or "blocking_issues" in obj or "minor_notes" in obj):
+                    parsed_obj = obj
+            except Exception:
+                parsed_obj = None
 
     blocking_issues: list[dict[str, str]] = []
     minor_notes: list[dict[str, str]] = []
@@ -569,16 +585,36 @@ def parse_structured_review(kind: str, mode: str, response_text: str) -> dict[st
         canonical = "REVISE"
         downgraded_reason = f"未识别闸门裁定 {raw_verdict!r}，安全降级为 REVISE"
 
-    # Anti-rubber-stamp: APPROVE cannot coexist with OPEN / STILL_OPEN blockers or malformed non-list blocker fields!
+    # Carry forward ANY previous open blocker that was not explicitly marked FIXED (prevents silent drop in R2+!)
+    prev_list = [b for b in (previous_open_issues or []) if isinstance(b, dict) and str(b.get("id") or "").strip()]
+    fixed_ids = {r["id"] for r in resolutions if r["status"] == "FIXED"} | {b["id"] for b in blocking_issues if b["status"] == "FIXED"}
+    seen_bids = {b["id"] for b in blocking_issues if b["id"]}
+    unaddressed_prev: list[str] = []
+    for old_bi in prev_list:
+        oid = str(old_bi.get("id") or "").strip()
+        if oid and oid not in fixed_ids:
+            unaddressed_prev.append(oid)
+            if oid not in seen_bids:
+                blocking_issues.append({
+                    "id": oid,
+                    "severity": str(old_bi.get("severity") or "BLOCKER").strip().upper(),
+                    "location": str(old_bi.get("location") or "").strip(),
+                    "description": str(old_bi.get("description") or "").strip(),
+                    "fix_criteria": str(old_bi.get("fix_criteria") or "").strip(),
+                    "status": "STILL_OPEN",
+                })
+                seen_bids.add(oid)
+
+    # Anti-rubber-stamp: APPROVE cannot coexist with OPEN / STILL_OPEN / unaddressed prior blockers or malformed non-list fields!
     open_blockers = [b["id"] for b in blocking_issues if b["status"] != "FIXED"]
     still_open_res = [r["id"] for r in resolutions if r["status"] != "FIXED"]
     if canonical == "APPROVE" and malformed_gate_field:
         canonical = "REVISE"
         downgraded_reason = "声明 APPROVE 但 blocking_issues / issue_resolutions 非合法列表，安全降级为 REVISE！"
-    elif canonical == "APPROVE" and (open_blockers or still_open_res):
+    elif canonical == "APPROVE" and (open_blockers or still_open_res or unaddressed_prev):
         canonical = "REVISE"
-        ids = sorted(set(open_blockers + still_open_res))
-        downgraded_reason = f"声明 APPROVE 但仍存在未闭环 blocker {ids}，强制降级为 REVISE！"
+        ids = sorted(set(open_blockers + still_open_res + unaddressed_prev))
+        downgraded_reason = f"声明 APPROVE 但仍存在未闭环或漏核销的历史 blocker {ids}，强制降级为 REVISE！"
 
     return {
         "verdict": canonical,
@@ -766,10 +802,16 @@ def run_codex_consultation(
                 status = "FAILED"
                 verdict = "ERROR"
                 raw_verdict = "ERROR"
-                error_msg = "CODEX_EMPTY_RESPONSE: Codex 未返回有效回复正文"
+                err_extra = f" ({'; '.join(parsed['errors'])})" if parsed["errors"] else ""
+                error_msg = f"CODEX_EMPTY_RESPONSE: Codex 未返回有效回复正文{err_extra}"
                 summary = error_msg
             else:
-                sr = parse_structured_review(clean_kind, eff_mode, response_text)
+                sr = parse_structured_review(
+                    clean_kind,
+                    eff_mode,
+                    response_text,
+                    previous_open_issues=previous_open_issues if eff_mode == "GATE_REVIEW" else None,
+                )
                 verdict = sr["verdict"]
                 raw_verdict = sr["raw_verdict"]
                 summary = sr["summary"]

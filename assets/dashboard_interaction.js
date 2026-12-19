@@ -11,7 +11,7 @@
         ["IDEA_DISCUSSION", "自由讨论 Idea"],
         ["CUSTOM", "自定义问答"],
       ];
-      const perExpKeys = Object.keys(extGate.perExperiment || {});
+      const perExpKeys = Object.keys(extGate.perExperiment || {}).filter(k => extGate.perExperiment[k] && typeof extGate.perExperiment[k] === "object");
       const statusTextMap = {
         APPROVED: "已获有效认可（APPROVE，且送审文件指纹未变动），可与内部审查官一同放行",
         OPTIONAL: "阶段 0/1 为按需关口（未强制阻塞；若显式正式送审被打回仍须整改）",
@@ -38,7 +38,7 @@
                       <span class="pill pill-slate">只读沙箱</span>
                       <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
                     </div>
-                    <div class="xq-muted">v12.21 蓝色常驻审稿闸门：免 70% 生命周期换代 · 阶段 2/3/4/5 必过 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
+                    <div class="xq-muted">v12.22 蓝色常驻审稿闸门：免 70% 生命周期换代 · 阶段 2/3/4/5 必过 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
@@ -76,6 +76,7 @@
                     <span class="mono xq-muted">${esc(c.created_at || "")} · ${safeNum(c.duration_sec, 0)}s</span>
                   </div>
                   ${c.downgraded_reason ? `<div class="p-2 rounded bg-amber-950/40 border border-amber-500/35 xq-amber">⚠ 安全降级：${esc(c.downgraded_reason)}</div>` : ""}
+                  ${asArr(c.dropped_files).length ? `<div class="p-2 rounded bg-amber-950/40 border border-amber-500/35 xq-amber mono">⚠ 较上轮移除文件：${esc(asArr(c.dropped_files).join("、"))}</div>` : ""}
                   ${bis.length ? `<div class="space-y-1"><div class="font-semibold xq-rose">⛔ 阻塞项追踪（${bis.length} 项）</div>${bis.map(b => { const isFix = asStr(b.status).toUpperCase() === "FIXED"; return `<div class="p-2 rounded ${isFix ? "bg-[#062019] border border-emerald-500/35" : "bg-[#1a0910] border border-rose-500/35"}"><div class="flex flex-wrap gap-1.5 items-center"><span class="pill ${isFix ? "pill-emerald" : "pill-rose"} mono">${esc(b.id)} · ${esc(b.status || "OPEN")}</span>${b.location ? `<span class="mono xq-muted">${esc(b.location)}</span>` : ""}</div><div class="mt-0.5">${esc(b.description || "")}</div>${b.fix_criteria ? `<div class="xq-muted mt-0.5">验收：${esc(b.fix_criteria)}</div>` : ""}</div>`; }).join("")}</div>` : ""}
                   ${mns.length ? `<div class="xq-sub p-2 space-y-0.5"><div class="font-semibold xq-blue">💡 非阻塞建议（${mns.length} 条，不影响放行）</div>${mns.map(m => `<div><span class="mono xq-cyan">[${esc(m.id)}]</span> ${m.location ? `<span class="mono xq-muted">${esc(m.location)}</span> ` : ""}${esc(m.note || "")}</div>`).join("")}</div>` : ""}
                   <div class="io-in-box p-2.5 space-y-1">

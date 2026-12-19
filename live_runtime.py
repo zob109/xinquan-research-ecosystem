@@ -612,7 +612,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.21_blue_codex_audited_hardened",
+        "version": "v12.22_blue_codex_carryforward_arb_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -1069,7 +1069,7 @@ def get_unresolved_stage_vetoes(
       若先前 PASS 后又新增了更新的 VETO_BLOCKER/REJECT，绝不会被旧 PASS 错误吞掉！
     """
     target_stage = stage or state.get("research_stage", "IDLE")
-    target_iter = int(state.get("research_iteration") or 1) if iteration is None else int(iteration)
+    target_iter = (max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)) if iteration is None else (max(1, _safe_nonneg_int(iteration, 1) or 1))
     killed_exp_ids = {
         str(e.get("exp_id") or "")
         for e in state.get("experiments", [])
@@ -1077,7 +1077,7 @@ def get_unresolved_stage_vetoes(
     }
     stage_audits = [
         a for a in state.get("audits", [])
-        if isinstance(a, dict) and _infer_audit_stage(a) == target_stage and int(a.get("iteration") or 1) == target_iter
+        if isinstance(a, dict) and _infer_audit_stage(a) == target_stage and (max(1, _safe_nonneg_int(a.get("iteration"), 1) or 1)) == target_iter
     ]
 
     unresolved: list[dict[str, Any]] = []
@@ -1267,7 +1267,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.21_blue_codex_audited_hardened"
+    state["version"] = "v12.22_blue_codex_carryforward_arb_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1358,7 +1358,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.21_blue_codex_audited_hardened"
+    state["version"] = "v12.22_blue_codex_carryforward_arb_hardened"
 
     append_log(
         state,
@@ -1677,7 +1677,7 @@ def register_audit(
     if any(isinstance(a, dict) and a.get("audit_id") == clean_audit_id for a in state.get("audits", [])):
         raise ValueError(f"DUPLICATE_AUDIT_ID: 严审单编号 {clean_audit_id} 已存在！")
 
-    curr_iter = int(state.get("research_iteration") or 1)
+    curr_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     bound_exp_id = str(aud_ag.get("experiment_id") or "").strip()
     req_exp_id = str(experiment_id or "").strip()
     if bound_exp_id and req_exp_id and req_exp_id != bound_exp_id:
@@ -1686,7 +1686,7 @@ def register_audit(
         )
     eff_exp_id = bound_exp_id or req_exp_id
     if curr_stage == "EXP_EXECUTION" and eff_exp_id:
-        reg_exps = [e for e in state.get("experiments", []) if isinstance(e, dict) and int(e.get("iteration") or 1) == curr_iter]
+        reg_exps = [e for e in state.get("experiments", []) if isinstance(e, dict) and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter]
         if reg_exps and not any(e.get("exp_id") == eff_exp_id for e in reg_exps):
             raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {eff_exp_id} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
         matched_exp = next((e for e in reg_exps if e.get("exp_id") == eff_exp_id), None)
@@ -1705,12 +1705,12 @@ def register_audit(
     if supersedes_audit_id:
         if verdict != "PASS":
             raise ValueError(f"INVALID_SUPERSEDE_VERDICT: 仅 PASS 终审单可覆写闭环旧否决单（当前 {verdict!r}）！")
-        old_target = next((o for o in state.get("audits", []) if o.get("audit_id") == supersedes_audit_id), None)
+        old_target = next((o for o in state.get("audits", []) if isinstance(o, dict) and o.get("audit_id") == supersedes_audit_id), None)
         if not old_target:
             raise ValueError(f"SUPERSEDED_AUDIT_NOT_FOUND: {supersedes_audit_id}")
         if (
             _infer_audit_stage(old_target) != curr_stage
-            or int(old_target.get("iteration") or 1) != curr_iter
+            or (max(1, _safe_nonneg_int(old_target.get("iteration"), 1) or 1)) != curr_iter
             or str(old_target.get("experiment_id") or "") != eff_exp_id
             or (_infer_auditor_role_id(old_target) and _infer_auditor_role_id(old_target) != aud_ag["role_id"])
         ):
@@ -1749,7 +1749,7 @@ def register_audit(
             verdict == "PASS"
             and old.get("verdict") in ("VETO_BLOCKER", "REJECT")
             and _infer_audit_stage(old) == curr_stage
-            and int(old.get("iteration") or 1) == curr_iter
+            and (max(1, _safe_nonneg_int(old.get("iteration"), 1) or 1)) == curr_iter
             and (old.get("audit_track") or "") == track
             and str(old.get("experiment_id") or "") == eff_exp_id
             and (not _infer_auditor_role_id(old) or _infer_auditor_role_id(old) == aud_ag["role_id"])
@@ -2145,7 +2145,7 @@ def advance_stage(
         )
 
     # 当前阶段出口严审闸门（按当前 research_iteration 隔离；阶段 4 硬核要求每个活跃实验组都齐备 code_auditor + experiment_auditor 双审 PASS！）
-    curr_iter = int(state.get("research_iteration") or 1)
+    curr_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     if curr_stage in STAGE_ORDER:
         unresolved_vetoes = get_unresolved_stage_vetoes(state, curr_stage, iteration=curr_iter)
         if unresolved_vetoes and not (supreme_override_reason or "").strip():
@@ -2158,7 +2158,7 @@ def advance_stage(
                 a for a in state.get("audits", [])
                 if isinstance(a, dict)
                 and _infer_audit_stage(a) == curr_stage
-                and int(a.get("iteration") or 1) == curr_iter
+                and (max(1, _safe_nonneg_int(a.get("iteration"), 1) or 1)) == curr_iter
                 and a.get("verdict") == "PASS"
             ]
             expected_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
@@ -2176,7 +2176,7 @@ def advance_stage(
             if curr_stage == "EXP_EXECUTION":
                 iter_exps = [
                     e for e in state.get("experiments", [])
-                    if isinstance(e, dict) and int(e.get("iteration") or 1) == curr_iter
+                    if isinstance(e, dict) and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
                 ]
                 active_exps = [e for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
                 if iter_exps and not active_exps:
@@ -2300,7 +2300,7 @@ def conclude_research(
     if state.get("research_stage") != "VERIFY_CONCLUDE":
         raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 5 (VERIFY_CONCLUDE) 结题！")
 
-    curr_iter = int(state.get("research_iteration") or 1)
+    curr_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     if not (supreme_override_reason or "").strip():
         vetoes = get_unresolved_stage_vetoes(state, "VERIFY_CONCLUDE", iteration=curr_iter)
         if vetoes:
@@ -2312,7 +2312,7 @@ def conclude_research(
             for idx, a in enumerate(state.get("audits", []))
             if isinstance(a, dict)
             and _infer_audit_stage(a) == "VERIFY_CONCLUDE"
-            and int(a.get("iteration") or 1) == curr_iter
+            and (max(1, _safe_nonneg_int(a.get("iteration"), 1) or 1)) == curr_iter
             and a.get("verdict") == "PASS"
             and _infer_auditor_role_id(a) == "result_verifier"
         ]
@@ -2931,7 +2931,7 @@ def record_dispatch_started(
         )
 
     curr_stage = state.get("research_stage", "IDLE")
-    curr_iter = int(state.get("research_iteration") or 1)
+    curr_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
     if ag.get("role_id") not in allowed:
         raise RuntimeError(
@@ -2942,7 +2942,7 @@ def record_dispatch_started(
     if curr_stage == "VERIFY_CONCLUDE" and ag.get("role_id") == "paper_writer" and not is_handoff_draft_task:
         has_gate1_pass = any(
             _infer_audit_stage(a) == "VERIFY_CONCLUDE"
-            and int(a.get("iteration") or 1) == curr_iter
+            and (max(1, _safe_nonneg_int(a.get("iteration"), 1) or 1)) == curr_iter
             and a.get("verdict") == "PASS"
             and _infer_auditor_role_id(a) == "result_verifier"
             and str(a.get("audit_type") or "").strip().upper() == "RESULT_VERIFICATION"
@@ -3736,6 +3736,14 @@ def consult_external_expert(
             prev_open_issues = [x for x in (prev_thread.get("open_issues") or []) if isinstance(x, dict)]
             curr_hashes = compute_file_hashes(all_files, base_dir=eff_wd)
             changed_files = diff_file_hashes(prev_thread.get("file_hashes") or {}, curr_hashes)
+            dropped_files = [cf for cf in changed_files if cf.endswith(" (REMOVED)")]
+            if dropped_files:
+                warn_txt = "⚠️ 警告：以下上轮受审文件本轮未被附上（若非被新文件替代，请重点核实是否遗漏）：" + ", ".join(dropped_files)
+                eff_extra = f"{eff_extra}\n\n{warn_txt}".strip() if eff_extra else warn_txt
+        else:
+            dropped_files = []
+    else:
+        dropped_files = []
 
     rec = run_codex_consultation(
         kind=kind,
@@ -3762,6 +3770,7 @@ def consult_external_expert(
     rec["iteration"] = curr_iter
     rec["target_key"] = target_key
     rec["lifecycle_exempt"] = EXTERNAL_EXPERT_LIFECYCLE_EXEMPT
+    rec["dropped_files"] = list(dropped_files)
 
     if not isinstance(state.get("external_consults"), list):
         state["external_consults"] = []
@@ -3834,7 +3843,7 @@ def consult_external_expert(
         detail=(
             f"{gate_note} [{rec['consult_id']}] R{rec['review_round']} "
             f"({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, stage={curr_stage}, iter=#{curr_iter}, "
-            f"files={len(rec.get('file_hashes') or {})}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}"
+            f"files={len(rec.get('file_hashes') or {})}{(' · 移除了上轮文件:' + ','.join(dropped_files)) if dropped_files else ''}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}"
         ),
         verdict="ARBITRATION_NEEDED" if rec.get("arbitration_needed") else rec["verdict"],
         evidence_refs=[x for x in [rec["consult_id"], rec.get("report_md_path", ""), rec.get("session_id", "")] if x],
@@ -3901,6 +3910,10 @@ def resolve_external_arbitration(
         ),
         None,
     )
+    if prev_gate is None:
+        raise ValueError(
+            f"ARBITRATION_NO_PRIOR_GATE_REVIEW: 目标 {target_key} 尚未有过任何 Codex 正式送审记录，严禁空手仲裁绕过！请先送审或使用 supreme_override_reason 特批。"
+        )
     bound_wd = str((prev_gate or {}).get("workdir") or BASE_DIR)
     if not bound_hashes and isinstance((prev_gate or {}).get("file_hashes"), dict):
         bound_hashes = dict(prev_gate["file_hashes"])
