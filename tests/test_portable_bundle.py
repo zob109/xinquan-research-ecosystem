@@ -3392,14 +3392,32 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 self.assertFalse(tampered_gate["approved"])
                 self.assertTrue(any("PERF_LOCK_MODIFIED" in sf["reason"] for sf in tampered_gate["stale_files"]))
 
+                # VERIFY_CONCLUDE -> EXP_EXECUTION rewind MUST carry forward perf_locked_hashes!
+                kernel_f.write_text("def fused_op(x):\n    return x * 2\n", encoding="utf-8")
+                lr.upsert_agent(st, agent_id="EA1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="cid-ea1")
+                lr.register_audit(st, audit_id="A-E1", auditor_agent_id="EA1", target_subject="r", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
+                st, _ = lr.advance_stage(st, "VERIFY_CONCLUDE")
+                st, _ = lr.rewind_stage(st, "EXP_EXECUTION", reason="extra seed")
+                self.assertIn("iter2#EXP-1", st["perf_locked_hashes"])
+                kernel_f.write_text("def fused_op(x):\n    return x * 777  # POST-REWIND TAMPER\n", encoding="utf-8")
+                post_rw_gate = lr.get_external_expert_gate_status(st)
+                self.assertEqual(post_rw_gate["status"], "STALE")
+                self.assertTrue(any("PERF_LOCK_MODIFIED" in sf["reason"] for sf in post_rw_gate["stale_files"]))
+                ev_warn, _ = lr.build_stage_evidence_pack(st, "EXP_EXECUTION", base, experiment_id="EXP-1")
+                self.assertIn("检测到锁定文件已被改动/删除", ev_warn)
+                # kill_experiment strips whitespace-padded exp_id
+                lr.register_experiment(st, exp_id="EXP-WS", name="WhitespaceKill")
+                lr.kill_experiment(st, "  EXP-WS  ", reason="clean strip")
+                self.assertEqual(next(e for e in st["experiments"] if e["exp_id"] == "EXP-WS")["status"], "KILLED_BRANCH")
+
                 # Rewinding EXP_EXECUTION -> PERF_OPT preserves active experiment group AND carries iteration forward (no split-brain!)
                 st, _ = lr.rewind_stage(st, "PERF_OPT", reason="kernel regression, re-tune")
-                self.assertEqual(st["research_iteration"], 2)
+                self.assertEqual(st["research_iteration"], 3)
                 self.assertEqual(st["experiments"][0]["status"], "DESIGNING")
-                self.assertEqual(st["experiments"][0]["iteration"], 2)
+                self.assertEqual(st["experiments"][0]["iteration"], 3)
                 self.assertEqual(st["experiments"][0]["first_iteration"], 1)
-                self.assertEqual(st["experiments"][0]["carried_from_iteration"], 1)
-                # Carried experiment MUST be re-audited in iter=2 (cannot sneak back into EXP_EXECUTION!)
+                self.assertEqual(st["experiments"][0]["carried_from_iteration"], 2)
+                # Carried experiment MUST be re-audited in iter=3 (cannot sneak back into EXP_EXECUTION!)
                 with self.assertRaises(RuntimeError) as ctx_reaud:
                     lr.advance_stage(st, "EXP_EXECUTION")
                 self.assertIn("STAGE_EXIT_AUDIT_PASS_REQUIRED", str(ctx_reaud.exception))
@@ -3407,6 +3425,18 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 ev_perf, _ = lr.build_stage_evidence_pack(st, "PERF_OPT", base, experiment_id="EXP-1")
                 self.assertIn("EXP-1", ev_perf)
                 self.assertIn("SpeedTest", ev_perf)
+
+            # Expanded secret regex blocks cloud/infra secrets without false-positiving normal ML files
+            for rel in (".docker/config.json", ".pgpass", "terraform.tfstate", "terraform.tfstate.backup", ".envrc", "secrets/prod.yaml", "config/api_keys.json", "my_secret.yaml", "private_key.txt", "gcloud/application_default_credentials.json"):
+                fp = base / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("S=1\n", encoding="utf-8")
+                self.assertEqual(ee.compute_file_hashes([str(fp)], base), {}, f"should block {rel}")
+            for rel in ("safe_model.py", "tokenizer.json", "model_config.yaml", "key_metrics.md", "train_key_ablation.py", "config/scheduler.yaml"):
+                fp = base / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("ok=1\n", encoding="utf-8")
+                self.assertEqual(len(ee.compute_file_hashes([str(fp)], base)), 1, f"should allow {rel}")
 
                 # 5. UI STAGE_ALLOWED_UI exact parity + 3 new SVG icons
                 g_js = (REPO_ROOT / "assets" / "dashboard_graph.js").read_text(encoding="utf-8")

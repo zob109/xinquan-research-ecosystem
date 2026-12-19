@@ -86,7 +86,19 @@ _GATE_DEFAULT_KINDS = {
 }
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
-    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets?\.(?:json|ya?ml|toml|env|ini|conf)|token\.json|service[-_]account.*\.json|client[-_]secret.*\.json|kubeconfig(?:\..*)?|\.kube/config|\.aws/credentials|\.ssh/config|\.?netrc|_netrc|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
+    r"(?:^|/)(?:"
+    r"\.env(?:\..*)?|\.envrc"
+    r"|auth\.json|credentials\.json|application_default_credentials\.json|token\.json"
+    r"|secrets?\.(?:json|ya?ml|toml|env|ini|conf)"
+    r"|[^/]*[-_]secrets?\.(?:json|ya?ml|toml|env|ini|conf)"
+    r"|secrets?/.*"
+    r"|[^/]*(?:client[-_]secret|service[-_]account|api[-_]?keys?|private[-_]?key)[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf|pem)"
+    r"|kubeconfig(?:\..*)?|\.kube/config|\.docker/config\.json|\.aws/credentials|\.ssh/config"
+    r"|\.?netrc|_netrc|\.pgpass|\.npmrc|\.pypirc"
+    r"|terraform\.tfstate(?:\..*)?"
+    r"|id_rsa|id_ed25519|id_ecdsa|id_dsa"
+    r"|[^/]*\.(?:pem|key|pfx|p12)|\.git/.*"
+    r")$",
     re.IGNORECASE,
 )
 _MAX_FILE_BYTES = 180_000

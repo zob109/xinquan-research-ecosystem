@@ -1620,6 +1620,10 @@ def kill_experiment(
         raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，kill_experiment() 仅用于 {sorted(PER_EXPERIMENT_STAGES)} 局部止损！")
     if not (reason or "").strip():
         raise ValueError("KILL_REASON_REQUIRED: 局部斩杀实验分支必须提供实证原因！")
+    clean_exp_id = str(exp_id or "").strip()
+    if not clean_exp_id:
+        raise ValueError("INVALID_EXPERIMENT_ID: exp_id 不能为空或纯空白！")
+    exp_id = clean_exp_id
     exp = next((e for e in state.get("experiments", []) if isinstance(e, dict) and e.get("exp_id") == exp_id), None)
     if not exp:
         raise ValueError(f"EXPERIMENT_NOT_FOUND: {exp_id}")
@@ -2199,6 +2203,9 @@ def build_stage_evidence_pack(
             lock_entry = locked_map.get(f"iter{curr_iter}#{experiment_id}")
             if isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]:
                 lines.append(f"- 阶段 5 `PERF_OPT` 锁定指纹（{len(lock_entry['file_hashes'])} 份，源自 `{lock_entry.get('consult_id', '')}`）：禁止在阶段 6 篡改算子或关停加速！")
+                lock_stale = _check_perf_lock_stale(state, stage, curr_iter, experiment_id)
+                if lock_stale:
+                    lines.append("  - ⚠️ **检测到锁定文件已被改动/删除**：" + ", ".join(f"{s['path']}({s['reason']})" for s in lock_stale))
         exp = next((e for e in state.get("experiments", []) if isinstance(e, dict) and e.get("exp_id") == experiment_id), None)
         if exp:
             lines.append(f"- 实验组：`{exp.get('exp_id')}` · {exp.get('name', '')} · milestone=`{exp.get('milestone', '')}` · status=`{exp.get('status', '')}`")
@@ -2689,12 +2696,22 @@ def rewind_stage(
     state["research_iteration"] = new_iter
     # 若回退目标仍在 CODE_IMPL/PERF_OPT/EXP_EXECUTION（保留活跃实验组而非斩杀），同步结转其 iteration，避免 split-brain 漏审！
     if target_idx >= STAGE_INDEX["CODE_IMPL"]:
+        if not isinstance(state.get("perf_locked_hashes"), dict):
+            state["perf_locked_hashes"] = {}
         for exp in state.get("experiments", []):
             if isinstance(exp, dict) and exp.get("status") not in KILLED_EXPERIMENT_STATUSES:
                 prev_e_iter = max(1, _safe_nonneg_int(exp.get("iteration"), 1) or 1)
                 exp.setdefault("first_iteration", prev_e_iter)
                 exp["carried_from_iteration"] = prev_e_iter
                 exp["iteration"] = new_iter
+                eid = str(exp.get("exp_id") or "").strip()
+                # 若回退目标仍停留在 EXP_EXECUTION（未重跑 PERF_OPT），必须一并结转阶段 5 算子指纹锁，严禁回退洗掉防偷改锁！
+                if target_stage == "EXP_EXECUTION" and eid:
+                    old_lock = state["perf_locked_hashes"].get(f"iter{prev_e_iter}#{eid}")
+                    if isinstance(old_lock, dict) and isinstance(old_lock.get("file_hashes"), dict) and old_lock["file_hashes"]:
+                        carried_lock = copy.deepcopy(old_lock)
+                        carried_lock["carried_from_iteration"] = prev_e_iter
+                        state["perf_locked_hashes"][f"iter{new_iter}#{eid}"] = carried_lock
     if unfreeze:
         state["global_frozen"] = False
         state["freeze_reason"] = ""
