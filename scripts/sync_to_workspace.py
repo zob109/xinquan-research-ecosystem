@@ -32,12 +32,16 @@ def sha256_prefix(p: pathlib.Path) -> str:
 def verify_source_against_skill_md(repo_root: pathlib.Path) -> None:
     skill_md = repo_root / "SKILL.md"
     if not skill_md.is_file():
-        return
+        raise RuntimeError(f"SKILL_MANIFEST_MISSING: 未找到 {skill_md}，拒绝跳过源文件完整性预检！")
     rows = re.findall(
         r"\|\s*`([^`]+)`\s*\|[^|]+\|\s*(\d+)\s*\|\s*`([0-9a-f]{12})`\s*\|",
         skill_md.read_text(encoding="utf-8"),
     )
-    manifest = {rel: (int(sz), sha) for rel, sz, sha in rows}
+    manifest: dict[str, tuple[int, str]] = {}
+    for rel, sz, sha in rows:
+        if rel in manifest:
+            raise RuntimeError(f"SKILL_MANIFEST_DUPLICATE: SKILL.md 中 {rel} 存在重复校验行！")
+        manifest[rel] = (int(sz), sha)
     missing = [rel for rel in CORE_FILES if rel not in manifest]
     if missing:
         raise RuntimeError(
@@ -90,7 +94,7 @@ def main() -> None:
                 except Exception:
                     pass
             raise
-        assert sha256_prefix(src) == sha256_prefix(dst)
+        assert hashlib.sha256(src.read_bytes()).hexdigest() == hashlib.sha256(dst.read_bytes()).hexdigest()
         print(f"[SYNCED] {rel:34s} {dst.stat().st_size:6d} B  sha256={sha256_prefix(dst)}")
 
     print(f"\nSYNC_COMPLETE -> {target_root} (runtime_state/ untouched)")

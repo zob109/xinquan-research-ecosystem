@@ -18,7 +18,16 @@ from typing import Optional
 from models import FetchedPaper, new_id, utc_now_iso
 
 
-ARXIV_ID_RE = re.compile(r"((?:[a-z-]+(?:\.[A-Z]{2})?/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?)", re.IGNORECASE)
+_LEGACY_ARCHIVES = (
+    "astro-ph|cond-mat|cs|econ|eess|gr-qc|hep-ex|hep-lat|hep-ph|hep-th|"
+    "math|math-ph|nlin|nucl-ex|nucl-th|physics|q-bio|q-fin|quant-ph|stat|"
+    "adap-org|alg-geom|ao-sci|atom-ph|bayes-an|chao-dyn|chem-ph|cmp-lg|"
+    "comp-gas|dg-ga|funct-an|mtrl-th|patt-sol|plasm-ph|q-alg|solv-int|supr-con"
+)
+ARXIV_ID_RE = re.compile(
+    rf"(?<![A-Za-z0-9._-])((?:(?:{_LEGACY_ARCHIVES})(?:\.[A-Z]{{2}})?/\d{{7}}|\d{{2}}(?:0[1-9]|1[0-2])\.\d{{4,5}})(?:v\d+)?)(?![0-9])",
+    re.IGNORECASE,
+)
 
 
 def normalize_arxiv_id(raw: str) -> str:
@@ -57,12 +66,28 @@ _UNDER_REVIEW_RE = re.compile(
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(
-    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t|won['’]t|wouldn['’]t)\s+(?:yet\s+|been\s+|be\s+|likely\s+to\s+be\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|(?:rejected|withdrawn|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
+    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t|won['’]t|wouldn['’]t|cannot|can['’]t)\s+(?:yet\s+|been\s+|be\s+|likely\s+to\s+be\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|no\s+longer\s+accepted|(?:if|upon)\s+accept(?:ed|ance)|(?:awaiting|pending)\s+acceptance|(?:rejected|withdrawn|retracted|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_ACCEPT_RE = re.compile(
     r"(?<!\bnot\s)(?<!\bnever\s)(?<!\byet\s)\b(?:accepted\s+(?:at|to|by|in|for(?!\s+review\b))|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
     re.IGNORECASE,
+)
+_ARTIFACT_PUBLISH_RE = re.compile(
+    r"\b(?:code|source|implementation|repo(?:sitory)?|weights?|checkpoints?|models?|datasets?|benchmarks?|appendix|demo|scripts?|data|materials?)\s+(?:(?:is|are|was|were|will\s+be|has\s+been|have\s+been|can\s+be|also)\s+)*published\s+(?:at|in|as)\b"
+    r"|\bpublished\s+(?:at|in)\s+(?:https?://)?(?:www\.)?(?:github|gitlab|huggingface|hf\.co|zenodo|figshare|kaggle)\b",
+    re.IGNORECASE,
+)
+_NON_VENUE_DOI_PREFIXES = (
+    "10.48550/",
+    "10.5281/zenodo.",
+    "10.17605/osf.io",
+    "10.31219/osf.io",
+    "10.1101/",
+    "10.2139/ssrn.",
+    "10.21203/rs.",
+    "10.20944/preprints",
+    "10.6084/m9.figshare.",
 )
 _VENUE_YEAR_RE = re.compile(
     r"\b((?:NeurIPS|NIPS|ICML|ICLR|AISTATS|UAI|COLT|ALT|ACL|EMNLP|NAACL|COLM|CVPR|ICCV|ECCV|AAAI|IJCAI|MLSys|EuroMLSys|OSDI|SOSP|EuroSys|NSDI|ATC|FAST|ASPLOS|ISCA|MICRO|HPCA|SC|PPoPP|PACT|CGO|DAC|ISSCC|VLSI|KDD|WWW|SIGIR|SIGMOD|VLDB|SIGCOMM|PLDI|POPL|OOPSLA|ICRA|CoRL|RSS|TMLR|JMLR|PMLR|TPAMI|TAC|Nature|Science)(?:\s+(?:Workshop|Findings|Oral|Spotlight|Poster|Main))?(?:\s*['’]?(?:20\d{2}|\d{2}))?)\b",
@@ -84,7 +109,11 @@ def infer_acceptance_from_arxiv(
     j = " ".join((journal_ref or "").split())
     d = " ".join((doi or "").split())
 
-    if j and not re.search(r"\b(?:arxiv|preprint|withdrawn|rejected|under\s+review|submitted|submission)\b", j, re.IGNORECASE):
+    if j and not re.search(
+        r"\b(?:arxiv|preprint|withdrawn|retracted|rejected|declined|unpublished|draft|not\s+(?:yet\s+|been\s+)?accepted|under\s+review|in\s+preparation|submitted|submission)\b",
+        j,
+        re.IGNORECASE,
+    ):
         return {
             "acceptance_status": "ACCEPTED",
             "accepted_venue": j[:120],
@@ -93,7 +122,7 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:journal_ref> 声明：{j}",
         }
 
-    # 先拦截明确撤稿/拒稿/未录用声明（防 "Has not been accepted at ICML 2025" 或 "Accepted at NeurIPS 2025; later withdrawn" 误判为 ACCEPTED！）
+    # 先拦截明确撤稿/拒稿/未录用声明（防 "Has not been accepted at ICML 2025" 或 "Accepted at NeurIPS 2025; later withdrawn/retracted" 误判为 ACCEPTED！）
     if c and _NEGATED_ACCEPT_RE.search(c):
         return {
             "acceptance_status": "PREPRINT_UNREVIEWED",
@@ -113,9 +142,10 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标明在审：{c}",
         }
 
-    # 再判定明确无否定/无撤稿/非在审的录用声明（允许如 "Accepted at NeurIPS 2025; supersedes earlier unpublished preprint" 正确判为 ACCEPTED！）
-    if c and _EXPLICIT_ACCEPT_RE.search(c):
-        vm = _VENUE_YEAR_RE.search(c)
+    # 再判定明确无否定/无撤稿/非在审的录用声明（剥离 "Code will be published at GitHub" / "Weights published at HuggingFace" 等非论文录用语境）
+    c_no_artifact = _ARTIFACT_PUBLISH_RE.sub(" ", c) if c else ""
+    if c_no_artifact and _EXPLICIT_ACCEPT_RE.search(c_no_artifact):
+        vm = _VENUE_YEAR_RE.search(c_no_artifact)
         venue = vm.group(1) if vm else c[:100]
         return {
             "acceptance_status": "ACCEPTED",
@@ -125,8 +155,12 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 声明已接收/发表：{c}",
         }
 
-    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含模板/格式/投稿/拒稿/撤稿/在审词
-    if c and not re.search(r"\b(?:preprint|rejected|withdrawn|submitted|submission|submitting|resubmitted|review|draft|working\s+paper|declined|denied|erratum|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|consideration|preparation)\b", c, re.IGNORECASE):
+    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含模板/格式/复现/基线/目标会议/投稿/拒稿/撤稿/在审词
+    if c and not re.search(
+        r"\b(?:preprint|rejected|withdrawn|retracted|submitted|submission|submitting|resubmitted|review|draft|working\s+paper|declined|denied|erratum|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|awaiting|consideration|preparation|reproduc\w*|baseline|target|prepared\s+for|written\s+for|follow[- ]?up|following|extended\s+from|based\s+on|comparison|rebuttal|survey\s+of|latex)\b",
+        c,
+        re.IGNORECASE,
+    ):
         vm = _VENUE_YEAR_RE.search(c)
         if vm and re.search(r"20\d{2}", vm.group(1)):
             return {
@@ -137,7 +171,8 @@ def infer_acceptance_from_arxiv(
                 "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 标注会议：{c}",
             }
 
-    if d and not d.lower().startswith("10.48550/arxiv"):
+    d_low = d.lower()
+    if d and not any(pfx in d_low for pfx in _NON_VENUE_DOI_PREFIXES):
         return {
             "acceptance_status": "ACCEPTED",
             "accepted_venue": f"已出版 (DOI:{d})",
@@ -431,6 +466,8 @@ def verify_paper_grounding(paper: FetchedPaper, *, require_acceptance_verified: 
         return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 本地文件不存在：{paper.local_path}"
     if not paper.sha256:
         return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 缺少 SHA-256 校验指纹"
+    if os.path.getsize(paper.local_path) == 0:
+        return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 本地文件为空 (0 字节)：{paper.local_path}"
     actual = sha256_file(paper.local_path)
     if actual != paper.sha256:
         return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 本地文件哈希不匹配（期望 {paper.sha256[:12]}，实际 {actual[:12]}）"
@@ -442,6 +479,8 @@ def verify_paper_grounding(paper: FetchedPaper, *, require_acceptance_verified: 
     if require_acceptance_verified:
         if paper.acceptance_status not in VALID_ACCEPTANCE_STATUSES or paper.acceptance_status == "STATUS_UNVERIFIED":
             return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 缺少明确接收状态标注（必须标明已接收顶会/在审/仅预印本）"
-        if paper.acceptance_status == "ACCEPTED" and not (paper.accepted_venue or "").strip():
-            return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 标为 ACCEPTED 但未给出确切接收会议/期刊名"
+        if paper.acceptance_status == "ACCEPTED":
+            av = (paper.accepted_venue or "").strip()
+            if not av or any(tok in av.lower() for tok in ("未接收", "投稿在审", "preprint", "under review")):
+                return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 标为 ACCEPTED 但 accepted_venue={av!r} 无效或自相矛盾"
     return True, "VERIFIED_LOCAL_OK"

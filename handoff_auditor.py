@@ -53,23 +53,30 @@ VAGUE_TERMS_BLACKLIST: tuple[str, ...] = (
     "\u7a20\u5bc6",  # 禁用非 MoE 旧称谓，统一用“常规全参模型”或“非 MoE 主干”
 )
 
-# 精确溯源模式（支持中英文/Windows反斜杠路径、文件后缀、行号、checkpoint/log/audit/kill/rewind/exp/idea/sha256/arXiv）
+# 精确溯源模式（支持中英文/Windows反斜杠路径、文件后缀、行号、checkpoint/log/audit/kill/rewind/exp/idea/sha256/arXiv，加严格边界防 EVAL1/WHO-1/OVERKILL-1 误放行）
 PROVENANCE_PATTERN = re.compile(
-    r"([^\s\"'<>|*?]+\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt|csv)"
-    r"|#?L\d+|line\s*\d+|opt\d+|seed=\d+|avg@\d+"
-    r"|AUD-[A-Z0-9-]+|LOG-\d+|HO-[A-Z0-9-]+|TASK-[A-Z0-9-]+|PAPER-[A-Z0-9-]+"
+    r"(?:[^\s\"'<>|*?]+\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt|csv)(?![A-Za-z0-9_])"
+    r"|(?<![A-Za-z0-9_])(?:#L\d+|L\d+|line\s*\d+|opt\d+|seed=\d+|avg@\d+)(?![A-Za-z0-9_])"
+    r"|(?<![A-Za-z0-9_-])(?:AUD-[A-Z0-9-]+|LOG-\d+|HO-[A-Z0-9-]+|TASK-[A-Z0-9-]+|PAPER-[A-Z0-9-]+"
     r"|CP-\d+|KILL-[A-Z0-9-]+|REWIND-[A-Z0-9-]+|EXP-[A-Z0-9-]+|IDEA-\d+"
-    r"|POSTMORTEM_[A-Za-z0-9_-]+|sha256[:=][0-9a-f]{8,}|arXiv:\d{4}\.\d{4,5})",
+    r"|POSTMORTEM_[A-Za-z0-9_-]+|sha256[:=][0-9a-f]{8,}|arXiv:\d{4}\.\d{4,5}(?:v\d+)?)(?![A-Za-z0-9_-]))",
     re.IGNORECASE,
 )
 
-# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐，严加词边界防 "case"/"research"/"time"/"stdlib"/"0x100" 误匹配放行！）
+# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐，严加词边界防 "case"/"research"/"time"/"stdlib"/"0x100" 与裸 "%" 误匹配放行！）
 PROTOCOL_QUANT_PATTERN = re.compile(
     r"(?:\b(?:seed=\d+|avg@\d+|n=\d+|N=\d+|64K|16K|GiB|eps=|lr=|FKL|RKL|TIM|std|SE|tokens?|tok/s|bpw)\b"
-    r"|\d+\s*(?:题|步|轮|篇)|%"
+    r"|\d+\s*(?:题|步|轮|篇)"
+    r"|\d+(?:\.\d+)?\s*%"
     r"|(?<![0-9A-Za-z_])(?:[1-9]\d*(?:\.\d+)?|0\.\d+)(?:×|x(?![A-Za-z0-9_])))",
     re.IGNORECASE,
 )
+
+_INVISIBLE_CHARS_RE = re.compile(r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad]")
+
+
+def _as_seq(val) -> list:
+    return list(val) if isinstance(val, (list, tuple)) else []
 
 
 def _contains_exact_id(token: str, blob: str) -> bool:
@@ -96,21 +103,29 @@ def _flatten_strings(obj) -> list[str]:
 
 def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
     ls = pkg.life_summary
+    traj_parts: list[str] = []
+    for ev in _as_seq(pkg.life_trajectory_snapshot):
+        if isinstance(ev, dict):
+            traj_parts.extend(_flatten_strings(ev))
+        elif ev is not None:
+            for attr in ("phase", "summary", "detail"):
+                traj_parts.append(str(getattr(ev, attr, "") or ""))
     blob_parts = (
-        _flatten_strings(pkg.verified_facts)
-        + _flatten_strings(pkg.disputed_or_unverified)
-        + _flatten_strings(pkg.open_hypotheses)
-        + _flatten_strings(pkg.known_pitfalls_and_failures)
-        + _flatten_strings(pkg.exact_resume_breakpoint)
-        + _flatten_strings(pkg.redline_checklist)
-        + _flatten_strings(pkg.inter_agent_commitments)
-        + _flatten_strings(pkg.unresolved_blockers)
+        _flatten_strings(_as_seq(pkg.verified_facts))
+        + _flatten_strings(_as_seq(pkg.disputed_or_unverified))
+        + _flatten_strings(_as_seq(pkg.open_hypotheses))
+        + _flatten_strings(_as_seq(pkg.known_pitfalls_and_failures))
+        + _flatten_strings(pkg.exact_resume_breakpoint if isinstance(pkg.exact_resume_breakpoint, dict) else {})
+        + _flatten_strings(_as_seq(pkg.redline_checklist))
+        + _flatten_strings(_as_seq(pkg.inter_agent_commitments))
+        + _flatten_strings(_as_seq(pkg.unresolved_blockers))
+        + traj_parts
         + _flatten_strings(getattr(ls, "core_contributions", []) if ls is not None else [])
         + _flatten_strings(getattr(ls, "defects_intercepted", []) if ls is not None else [])
         + _flatten_strings(getattr(ls, "mistakes_and_reflections", []) if ls is not None else [])
         + _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else [])
     )
-    full_text = "\n".join(blob_parts)
+    full_text = _INVISIBLE_CHARS_RE.sub("", "\n".join(blob_parts))
     full_norm = " ".join(full_text.lower().split())
     return [term for term in VAGUE_TERMS_BLACKLIST if " ".join(term.lower().split()) in full_norm]
 
@@ -123,10 +138,21 @@ def audit_handoff_package(
     review_round: int = 1,
 ) -> HandoffAuditResult:
     """执行极严 10 闸交接审计，返回结构化评分与打回/放行结论。"""
+    if isinstance(review_round, bool) or not isinstance(review_round, int) or review_round < 1:
+        raise ValueError(f"INVALID_REVIEW_ROUND: review_round 必须为 >= 1 的整数（当前 {review_round!r}）！")
     if auditor.agent_id == outgoing.agent_id:
         raise ValueError(
             f"ZERO_SELF_AUDIT_VIOLATION: Agent {outgoing.agent_id} cannot audit its own handoff!"
         )
+
+    verified_facts = _as_seq(pkg.verified_facts)
+    disputed_items = _as_seq(pkg.disputed_or_unverified)
+    open_hyps = _as_seq(pkg.open_hypotheses)
+    pitfalls = _as_seq(pkg.known_pitfalls_and_failures)
+    redlines = _as_seq(pkg.redline_checklist)
+    commitments = _as_seq(pkg.inter_agent_commitments)
+    unres_blockers = _as_seq(pkg.unresolved_blockers)
+    out_tasks = _as_seq(outgoing.tasks)
 
     gates: list[HandoffGateScore] = []
     fatal_failures: list[str] = []
@@ -136,24 +162,24 @@ def audit_handoff_package(
 
     # G1 (15分, 红线): 事实 / 存疑 / 假设 三分法零混同
     g1_issues: list[str] = []
-    if len(pkg.verified_facts) == 0:
+    if len(verified_facts) == 0:
         g1_issues.append("缺少【已实测验证事实】条目（不得为空）")
-    if len(pkg.disputed_or_unverified) == 0:
+    if len(disputed_items) == 0:
         g1_issues.append("缺少【存疑/未验真风险项】独立分栏（科研交接严禁零风险粉饰）")
-    if len(pkg.open_hypotheses) == 0:
+    if len(open_hyps) == 0:
         g1_issues.append("缺少【尚未验证假设与证伪计划】独立分栏")
     # 检查已验证事实/存疑/假设不得为空条目或混入未经证实措辞
-    for idx, f in enumerate(pkg.verified_facts, 1):
+    for idx, f in enumerate(verified_facts, 1):
         claim = str((f.get("claim") if isinstance(f, dict) else f) or "").strip()
         if not claim:
             g1_issues.append(f"已验证事实#{idx}正文(claim)为空")
         elif any(w in claim for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
             g1_issues.append(f"已验证事实中混入推测/夸大措辞：{claim[:40]}")
-    for idx, d in enumerate(pkg.disputed_or_unverified, 1):
+    for idx, d in enumerate(disputed_items, 1):
         item_s = str((d.get("item") if isinstance(d, dict) else d) or "").strip()
         if not item_s:
             g1_issues.append(f"存疑/未验真风险项#{idx}内容(item)为空")
-    for idx, h in enumerate(pkg.open_hypotheses, 1):
+    for idx, h in enumerate(open_hyps, 1):
         hyp_s = str((h.get("hypothesis") if isinstance(h, dict) else h) or "").strip()
         if not hyp_s:
             g1_issues.append(f"尚未验证假设#{idx}内容(hypothesis)为空")
@@ -173,12 +199,12 @@ def audit_handoff_package(
     if vague_terms:
         g2_issues.append(f"命中禁用模糊/禁止词：{', '.join(vague_terms)}")
     missing_prov = 0
-    for idx, f in enumerate(pkg.verified_facts, 1):
+    for idx, f in enumerate(verified_facts, 1):
         ev = str((f.get("evidence") if isinstance(f, dict) else "") or "").strip()
         if not ev or not PROVENANCE_PATTERN.search(ev):
             missing_prov += 1
             g2_issues.append(f"事实#{idx}缺少精确溯源（需含文件/行号/日志/Checkpoint/ID）")
-    for idx, d in enumerate(pkg.disputed_or_unverified, 1):
+    for idx, d in enumerate(disputed_items, 1):
         ev = str((d.get("evidence") if isinstance(d, dict) else "") or "").strip()
         if not ev or not PROVENANCE_PATTERN.search(ev):
             missing_prov += 1
@@ -196,10 +222,10 @@ def audit_handoff_package(
 
     # G3 (12分, 红线): 已知坑与失败/作废记录完整披露
     g3_issues: list[str] = []
-    if len(pkg.known_pitfalls_and_failures) == 0:
+    if len(pitfalls) == 0:
         g3_issues.append("未披露任何已知坑、作废记录或禁忌事项（至少需列出当前已知风险与禁止动作）")
     else:
-        for idx, p in enumerate(pkg.known_pitfalls_and_failures, 1):
+        for idx, p in enumerate(pitfalls, 1):
             p_dict = p if isinstance(p, dict) else {}
             if not str(p_dict.get("pitfall") or "").strip() or not str(p_dict.get("prohibition") or "").strip():
                 g3_issues.append(f"坑记录#{idx}缺少明确问题陈述或禁止措施(prohibition)")
@@ -242,9 +268,9 @@ def audit_handoff_package(
 
     # G5 (10分, 红线): 不变量与红线核对表
     g5_issues: list[str] = []
-    if len(pkg.redline_checklist) < 3:
+    if len(redlines) < 3:
         g5_issues.append("红线核对表少于 3 条，未覆盖核心科研与运维约束")
-    for idx, r in enumerate(pkg.redline_checklist, 1):
+    for idx, r in enumerate(redlines, 1):
         r_dict = r if isinstance(r, dict) else {}
         if not str(r_dict.get("redline") or "").strip() or not str(r_dict.get("status") or "").strip():
             g5_issues.append(f"红线项#{idx}缺少条文或核验状态")
@@ -253,7 +279,7 @@ def audit_handoff_package(
     gates.append(HandoffGateScore(
         gate_id="G5", gate_name="不变量与项目红线核对表", weight=10,
         is_fatal_redline=True, passed=g5_pass, score=g5_score,
-        findings=f"已逐条核验 {len(pkg.redline_checklist)} 项硬红线。" if g5_pass else "；".join(g5_issues),
+        findings=f"已逐条核验 {len(redlines)} 项硬红线。" if g5_pass else "；".join(g5_issues),
     ))
     if not g5_pass:
         fatal_failures.append("G5: 红线核对表缺失")
@@ -263,19 +289,19 @@ def audit_handoff_package(
     g6_issues: list[str] = []
     expected_set = {str(b).strip() for b in (expected_unresolved_blockers or ()) if b is not None and str(b).strip()}
     declared_blob = "\n".join(
-        _flatten_strings(pkg.unresolved_blockers)
+        _flatten_strings(unres_blockers)
         + _flatten_strings(bp.get("blockers") or "")
-        + _flatten_strings(pkg.known_pitfalls_and_failures)
+        + _flatten_strings(pitfalls)
     )
     missing_blockers = [b for b in sorted(expected_set) if not _contains_exact_id(b, declared_blob)]
     if missing_blockers:
         g6_issues.append(f"遗漏未闭环高危项：{'; '.join(missing_blockers)}")
-    active_task_ids = [t.task_id for t in outgoing.tasks if t.status in ("IN_PROGRESS", "BLOCKED_AUDIT", "QUEUED")]
+    active_task_ids = [t.task_id for t in out_tasks if t is not None and getattr(t, "status", "") in ("IN_PROGRESS", "BLOCKED_AUDIT", "QUEUED")]
     all_handoff_text = "\n".join(_flatten_strings({
-        "bp": pkg.exact_resume_breakpoint,
-        "commit": pkg.inter_agent_commitments,
-        "blockers": pkg.unresolved_blockers,
-        "facts": pkg.verified_facts,
+        "bp": bp,
+        "commit": commitments,
+        "blockers": unres_blockers,
+        "facts": verified_facts,
     }))
     missing_tasks = [tid for tid in active_task_ids if not _contains_exact_id(tid, all_handoff_text)]
     if missing_tasks:
@@ -293,10 +319,10 @@ def audit_handoff_package(
 
     # G7 (8分, 重要): 跨智能体接口与待办承诺对齐
     g7_issues: list[str] = []
-    if len(pkg.inter_agent_commitments) == 0:
+    if len(commitments) == 0:
         g7_issues.append("未写明与其他智能体的在途接口、等待审核单或交付承诺")
     else:
-        for idx, c in enumerate(pkg.inter_agent_commitments, 1):
+        for idx, c in enumerate(commitments, 1):
             c_dict = c if isinstance(c, dict) else {}
             if not str(c_dict.get("peer") or "").strip() or not str(c_dict.get("item") or "").strip() or not str(c_dict.get("status") or "").strip():
                 g7_issues.append(f"跨角色接口#{idx}缺少对端/事项/状态")
@@ -305,14 +331,14 @@ def audit_handoff_package(
     gates.append(HandoffGateScore(
         gate_id="G7", gate_name="跨智能体接口与待办承诺对齐", weight=8,
         is_fatal_redline=False, passed=g7_pass, score=g7_score,
-        findings=f"已对齐 {len(pkg.inter_agent_commitments)} 项跨角色协作接口。" if g7_pass else "；".join(g7_issues),
+        findings=f"已对齐 {len(commitments)} 项跨角色协作接口。" if g7_pass else "；".join(g7_issues),
     ))
     if not g7_pass:
         revisions.extend([f"[G7] {x}" for x in g7_issues])
 
     # G8 (6分, 重要): 量化指标显式标注样本量/seed/口径
     g8_issues: list[str] = []
-    for idx, f in enumerate(pkg.verified_facts, 1):
+    for idx, f in enumerate(verified_facts, 1):
         f_dict = f if isinstance(f, dict) else {}
         proto = str(f_dict.get("protocol") or "").strip()
         claim_s = str(f_dict.get("claim") or "")

@@ -578,7 +578,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.11_strict_stage_isolated_darkcorner_hardened",
+        "version": "v12.12_strict_stage_isolated_fullmodule_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -780,7 +780,8 @@ def _sync_active_chief_pointers(state: dict[str, Any]) -> None:
     active_chief = next(
         (
             a for a in state.get("agents", [])
-            if a.get("role_id") == "chief_director"
+            if isinstance(a, dict)
+            and a.get("role_id") == "chief_director"
             and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")
             and a.get("live_state") != "killed"
         ),
@@ -898,10 +899,14 @@ def retire_completed_agent(
         raise PermissionError(
             "CHIEF_RETIRE_REQUIRES_ROTATION: 唯一独立科研主管严禁直接结项退役，必须经 xq_handoff_auditor 10 闸 PASS 后走 complete_agent_rotation() 换代！"
         )
+    if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(
+            f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，严禁对已终止或归档节点重复执行完工退役！"
+        )
 
     clean_ls = _validate_real_life_summary(life_summary)
-    clean_ls["final_context_pct"] = float(clean_ls.get("final_context_pct") or ag.get("context_pct", 0.0))
-    clean_ls["total_tasks_handled"] = int(clean_ls.get("total_tasks_handled") or len(ag.get("io_records", [])))
+    clean_ls["final_context_pct"] = _safe_float(clean_ls.get("final_context_pct"), 0.0) or _safe_float(ag.get("context_pct"), 0.0)
+    clean_ls["total_tasks_handled"] = _safe_nonneg_int(clean_ls.get("total_tasks_handled"), 0) or len(ag.get("io_records") if isinstance(ag.get("io_records"), list) else [])
 
     arch_label = "极简守护层（人工特批直归档）"
     if require_archivist or archivist_agent_id:
@@ -1027,11 +1032,11 @@ def get_unresolved_stage_vetoes(
     killed_exp_ids = {
         str(e.get("exp_id") or "")
         for e in state.get("experiments", [])
-        if e.get("status") in KILLED_EXPERIMENT_STATUSES and e.get("exp_id")
+        if isinstance(e, dict) and e.get("status") in KILLED_EXPERIMENT_STATUSES and e.get("exp_id")
     }
     stage_audits = [
         a for a in state.get("audits", [])
-        if _infer_audit_stage(a) == target_stage and int(a.get("iteration") or 1) == target_iter
+        if isinstance(a, dict) and _infer_audit_stage(a) == target_stage and int(a.get("iteration") or 1) == target_iter
     ]
 
     unresolved: list[dict[str, Any]] = []
@@ -1099,6 +1104,8 @@ def emergency_stop(
     router_cid = str(state.get("router_conversation_id") or "")
     cids_to_kill: list[str] = []
     for ag in state.get("agents", []):
+        if not isinstance(ag, dict):
+            continue
         cid = str(ag.get("conversation_id") or "")
         if cid and cid != router_cid:
             cids_to_kill.append(cid)
@@ -1214,7 +1221,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.11_strict_stage_isolated_darkcorner_hardened"
+    state["version"] = "v12.12_strict_stage_isolated_fullmodule_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1280,6 +1287,8 @@ def adopt_workspace_in_new_session(
     archived_ids: list[str] = []
     tag = mk_id("ADOPT")
     for ag in state.get("agents", []):
+        if not isinstance(ag, dict):
+            continue
         cid = str(ag.get("conversation_id") or "")
         rid = ag.get("role_id", "")
         is_live_here = bool(cid and cid in live_cids)
@@ -1298,7 +1307,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.11_strict_stage_isolated_darkcorner_hardened"
+    state["version"] = "v12.12_strict_stage_isolated_fullmodule_hardened"
 
     append_log(
         state,
@@ -1362,11 +1371,11 @@ def register_experiment(
         category="STAGE_GATE",
         severity="INFO",
         actor_label="唯一科研主管",
-        target_label=exp_id,
+        target_label=clean_exp_id,
         action="EXPERIMENT_GROUP_REGISTERED",
-        detail=f"注册阶段 4 里程碑实验组 [{exp_id}]《{name}》（Idea={idea_id or 'N/A'}，迭代 #{exp['iteration']}）。",
+        detail=f"注册阶段 4 里程碑实验组 [{clean_exp_id}]《{name}》（Idea={idea_id or 'N/A'}，迭代 #{exp['iteration']}）。",
         verdict="REGISTERED",
-        evidence_refs=[exp_id],
+        evidence_refs=[clean_exp_id],
     )
     return exp
 
@@ -1746,7 +1755,8 @@ def advance_stage(
         if require_stage_audit_pass and not (supreme_override_reason or "").strip():
             stage_passes = [
                 a for a in state.get("audits", [])
-                if _infer_audit_stage(a) == curr_stage
+                if isinstance(a, dict)
+                and _infer_audit_stage(a) == curr_stage
                 and int(a.get("iteration") or 1) == curr_iter
                 and a.get("verdict") == "PASS"
             ]
@@ -1765,7 +1775,7 @@ def advance_stage(
             if curr_stage == "EXP_EXECUTION":
                 iter_exps = [
                     e for e in state.get("experiments", [])
-                    if int(e.get("iteration") or 1) == curr_iter
+                    if isinstance(e, dict) and int(e.get("iteration") or 1) == curr_iter
                 ]
                 active_exps = [e for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
                 if iter_exps and not active_exps:
@@ -1883,7 +1893,8 @@ def conclude_research(
         s5_iter_audits = [
             (idx, a)
             for idx, a in enumerate(state.get("audits", []))
-            if _infer_audit_stage(a) == "VERIFY_CONCLUDE"
+            if isinstance(a, dict)
+            and _infer_audit_stage(a) == "VERIFY_CONCLUDE"
             and int(a.get("iteration") or 1) == curr_iter
             and a.get("verdict") == "PASS"
             and _infer_auditor_role_id(a) == "result_verifier"
@@ -2004,9 +2015,9 @@ def rewind_stage(
             missing_pm_fields.append("idea_id")
         if not str(killed_idea.get("root_cause_analysis") or "").strip():
             missing_pm_fields.append("root_cause_analysis")
-        if not (killed_idea.get("do_not_repeat_lessons") and _as_str_list(killed_idea.get("do_not_repeat_lessons"))):
+        if not _as_str_list(killed_idea.get("do_not_repeat_lessons")):
             missing_pm_fields.append("do_not_repeat_lessons")
-        if not (killed_idea.get("triggered_kill_criteria") or str(killed_idea.get("empirical_metrics_summary") or "").strip()):
+        if not (_as_str_list(killed_idea.get("triggered_kill_criteria")) or str(killed_idea.get("empirical_metrics_summary") or "").strip()):
             missing_pm_fields.append("triggered_kill_criteria/empirical_metrics_summary")
         if missing_pm_fields:
             raise ValueError(
@@ -2052,7 +2063,7 @@ def rewind_stage(
     # 2. 若回退至阶段 4 之前，将进行中实验标记为 KILLED_BY_REWIND（保留历史供大屏置灰折叠呈现探索脉络）
     if target_idx < STAGE_INDEX["EXP_EXECUTION"]:
         for exp in state.get("experiments", []):
-            if exp.get("status") not in KILLED_EXPERIMENT_STATUSES:
+            if isinstance(exp, dict) and exp.get("status") not in KILLED_EXPERIMENT_STATUSES:
                 exp["status"] = "KILLED_BY_REWIND"
                 exp["killed_by_rewind_id"] = rewind_id
                 exp["kill_id"] = kill_id

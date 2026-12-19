@@ -690,7 +690,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 def __exit__(self, *args): self.close()
             with mock.patch("urllib.request.urlopen", return_value=_FakeErr(err_xml)):
                 with self.assertRaises(ValueError) as ctx_err:
-                    pf.fetch_paper_from_arxiv(arxiv_id="9999.99999", vault_dir=td, fetched_by="test", download_pdf=False)
+                    pf.fetch_paper_from_arxiv(arxiv_id="2509.99999", vault_dir=td, fetched_by="test", download_pdf=False)
                 self.assertIn("PAPER_NOT_FOUND_ON_ARXIV", str(ctx_err.exception))
 
     def test_v12_4_adversarial_deadlock_iteration_bleed_replay_and_edge_cases(self) -> None:
@@ -2027,6 +2027,171 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             ]) + "\n", encoding="utf-8")
             hv_p = lr.harvest_transcript(str(tp_phantom))
             self.assertEqual(hv_p["tool_calls"], [])
+
+    def test_v12_12_fullmodule_auditor_fetcher_sync_and_runtime_hardening(self) -> None:
+        """Regression suite for all v12.12 findings across handoff_auditor, paper_fetcher, sync_to_workspace, and live_runtime."""
+        import importlib.util
+        import handoff_auditor as ha
+        from models import AgentInstance, AgentStatus, FetchedPaper, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+
+        # 1. handoff_auditor: ZWSP evasion, trajectory vague terms, provenance boundaries, bare '%', None/str containers, review_round validation
+        out = AgentInstance("A1", "chief_director", "主", 1, AgentStatus.HANDOFF_AUDITING, 90000)
+        aud = AgentInstance("A2", "handoff_auditor", "审", 1, AgentStatus.ACTIVE, 1000)
+
+        def _pkg(**kw):
+            base = dict(
+                revision=1,
+                verified_facts=[{"claim": "Acc 80%", "evidence": "a.py:10", "protocol": "seed=42, n=100"}],
+                disputed_or_unverified=[{"item": "risk", "evidence": "AUD-1"}],
+                open_hypotheses=[{"hypothesis": "h", "falsification_plan": "f"}],
+                known_pitfalls_and_failures=[{"pitfall": "p", "evidence": "run.log", "prohibition": "no"}],
+                exact_resume_breakpoint={"current_state": "Stage 1 running cleanly", "first_atomic_action": "Run check script now", "precheck_gate": "Verify sha256 hash", "blockers": "No open blockers now"},
+                redline_checklist=[{"redline": "r1", "status": "ok"}, {"redline": "r2", "status": "ok"}, {"redline": "r3", "status": "ok"}],
+                inter_agent_commitments=[{"peer": "B1", "item": "x", "status": "open"}],
+                unresolved_blockers=[],
+                life_trajectory_snapshot=[
+                    LifeTrajectoryEvent("2026-01-01", "P1", "s1", "detailed event 1", 10.0),
+                    LifeTrajectoryEvent("2026-01-02", "P2", "s2", "detailed event 2", 30.0),
+                    LifeTrajectoryEvent("2026-01-03", "P3", "s3", "detailed event 3", 70.0),
+                ],
+                life_summary=LifeSummary(["c1"], ["d1"], ["m1"], ["a1", "a2"], 70.0, 1, 1),
+            )
+            base.update(kw)
+            return HandoffPackage(**base)
+
+        r_zw = ha.audit_handoff_package(_pkg(verified_facts=[{"claim": "效\u200b果不错 80%", "evidence": "a.py", "protocol": "seed=42"}]), out, aud)
+        self.assertIn("效果不错", r_zw.vague_terms_detected)
+        r_tr = ha.audit_handoff_package(_pkg(life_trajectory_snapshot=[
+            LifeTrajectoryEvent("2026-01-01", "P1", "s1", "这个实验效果不错 very good", 10.0),
+            LifeTrajectoryEvent("2026-01-02", "P2", "s2", "detailed event 2", 30.0),
+            LifeTrajectoryEvent("2026-01-03", "P3", "s3", "detailed event 3", 70.0),
+        ]), out, aud)
+        self.assertIn("效果不错", r_tr.vague_terms_detected)
+        for fake_ev in ("EVAL1", "PROTOCOL2", "WHO-1", "FRAUD-9", "OVERKILL-1", "SUBTASK-1", "level1", "ML2", "ALL1", "CELL3"):
+            self.assertIsNone(ha.PROVENANCE_PATTERN.search(fake_ev), fake_ev)
+        for good_ev in ("a.py", "a.py:10", "a.py#L10", "L10", "#L10", "line 12", "opt2", "seed=42", "avg@16", "AUD-1", "LOG-001", "HO-1", "TASK-1", "PAPER-1", "CP-001", "KILL-1", "REWIND-1", "EXP-1", "IDEA-02", "POSTMORTEM_IDEA02_KILL1", "sha256:12345678", "arXiv:2501.12345"):
+            self.assertIsNotNone(ha.PROVENANCE_PATTERN.search(good_ev), good_ev)
+        self.assertIsNone(ha.PROTOCOL_QUANT_PATTERN.search("approx %"))
+        self.assertIsNotNone(ha.PROTOCOL_QUANT_PATTERN.search("82.5%"))
+        for fname, exp_gate, exp_verdict in (
+            ("verified_facts", "G1", "REJECT"),
+            ("disputed_or_unverified", "G1", "REJECT"),
+            ("open_hypotheses", "G1", "REJECT"),
+            ("known_pitfalls_and_failures", "G3", "REJECT"),
+            ("redline_checklist", "G5", "REJECT"),
+            ("inter_agent_commitments", "G7", "PASS"),  # G7 weight=8 non-redline -> score 92/100 PASS with G7 failed
+        ):
+            res_n = ha.audit_handoff_package(_pkg(**{fname: None}), out, aud)
+            self.assertFalse(next(g for g in res_n.gate_scores if g.gate_id == exp_gate).passed, fname)
+            self.assertEqual(res_n.verdict.value, exp_verdict, fname)
+        r_str = ha.audit_handoff_package(_pkg(verified_facts="a string of chars"), out, aud)
+        self.assertFalse(next(g for g in r_str.gate_scores if g.gate_id == "G1").passed)
+        out_nt = AgentInstance("A1", "chief_director", "主", 1, AgentStatus.HANDOFF_AUDITING, 90000, tasks=None)  # type: ignore[arg-type]
+        self.assertEqual(ha.audit_handoff_package(_pkg(), out_nt, aud).verdict.value, "PASS")
+        with self.assertRaises(ValueError):
+            ha.audit_handoff_package(_pkg(), out, aud, review_round=0)
+        with self.assertRaises(ValueError):
+            ha.audit_handoff_package(_pkg(), out, aud, review_round=True)  # type: ignore[arg-type]
+
+        # 2. paper_fetcher: strict ARXIV_ID_RE, false-ACCEPTED guards, 0-byte & contradictory venue grounding checks
+        for bad_id in ("https://github.com/1234567", "foo/1234567", "2501.123456789", "9999.00001", "2513.00001"):
+            with self.assertRaises(ValueError, msg=bad_id):
+                pf.normalize_arxiv_id(bad_id)
+        for good_id in ("https://arxiv.org/abs/2501.12345v2", "arXiv:cs/0601001", "cs.LG/0601001", "hep-th/9901001", "2501.0001"):
+            self.assertTrue(pf.normalize_arxiv_id(good_id))
+        for kw in (
+            dict(journal_ref="Not yet accepted at ICML 2025"),
+            dict(journal_ref="Draft for NeurIPS 2026"),
+            dict(journal_ref="Unpublished manuscript"),
+            dict(journal_ref="Declined at ICLR 2025"),
+            dict(comment="Accepted at NeurIPS 2024. Retracted by authors."),
+            dict(comment="Code will be published at https://github.com/foo/bar"),
+            dict(comment="Model weights published at HuggingFace"),
+            dict(comment="Reproducing ICML 2024 baseline results"),
+            dict(comment="Baseline from CVPR 2024"),
+            dict(comment="Target venue: ICLR 2026"),
+            dict(comment="Prepared for NeurIPS 2026"),
+            dict(comment="Follow-up to ACL 2024"),
+            dict(comment="If accepted at ICML 2026, code will be released"),
+            dict(comment="Awaiting acceptance at NeurIPS 2026"),
+            dict(doi="https://doi.org/10.48550/arXiv.2501.00001"),
+            dict(doi="10.5281/zenodo.1234567"),
+            dict(doi="10.1101/2025.01.01.123456"),
+            dict(doi="10.2139/ssrn.1234567"),
+            dict(doi="10.21203/rs.3.rs-1234567/v1"),
+            dict(doi="10.17605/OSF.IO/ABCDE"),
+        ):
+            self.assertNotEqual(pf.infer_acceptance_from_arxiv(**kw)["acceptance_status"], "ACCEPTED", str(kw))
+        # Genuine acceptance with GitHub code link must still be ACCEPTED
+        self.assertEqual(
+            pf.infer_acceptance_from_arxiv(comment="Accepted at NeurIPS 2025. Code published at https://github.com/foo/bar")["acceptance_status"],
+            "ACCEPTED",
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            z = tmp / "empty.txt"
+            z.write_bytes(b"")
+            ok_z, _ = pf.verify_paper_grounding(
+                FetchedPaper("P0", "2501.00001", "T", ["A"], "V", "u", "p", str(z), hashlib.sha256(b"").hexdigest(), 0, "b", acceptance_status="PREPRINT_UNREVIEWED", accepted_venue="preprint"),
+                require_acceptance_verified=True,
+            )
+            self.assertFalse(ok_z)
+            nz = tmp / "ok.txt"
+            nz.write_bytes(b"hello")
+            ok_c, _ = pf.verify_paper_grounding(
+                FetchedPaper("P1", "2501.00001", "T", ["A"], "V", "u", "p", str(nz), hashlib.sha256(b"hello").hexdigest(), 5, "b", acceptance_status="ACCEPTED", accepted_venue="未接收（仅 arXiv 预印本）"),
+                require_acceptance_verified=True,
+            )
+            self.assertFalse(ok_c)
+
+            # 3. sync_to_workspace rejects missing & duplicate SKILL.md manifests
+            spec = importlib.util.spec_from_file_location("sync_v12_12", REPO_ROOT / "scripts" / "sync_to_workspace.py")
+            sync_mod = importlib.util.module_from_spec(spec)
+            assert spec and spec.loader
+            spec.loader.exec_module(sync_mod)
+            empty_dir = tmp / "no_skill"
+            empty_dir.mkdir()
+            with self.assertRaises(RuntimeError) as ctx_ms:
+                sync_mod.verify_source_against_skill_md(empty_dir)
+            self.assertIn("SKILL_MANIFEST_MISSING", str(ctx_ms.exception))
+            dup_dir = tmp / "dup_skill"
+            dup_dir.mkdir()
+            (dup_dir / "SKILL.md").write_text(
+                "| `models.py` | `models.py` | 1 | `000000000000` |\n| `models.py` | `models.py` | 1 | `000000000000` |\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(RuntimeError) as ctx_dup:
+                sync_mod.verify_source_against_skill_md(dup_dir)
+            self.assertIn("SKILL_MANIFEST_DUPLICATE", str(ctx_dup.exception))
+
+            # 4. live_runtime: retire dead blocked, emergency_stop skips None, rewind blank kill_criteria blocked, advance/conclude skip None audits
+            lr.set_base_dir(tmp)
+            st_e = lr.create_empty_state(router_conversation_id="r-e", artifact_dir=td)
+            st_e["agents"] = [None]  # type: ignore[list-item]
+            lr.emergency_stop(st_e, reason="stop")
+            st_r = lr.create_empty_state(router_conversation_id="r-r", artifact_dir=td)
+            st_r["research_stage"] = "EXP_EXECUTION"
+            lr.upsert_agent(st_r, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
+            lr.emergency_stop(st_r, reason="freeze")
+            st_r["global_frozen"] = False
+            lr.upsert_agent(st_r, agent_id="AR1", role_id="archivist_scribe", conversation_id="cid-ar1")
+            with self.assertRaises(RuntimeError) as ctx_rd:
+                lr.retire_completed_agent(st_r, agent_id="CA1", archivist_agent_id="AR1", life_summary={"core_contributions": ["c"], "mistakes_and_reflections": ["m"], "advice_to_successor": ["a"]})
+            self.assertIn("AGENT_INACTIVE_OR_KILLED", str(ctx_rd.exception))
+            with self.assertRaises(ValueError) as ctx_bkc:
+                lr.rewind_stage(st_r, "IDEA_DESIGN", reason="test", killed_idea={"idea_id": "I-1", "root_cause_analysis": "r", "do_not_repeat_lessons": ["l"], "triggered_kill_criteria": ["   "], "empirical_metrics_summary": "   "})
+            self.assertIn("POSTMORTEM_INCOMPLETE", str(ctx_bkc.exception))
+            st_na = lr.create_empty_state(router_conversation_id="r-na", artifact_dir=td)
+            st_na["research_stage"] = "SURVEY"
+            st_na["audits"] = [None]  # type: ignore[list-item]
+            with self.assertRaises(RuntimeError) as ctx_adv:
+                lr.advance_stage(st_na, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXIT_AUDIT_PASS_REQUIRED", str(ctx_adv.exception))
+            st_na["research_stage"] = "VERIFY_CONCLUDE"
+            with self.assertRaises(RuntimeError) as ctx_con:
+                lr.conclude_research(st_na, summary="x")
+            self.assertIn("STAGE5_DUAL_GATE_INCOMPLETE", str(ctx_con.exception))
 
 
 if __name__ == "__main__":
