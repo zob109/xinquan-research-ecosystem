@@ -92,7 +92,24 @@
         edges.push({ id: `${from}__${to}__${kind}`, from, to, kind, label, animated });
       };
 
-      const agents = STATE.agents || [];
+      const STAGE_ALLOWED_UI = {
+        IDLE: new Set(["chief_director", "handoff_auditor", "archivist_scribe"]),
+        SURVEY: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "literature_scout", "survey_synthesizer", "baseline_inspector"]),
+        IDEA_DESIGN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "theory_architect", "idea_redteam_reviewer"]),
+        EXP_PLAN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "experiment_designer", "plan_fairness_auditor"]),
+        EXP_EXECUTION: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "research_engineer", "code_auditor", "experiment_auditor"]),
+        VERIFY_CONCLUDE: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "result_verifier", "paper_writer"])
+      };
+      const currStage = STATE.research_stage || "IDLE";
+      const allowedRoles = STAGE_ALLOWED_UI[currStage] || STAGE_ALLOWED_UI.IDLE;
+      const rawAgents = STATE.agents || [];
+      const agents = rawAgents.filter(a =>
+        allowedRoles.has(a.role_id)
+        && a.status !== "ARCHIVED"
+        && a.status !== "FROZEN_KILLED"
+        && a.live_state !== "killed"
+      );
+      const hiddenLegacyCnt = rawAgents.length - agents.length;
       const allExps = STATE.experiments || [];
       const KILLED_EXP_SET = new Set(["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"]);
       const exps = allExps.filter(e => !KILLED_EXP_SET.has(e.status));
@@ -272,10 +289,11 @@
         if (hoAud) addEdge(hoAud.agent_id, arch.agent_id, "archive", "10闸过审→沉淀", false);
       }
       const killedCnt = (STATE.killed_ideas || []).length;
-      const hasVault = Boolean(hoAud || arch || (STATE.archived_agents || []).length || killedCnt || killedExps.length);
+      const archCnt = (STATE.archived_agents || []).length + hiddenLegacyCnt;
+      const hasVault = Boolean(hoAud || arch || archCnt || killedCnt || killedExps.length);
       if (hasVault) {
-        const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : (killedExps.length ? `归档+${killedExps.length}已探索分支` : "人生轨迹+总结");
-        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${(STATE.archived_agents || []).length}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
+        const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : (killedExps.length ? `归档+${killedExps.length}已探索分支` : (hiddenLegacyCnt ? `含${hiddenLegacyCnt}旧阶段历史` : "人生轨迹+总结"));
+        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
         if (arch) addEdge(arch.agent_id, "NODE_VAULT", "archive", "封存归档", false);
         else if (hoAud) addEdge(hoAud.agent_id, "NODE_VAULT", "archive", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {

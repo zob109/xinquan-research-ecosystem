@@ -486,7 +486,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.1_strict_stage_isolated_hardened",
+        "version": "v12.2_strict_stage_isolated_auto_clean",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -519,13 +519,27 @@ def create_empty_state(
     return state
 
 
-def load_state() -> dict[str, Any]:
+def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
     ensure_dirs()
     if STATE_FILE.is_file():
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         st.setdefault("research_iteration", 1)
         st.setdefault("killed_ideas", [])
         st.setdefault("stage_rewinds", [])
+        if auto_sanitize:
+            curr_stage = st.get("research_stage", "IDLE")
+            allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
+            has_stale = any(
+                (a.get("role_id", "") not in allowed)
+                or (a.get("status") == "FROZEN_KILLED")
+                or (a.get("live_state") == "killed")
+                for a in st.get("agents", [])
+            )
+            if has_stale:
+                sanitize_stage_agents(
+                    st,
+                    reason=f"load_state 自动按 v12.2 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
+                )
         return st
     st = create_empty_state()
     save_state(st)
@@ -600,10 +614,17 @@ def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SN
     return meta
 
 
-def rollback_checkpoint(state: dict[str, Any], checkpoint_id: str) -> tuple[dict[str, Any], list[str]]:
+def rollback_checkpoint(
+    state: dict[str, Any],
+    checkpoint_id: str,
+    *,
+    auto_sanitize: bool = True,
+) -> tuple[dict[str, Any], list[str]]:
     """
     真实回溯到指定时间节点快照，并返回「快照之后新建的真实 Subagent conversationId 列表」
     以便守护层立即用 manage_subagents(kill) 终止多余会话（绝不终止外层主会话）！
+    开启 auto_sanitize=True（默认）时，若回溯目标是旧版 v10/v11 快照，会自动清理跨阶段遗留与失效旧节点入沉淀库，
+    防止回溯 CP-022 等历史快照后把基线纠察员/旧侦察员复活到当前阶段画布！
     """
     target = next((c for c in state.get("checkpoints", []) if c["checkpoint_id"] == checkpoint_id), None)
     if not target:
@@ -618,6 +639,9 @@ def rollback_checkpoint(state: dict[str, Any], checkpoint_id: str) -> tuple[dict
 
     old_cids = {a.get("conversation_id") for a in state.get("agents", []) if a.get("conversation_id")}
     restored = json.loads(cp_file.read_text(encoding="utf-8"))
+    restored.setdefault("research_iteration", 1)
+    restored.setdefault("killed_ideas", [])
+    restored.setdefault("stage_rewinds", [])
     new_cids = {a.get("conversation_id") for a in restored.get("agents", []) if a.get("conversation_id")}
     protected = {restored.get("router_conversation_id") or restored.get("chief_conversation_id") or ""}
     cids_to_kill = sorted(cid for cid in (old_cids - new_cids) if cid and cid not in protected)
@@ -635,6 +659,13 @@ def rollback_checkpoint(state: dict[str, Any], checkpoint_id: str) -> tuple[dict
         verdict="ROLLED_BACK",
         evidence_refs=[checkpoint_id, *cids_to_kill],
     )
+    if auto_sanitize:
+        _, extra_kills = sanitize_stage_agents(
+            restored,
+            reason=f"回溯快照 {checkpoint_id} 后自动按 v12.2 隔离规则清理旧阶段遗留与失效节点",
+            save=False,
+        )
+        cids_to_kill = sorted(set(cids_to_kill) | set(extra_kills))
     save_state(restored)
     return restored, cids_to_kill
 
@@ -851,9 +882,13 @@ def resume_ecosystem(
 def sanitize_stage_agents(
     state: dict[str, Any],
     *,
-    reason: str = "按 v12.1 五阶段严格隔离清理历史跨阶段残留节点",
+    reason: str = "按 v12.2 五阶段严格隔离清理历史跨阶段残留节点",
+    save: bool = True,
 ) -> tuple[dict[str, Any], list[str]]:
-    """清理 state['agents'] 中不属于当前阶段专职隔离表或已处于 FROZEN_KILLED 的僵尸遗留节点（保护在岗治理角色）。"""
+    """
+    清理 state['agents'] 中不属于当前阶段专职隔离表、已处于 FROZEN_KILLED/killed、
+    或同一单例角色（如 chief_director）多出的旧代僵尸节点，无损归档入沉淀库。
+    """
     ensure_dirs()
     curr_stage = state.get("research_stage", "IDLE")
     allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
@@ -865,10 +900,24 @@ def sanitize_stage_agents(
     archived_ids: list[str] = []
     cids_to_kill: list[str] = []
     tag = mk_id("SANITIZE")
+    # 针对单例角色保留最新（generation 最大、且非 killed）的一位
+    best_singleton_id: dict[str, str] = {}
+    for srole in SINGLETON_ROLES:
+        cands = [
+            a for a in state.get("agents", [])
+            if a.get("role_id") == srole
+            and a.get("status") != "FROZEN_KILLED"
+            and a.get("live_state") != "killed"
+        ]
+        if cands:
+            cands.sort(key=lambda x: int(x.get("generation", 1)), reverse=True)
+            best_singleton_id[srole] = cands[0]["agent_id"]
+
     for ag in state.get("agents", []):
         rid = ag.get("role_id", "")
         is_dead = ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed"
-        if rid in allowed and not is_dead:
+        is_dup_singleton = rid in SINGLETON_ROLES and best_singleton_id.get(rid) != ag.get("agent_id")
+        if rid in allowed and not is_dead and not is_dup_singleton:
             kept.append(ag)
             continue
         cid = _archive_agent_to_vault(state, ag, reason=reason, handoff_id=tag)
@@ -876,20 +925,98 @@ def sanitize_stage_agents(
         if cid and cid not in protected_cids:
             cids_to_kill.append(cid)
     state["agents"] = kept
+    state["version"] = "v12.2_strict_stage_isolated_auto_clean"
     if archived_ids:
         append_log(
             state,
             category="STAGE_GATE",
             severity="MAJOR",
-            actor_label="极简守护层（v12.1 隔离巡检）",
+            actor_label="极简守护层（v12.2 隔离巡检）",
             target_label=curr_stage,
             action="STALE_STAGE_AGENTS_SANITIZED",
-            detail=f"在阶段 {curr_stage} 清理归档跨阶段/失效僵尸节点 {len(archived_ids)} 位：{', '.join(archived_ids)}。",
+            detail=f"在阶段 {curr_stage} 自动清理归档跨阶段/已失效历史节点 {len(archived_ids)} 位：{', '.join(archived_ids)}。",
             verdict="SANITIZED",
             evidence_refs=archived_ids,
         )
-        save_state(state)
+        if save:
+            save_state(state)
     return state, sorted(set(cids_to_kill))
+
+
+def adopt_workspace_in_new_session(
+    state: dict[str, Any],
+    *,
+    router_conversation_id: str,
+    artifact_dir: str = "",
+    live_subagents: Optional[list[dict[str, Any]]] = None,
+    unfreeze: bool = False,
+    note: str = "",
+) -> dict[str, Any]:
+    """
+    新 Antigravity 会话接管已有科研工作区的一键干净迁移入口：
+    1. 更新 router_conversation_id 与 artifact_dir 指向新主会话；
+    2. 将所有不在新会话 live_subagents 活跃池中的前序会话/云端历史子会话（无论是否曾标 ACTIVE），
+       以及全部跨阶段/急停旧节点一次性无损封存入 runtime_state/vault/（100% 保留论文、严审单、尸检档案与检查点！）；
+    3. 升级账本至 v12.2 并落盘检查点，保证新会话大屏 0 历史幽灵节点，干净起手拉起本会话主管与当前阶段专职团队！
+    """
+    ensure_dirs()
+    live_cids = {str(x.get("conversationId") or "") for x in (live_subagents or []) if x.get("conversationId")}
+    curr_stage = state.get("research_stage", "IDLE")
+    allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
+
+    state["router_conversation_id"] = router_conversation_id
+    if artifact_dir:
+        state["artifact_dir"] = artifact_dir
+    if unfreeze:
+        state["global_frozen"] = False
+        state["freeze_reason"] = ""
+
+    kept: list[dict[str, Any]] = []
+    archived_ids: list[str] = []
+    tag = mk_id("ADOPT")
+    for ag in state.get("agents", []):
+        cid = str(ag.get("conversation_id") or "")
+        rid = ag.get("role_id", "")
+        is_live_here = bool(cid and cid in live_cids)
+        is_dead = ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed"
+        if is_live_here and (rid in allowed) and not is_dead:
+            kept.append(ag)
+            continue
+        _archive_agent_to_vault(
+            state,
+            ag,
+            reason=f"新 Antigravity 会话 ({router_conversation_id[:12]}…) 接管工作区，原会话历史节点自动无损归档入沉淀库",
+            handoff_id=tag,
+        )
+        archived_ids.append(ag["agent_id"])
+
+    state["agents"] = kept
+    if not any(a.get("role_id") == "chief_director" for a in kept):
+        state["active_chief_agent_id"] = ""
+        state["active_chief_conversation_id"] = ""
+    state["version"] = "v12.2_strict_stage_isolated_auto_clean"
+
+    append_log(
+        state,
+        category="SYSTEM",
+        severity="MAJOR",
+        actor_label="极简守护层（新会话接管）",
+        target_label=f"{curr_stage} ({router_conversation_id[:12]}…)",
+        action="NEW_SESSION_WORKSPACE_ADOPTED",
+        detail=(
+            f"新会话接管已有科研工作区，已自动封存前序会话/跨阶段历史节点 {len(archived_ids)} 位至沉淀库"
+            f"（100% 保留 {len(state.get('papers', []))} 篇实盘论文、{len(state.get('audits', []))} 份严审与 {len(state.get('killed_ideas', []))} 份斩杀尸检）。{note}"
+        ),
+        verdict="ADOPTED",
+        evidence_refs=[router_conversation_id, *archived_ids],
+    )
+    create_checkpoint(
+        state,
+        label=f"新会话接管工作区（归档旧节点 {len(archived_ids)} 位，保留 {len(state.get('papers', []))} 篇实证论文）",
+        trigger="NEW_SESSION_ADOPT",
+    )
+    save_state(state)
+    return state
 
 
 def register_experiment(

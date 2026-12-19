@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.1」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 70%/急停/跨阶段/单例/防失忆五道代码硬锁 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动自举。
+description: 运行「心泉科研生态系统 v12.2」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 70%/急停/跨阶段/单例/防失忆五道代码硬锁 + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 阶段隔离渲染防泄漏 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
 ---
-# 心泉科研生态系统 v12.1（Antigravity 原生 · 五阶段严格专职隔离 + 硬锁加固 + 斩杀回退版）
+# 心泉科研生态系统 v12.2（Antigravity 原生 · 五阶段严格专职隔离 + 自动清旧接管 + 斩杀回退版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -75,17 +75,21 @@ description: 运行「心泉科研生态系统 v12.1」（自包含跨会话同�
 | `models.py` | `models.py` | 15089 | `ed5ff7a68fbc` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 18352 | `b0431ae40941` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 17140 | `06f38264d669` |
-| `live_runtime.py` | `live_runtime.py` | 101845 | `9506798d16bd` |
+| `live_runtime.py` | `live_runtime.py` | 107513 | `992fb1e65079` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8020 | `9c157d486036` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 34057 | `a3d756c1cdf4` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 35359 | `c2c5e45225ae` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 26691 | `b2f976db111d` |
 | `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 16989 | `9dddcef18365` |
 
-冷启动步骤：
+冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 9 个核心文件并校验 SHA-256；
 2. 按 `references/subagent_specs.json` 调用 `define_subagent` 注册当前阶段所需角色（也可一次性注册全部 15 个角色，但运行时必须严格服从 `live_runtime.upsert_agent()` 的**单阶段专职隔离闸门**，绝不在非所属阶段调用 `invoke_subagent`！）；
-3. 若为全新项目，用 `live_runtime.create_empty_state(...)` + `create_checkpoint()` + `save_state()` + `render_dashboard()` 初始化大屏并首次以 `ArtifactMetadata(UserFacing=True, RequestFeedback=False)` 写入 `<Current Artifact Directory Path>/xinquan_research_ecosystem.html`（此后每次调用 `lr.render_dashboard(state)` 自动原样覆盖刷新）；
-4. 拉起唯一独立科研主管 `xq_chief_session`（`Model="inherit"`），按铁律 2 立刻亮灯并附 `[Chief Director Gen-1](conversation://<cid>)` 链接。
+3. **分支 A（全新项目）**：用 `live_runtime.create_empty_state(...)` + `create_checkpoint()` + `save_state()` + `render_dashboard()` 初始化大屏并首次以 `ArtifactMetadata(UserFacing=True, RequestFeedback=False)` 写入 `<Current Artifact Directory Path>/xinquan_research_ecosystem.html`；
+4. **分支 B（新会话接管已有工作区 / 从旧 v10/v11 快照恢复 — 必做，杜绝旧基线纠察员与旧侦察员残留！）**：
+   - 先调用 `st = lr.load_state()`（内置 `auto_sanitize=True` 自动清理跨阶段与 `FROZEN_KILLED` 历史节点）；
+   - 如需从历史检查点（如 `CP-022`）起步，先调用 `st, _ = lr.rollback_checkpoint(st, "CP-XXX")`（已内置自动清理旧阶段遗留节点）；
+   - **必须紧接着调用 `st = lr.adopt_workspace_in_new_session(st, router_conversation_id=<当前会话ID>, artifact_dir=<当前制品目录>, live_subagents=manage_subagents(list), unfreeze=True)`**：一次性把前序会话/云端所有不可达旧子会话无损封存入 `vault/`（100% 保留全部实证论文、严审单与尸检报告），随后 `lr.render_dashboard(st)`，确保主图 **0 旧会话幽灵节点**！
+5. 拉起本会话全新的唯一独立科研主管 `xq_chief_session`（`Model="inherit"`），按铁律 2 立刻亮灯并附 `[Chief Director Gen-1](conversation://<cid>)` 链接。
 
 ---
 

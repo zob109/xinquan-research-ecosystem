@@ -481,6 +481,63 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             restored, _ = lr.rollback_checkpoint(state, "CP-001")
             self.assertEqual(restored["project_id"], state["project_id"])
 
+    def test_legacy_v10_load_rollback_auto_sanitize_and_new_session_adoption(self) -> None:
+        """Loading or rolling back a legacy v10/v11 state MUST auto-archive old cross-stage/killed agents, never resurrecting baseline_inspector into Stage 2/3!"""
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            lr.ensure_dirs()
+            # Build a realistic legacy v10 state like CP-027 / CP-022 with Stage-1 scouts, baseline_inspector & FROZEN_KILLED nodes
+            legacy = lr.create_empty_state(project_name="旧v10快照迁移测试", router_conversation_id="old-router", artifact_dir=td)
+            legacy["version"] = "v10_sibling_pool_rotatable_chief"
+            legacy["research_stage"] = "EXP_PLAN"
+            legacy["global_frozen"] = True
+            legacy["papers"].append({"paper_id": "PAPER-01", "arxiv_id": "2607.10611", "title": "M+Adam", "acceptance_status": "ACCEPTED", "accepted_venue": "ICML 2026"})
+            legacy["agents"] = [
+                {"agent_id": "AGENT-SCOUT-A", "role_id": "literature_scout", "role_name": "专项文献调研员", "generation": 1, "conversation_id": "cid-s1", "status": "ACTIVE", "live_state": "idle", "context_pct": 31.0},
+                {"agent_id": "AGENT-INSPECTOR-S3", "role_id": "baseline_inspector", "role_name": "文献与基线纠察员", "generation": 1, "conversation_id": "cid-bi", "status": "FROZEN_KILLED", "live_state": "killed", "context_pct": 42.0},
+                {"agent_id": "AGENT-THEORY-S3", "role_id": "theory_architect", "role_name": "理论与 Idea 架构师", "generation": 1, "conversation_id": "cid-th", "status": "FROZEN_KILLED", "live_state": "killed", "context_pct": 28.0},
+                {"agent_id": "AGENT-HO-OLD", "role_id": "handoff_auditor", "role_name": "工作交接审核员", "generation": 1, "conversation_id": "cid-old-ho", "status": "ACTIVE", "live_state": "idle", "context_pct": 27.0},
+            ]
+            lr.save_state(legacy)
+
+            # 1. load_state(auto_sanitize=True) MUST immediately archive Stage 1/2 & FROZEN_KILLED legacy nodes!
+            loaded = lr.load_state()
+            self.assertEqual([a["agent_id"] for a in loaded["agents"]], ["AGENT-HO-OLD"])
+            self.assertEqual(len(loaded["archived_agents"]), 3)
+            self.assertEqual(len(loaded["papers"]), 1)
+
+            # 2. adopt_workspace_in_new_session MUST also archive dead previous-session governance agents (cid-old-ho not in new session's live_subagents)
+            adopted = lr.adopt_workspace_in_new_session(
+                loaded,
+                router_conversation_id="brand-new-router-cid",
+                artifact_dir=td,
+                live_subagents=[],
+                unfreeze=True,
+            )
+            self.assertEqual(adopted["agents"], [])
+            self.assertFalse(adopted["global_frozen"])
+            self.assertEqual(adopted["router_conversation_id"], "brand-new-router-cid")
+            self.assertEqual(len(adopted["archived_agents"]), 4)
+            self.assertEqual(len(adopted["papers"]), 1)
+
+            # 3. Rolling back to a legacy CP-022-style IDEA_DESIGN checkpoint with Stage-1 baseline_inspector MUST auto-clean Stage-1 roles!
+            cp22_snap = lr.create_empty_state(router_conversation_id="cloud-router", artifact_dir=td)
+            cp22_snap["research_stage"] = "IDEA_DESIGN"
+            cp22_snap["agents"] = [
+                {"agent_id": "AGENT-SCOUT-A", "role_id": "literature_scout", "role_name": "专项文献调研员", "generation": 1, "conversation_id": "c1", "status": "ACTIVE", "live_state": "idle"},
+                {"agent_id": "AGENT-BASE-OLD", "role_id": "baseline_inspector", "role_name": "文献与基线纠察员", "generation": 2, "conversation_id": "c2", "status": "ACTIVE", "live_state": "idle"},
+                {"agent_id": "AGENT-TH-G3", "role_id": "theory_architect", "role_name": "理论与 Idea 架构师", "generation": 3, "conversation_id": "c3", "status": "ACTIVE", "live_state": "idle"},
+            ]
+            cp22_file = lr.CHECKPOINTS_DIR / "CP-022.json"
+            cp22_file.write_text(json.dumps(cp22_snap, ensure_ascii=False), encoding="utf-8")
+            adopted["checkpoints"].append({"checkpoint_id": "CP-022", "seq": 22, "label": "legacy CP-022", "file": str(cp22_file)})
+            restored, _ = lr.rollback_checkpoint(adopted, "CP-022")
+            self.assertEqual([a["role_id"] for a in restored["agents"]], ["theory_architect"])
+
+            # 4. Dashboard JS defense-in-depth stage filter present
+            html = pathlib.Path(lr.render_dashboard(restored)).read_text(encoding="utf-8")
+            self.assertIn("STAGE_ALLOWED_UI", html)
+
     def test_skill_md_sha256_manifest_parity(self) -> None:
         """Ensure all 9 core files match exact byte sizes and SHA-256 prefixes declared in SKILL.md."""
         skill_md = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
