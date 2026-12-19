@@ -32,6 +32,20 @@ DELIVERABLES_DIR = RUNTIME_DIR / "deliverables"
 WORKSPACE_MIRROR_HTML = BASE_DIR / "web" / "index.html"
 
 
+def set_base_dir(base_dir: Path | str) -> Path:
+    """动态切换运行时根目录（多工作区运行或单元测试隔离使用，绝不污染其他目录）。"""
+    global BASE_DIR, RUNTIME_DIR, STATE_FILE, CHECKPOINTS_DIR, PAPER_VAULT_DIR, VAULT_DIR, DELIVERABLES_DIR, WORKSPACE_MIRROR_HTML
+    BASE_DIR = Path(base_dir).resolve()
+    RUNTIME_DIR = BASE_DIR / "runtime_state"
+    STATE_FILE = RUNTIME_DIR / "state.json"
+    CHECKPOINTS_DIR = RUNTIME_DIR / "checkpoints"
+    PAPER_VAULT_DIR = RUNTIME_DIR / "paper_vault"
+    VAULT_DIR = RUNTIME_DIR / "vault"
+    DELIVERABLES_DIR = RUNTIME_DIR / "deliverables"
+    WORKSPACE_MIRROR_HTML = BASE_DIR / "web" / "index.html"
+    return BASE_DIR
+
+
 def resolve_artifact_html_path(
     state: Optional[dict[str, Any]] = None,
     artifact_html_path: Optional[Path | str] = None,
@@ -60,85 +74,181 @@ def resolve_artifact_html_path(
 DEFAULT_ARTIFACT_HTML = resolve_artifact_html_path()
 
 STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"]
+STAGE_INDEX = {
+    "IDLE": 0,
+    "SURVEY": 1,
+    "IDEA_DESIGN": 2,
+    "EXP_PLAN": 3,
+    "EXP_EXECUTION": 4,
+    "VERIFY_CONCLUDE": 5,
+}
 PRE_EXECUTION_STAGES = {"IDLE", "SURVEY", "IDEA_DESIGN", "EXP_PLAN"}
-EXECUTION_ONLY_ROLES = {
-    "research_engineer",
-    "experiment_operator",
-    "code_auditor",
-    "experiment_auditor",
-    "result_verifier",
+
+# 跨阶段全局治理角色（仅指挥、交接审核、档案沉淀；绝不越权承担具体阶段的科研执行任务）
+GOVERNANCE_ROLES = {"chief_director", "handoff_auditor", "archivist_scribe"}
+
+# 五阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
+STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
+    "IDLE": (),
+    "SURVEY": ("literature_scout", "survey_synthesizer", "baseline_inspector"),
+    "IDEA_DESIGN": ("theory_architect", "idea_redteam_reviewer"),
+    "EXP_PLAN": ("experiment_designer", "plan_fairness_auditor"),
+    "EXP_EXECUTION": ("research_engineer", "code_auditor", "experiment_auditor"),
+    "VERIFY_CONCLUDE": ("result_verifier", "paper_writer"),
+}
+
+STAGE_ALLOWED_ROLES: dict[str, set[str]] = {
+    st: (set(roles) | GOVERNANCE_ROLES) for st, roles in STAGE_DEDICATED_ROLES.items()
+}
+
+EXECUTION_ONLY_ROLES = set(STAGE_DEDICATED_ROLES["EXP_EXECUTION"]) | {"experiment_operator"}
+
+ROLE_OWNER_STAGE: dict[str, str] = {
+    **{r: "ALL_STAGES" for r in GOVERNANCE_ROLES},
+    **{r: st for st, roles in STAGE_DEDICATED_ROLES.items() for r in roles},
 }
 
 ROLE_META = {
+    # ── 跨阶段全局治理（ALL_STAGES，3 角色）──
     "chief_director": {
         "role_name": "科研主管",
         "subagent_type": "xq_chief_session",
+        "owner_stage": "ALL_STAGES",
+        "stage_label": "全阶段主控",
         "tag": "唯一独立主管 · 可70%真换代",
         "effort": "xhigh",
-        "mission": "同级平铺架构下的唯一独立科研主管子会话：专注科研决策、五阶段门控与下属调度指令起草；满 70% 时经 10 闸 6 红线严审移交 Gen-(N+1) 并封存入沉淀库，回收旧代绝不误杀在岗科研下属。",
-    },
-    "theory_architect": {
-        "role_name": "文献与理论架构师",
-        "subagent_type": "xq_theory_architect",
-        "tag": "理论综述 · high",
-        "effort": "high",
-        "mission": "整合多名专项文献调研员与基线纠察员落盘的真实论文证据，提炼横向量化对比、科学空白与可证伪研究 Idea。",
-    },
-    "literature_scout": {
-        "role_name": "专项文献调研员",
-        "subagent_type": "xq_literature_scout",
-        "tag": "前沿检索 · high",
-        "effort": "high",
-        "mission": "按细分赛道独立运行的真实后台会话：实时检索 2025-2026 arXiv 最新论文并核验原文，萃取精确模型规模、精度差距与实测硬件加速比。",
-    },
-    "baseline_inspector": {
-        "role_name": "基线纠察员",
-        "subagent_type": "xq_baseline_inspector",
-        "tag": "原文验真防幻觉 · high",
-        "effort": "high",
-        "mission": "反幻觉与反敷衍一票否决守门人：强制将目标论文 PDF/原文拉取落盘至 paper_vault/ 并校验 64 位 SHA-256，严厉拦截过旧或无出处基线。",
-    },
-    "research_engineer": {
-        "role_name": "算法实现工程师",
-        "subagent_type": "xq_research_engineer",
-        "tag": "实验实现 · high",
-        "effort": "high",
-        "mission": "仅在用户批准进入阶段 4 后按实验组动态拉起：编写实验代码与 2 步健康探针，逐条闭环代码审核否决项。",
-    },
-    "code_auditor": {
-        "role_name": "代码审核员",
-        "subagent_type": "xq_code_auditor",
-        "tag": "实验专属代码闸 · high",
-        "effort": "high",
-        "mission": "阶段 4+ 随每组实验动态拉起（1 组实验配 1 名专属）：逐行核查算法代码、数值精度与数据零泄漏，拥有一票否决权。",
-    },
-    "experiment_auditor": {
-        "role_name": "实验审核员",
-        "subagent_type": "xq_experiment_auditor",
-        "tag": "实验专属公平闸 · high",
-        "effort": "high",
-        "mission": "阶段 4+ 随每组实验动态拉起（1 组实验配 1 名专属）：专门审核实验目的、单变量控制与评测公平性，拥有一票否决权。",
-    },
-    "result_verifier": {
-        "role_name": "统计与结果验真员",
-        "subagent_type": "xq_result_verifier",
-        "tag": "统计验真 · high",
-        "effort": "high",
-        "mission": "阶段 4+ 按实验组动态拉起：独立重算原始日志多 seed 均值/方差与显著性检验，拦截假阳性。",
+        "mission": "同级平铺架构下的唯一独立科研主管子会话：专注科研战略决策、五阶段门控、失败斩杀回退决策与下属调度令起草；满 70% 经 10 闸 6 红线换代 Gen-(N+1)，回收旧代绝不误杀在岗科研下属。",
     },
     "handoff_auditor": {
         "role_name": "工作交接审核员",
         "subagent_type": "xq_handoff_auditor",
+        "owner_stage": "ALL_STAGES",
+        "stage_label": "全阶段治理",
         "tag": "70% 10闸守门 · high",
         "effort": "high",
         "mission": "任意真实会话上下文触达 70% 时按 10 闸 6 红线极严打分审查交接文档与人生总结（严禁自审），不达标坚决打回重写。",
     },
     "archivist_scribe": {
-        "role_name": "学术档案与论文编纂员",
+        "role_name": "学术档案与沉淀编纂员",
         "subagent_type": "xq_archivist_scribe",
-        "tag": "沉淀归档 · high",
+        "owner_stage": "ALL_STAGES",
+        "stage_label": "全阶段治理",
+        "tag": "沉淀与斩杀档案 · high",
         "effort": "high",
-        "mission": "封存退役智能体真实对话摘录、人生轨迹与人生总结入沉淀库，确保全链路可审查可复盘。",
+        "mission": "封存退役智能体人生轨迹与人生总结入沉淀库，并在实验触发 Kill Gate 斩杀 Idea 回退阶段时编纂不可篡改的《斩杀尸检报告》防止失忆重踩旧坑。",
+    },
+    # ── 阶段 1 · SURVEY（文献与基线调研，3 专职角色）──
+    "literature_scout": {
+        "role_name": "专项文献调研员",
+        "subagent_type": "xq_literature_scout",
+        "owner_stage": "SURVEY",
+        "stage_label": "阶段1专属",
+        "tag": "前沿检索 · high",
+        "effort": "high",
+        "mission": "仅限阶段 1 (SURVEY)：按细分赛道实时检索最新 arXiv 与顶会论文、拉取原文 PDF 并核验同行评审接收状态，萃取精确模型规模、精度差距与实测硬件加速比。",
+    },
+    "survey_synthesizer": {
+        "role_name": "前沿综述综合员",
+        "subagent_type": "xq_survey_synthesizer",
+        "owner_stage": "SURVEY",
+        "stage_label": "阶段1专属",
+        "tag": "量化综述 · high",
+        "effort": "high",
+        "mission": "仅限阶段 1 (SURVEY)：整合多名专项文献调研员与文献基线纠察员落盘的实证文件，输出区分已接收/预印本的横向量化对比、技术谱系与科学空白（绝不越界写阶段 2 Idea 或阶段 3 实验方案）。",
+    },
+    "baseline_inspector": {
+        "role_name": "文献与基线纠察员",
+        "subagent_type": "xq_baseline_inspector",
+        "owner_stage": "SURVEY",
+        "stage_label": "阶段1专属",
+        "tag": "原文验真防幻觉 · high",
+        "effort": "high",
+        "mission": "仅限阶段 1 (SURVEY)：反幻觉与接收状态一票否决守门人，强制拉取论文 PDF 落盘校验 64 位 SHA-256 与两阶段同行评审接收状态，拦截过旧基线与预印本混充。",
+    },
+    # ── 阶段 2 · IDEA_DESIGN（Idea 与理论假设，2 专职角色）──
+    "theory_architect": {
+        "role_name": "理论与 Idea 架构师",
+        "subagent_type": "xq_theory_architect",
+        "owner_stage": "IDEA_DESIGN",
+        "stage_label": "阶段2专属",
+        "tag": "理论创新与证明 · high",
+        "effort": "high",
+        "mission": "仅限阶段 2 (IDEA_DESIGN)：基于冻结已接收白名单与既有斩杀尸检避坑清单，提出原创可证伪 Idea、严谨数学定理证明、硬件可行性界与硬证伪 Kill Criteria（绝不兼职阶段 1 综述或阶段 3 实验方案）。",
+    },
+    "idea_redteam_reviewer": {
+        "role_name": "Idea 理论红队审稿人",
+        "subagent_type": "xq_idea_redteam_reviewer",
+        "owner_stage": "IDEA_DESIGN",
+        "stage_label": "阶段2专属",
+        "tag": "理论反例与防撞车 · high",
+        "effort": "high",
+        "mission": "仅限阶段 2 (IDEA_DESIGN)：以顶会审稿人零信任标准对候选 Idea 执行独立 Python 数值反例攻防、数学边界验算、顶会撞车查重与 Kill Gate 严苛度审查，持有 VETO_BLOCKER 一票否决权。",
+    },
+    # ── 阶段 3 · EXP_PLAN（实验方案与公平性预审，2 专职角色）──
+    "experiment_designer": {
+        "role_name": "实验方案设计师",
+        "subagent_type": "xq_experiment_designer",
+        "owner_stage": "EXP_PLAN",
+        "stage_label": "阶段3专属",
+        "tag": "算力排期与实验矩阵 · high",
+        "effort": "high",
+        "mission": "仅限阶段 3 (EXP_PLAN)：锚定本地实测真实硬件家底（ISA/VRAM/带宽/磁盘/预算），设计分层实验矩阵、快验里程碑（如 M0.5 Fast-Track）、单变量对照与多 seed 统计功效协议（严禁输出阶段 4 可运行源码）。",
+    },
+    "plan_fairness_auditor": {
+        "role_name": "实验方案公平性预审官",
+        "subagent_type": "xq_plan_fairness_auditor",
+        "owner_stage": "EXP_PLAN",
+        "stage_label": "阶段3专属",
+        "tag": "方案公平与算力复算 · high",
+        "effort": "high",
+        "mission": "仅限阶段 3 (EXP_PLAN)：零信任独立编写只读 Python 脚本复算 VRAM/FLOPs/MFU/卡时/磁盘/Roofline 与统计功效，严查稻草人基线、隐性偏袒与阶段 3 零源码边界，持有 VETO_BLOCKER 一票否决权。",
+    },
+    # ── 阶段 4 · EXP_EXECUTION（实验子网代码严审与执行，3 专职角色，强制绑定 experiment_id）──
+    "research_engineer": {
+        "role_name": "算法实现工程师",
+        "subagent_type": "xq_research_engineer",
+        "owner_stage": "EXP_EXECUTION",
+        "stage_label": "阶段4专属",
+        "tag": "实验实现与探针 · high",
+        "effort": "high",
+        "mission": "仅限阶段 4 (EXP_EXECUTION) 按实验组动态拉起：实现受控算法代码、2 步健康探针与真机实验执行，逐条闭环代码审核与执行公平审核否决项。",
+    },
+    "code_auditor": {
+        "role_name": "代码审核员",
+        "subagent_type": "xq_code_auditor",
+        "owner_stage": "EXP_EXECUTION",
+        "stage_label": "阶段4专属",
+        "tag": "实验专属代码闸 · high",
+        "effort": "high",
+        "mission": "仅限阶段 4 (EXP_EXECUTION) 随每组实验 1 对 1 动态拉起：逐行核查算法代码、数值精度、缩放地板与数据零泄漏，拥有一票否决权。",
+    },
+    "experiment_auditor": {
+        "role_name": "执行公平审核员",
+        "subagent_type": "xq_experiment_auditor",
+        "owner_stage": "EXP_EXECUTION",
+        "stage_label": "阶段4专属",
+        "tag": "实验专属执行闸 · high",
+        "effort": "high",
+        "mission": "仅限阶段 4 (EXP_EXECUTION) 随每组实验 1 对 1 动态拉起：审核实际运行配置 diff、单变量控制、评测公平性并实时监测 Kill Criteria（一旦触发立即呈报斩杀回退），拥有一票否决权。",
+    },
+    # ── 阶段 5 · VERIFY_CONCLUDE（统计验真、消融与结题，2 专职角色）──
+    "result_verifier": {
+        "role_name": "统计与结果验真员",
+        "subagent_type": "xq_result_verifier",
+        "owner_stage": "VERIFY_CONCLUDE",
+        "stage_label": "阶段5专属",
+        "tag": "原始日志统计验真 · high",
+        "effort": "high",
+        "mission": "仅限阶段 5 (VERIFY_CONCLUDE)：从原始逐条 JSONL/训练日志独立重算多 seed 均值/方差/置信区间与显著性检验，终判是否触发 Kill Criteria 并拦截假阳性，拥有一票否决权。",
+    },
+    "paper_writer": {
+        "role_name": "顶会论文与实验报告编纂员",
+        "subagent_type": "xq_paper_writer",
+        "owner_stage": "VERIFY_CONCLUDE",
+        "stage_label": "阶段5专属",
+        "tag": "论文与结题编纂 · high",
+        "effort": "high",
+        "mission": "仅限阶段 5 (VERIFY_CONCLUDE)：严格基于统计与结果验真员 PASS 的原始数据与已接收文献白名单撰写顶会级论文/实验结题报告，严禁夸大与无出处数字。",
     },
 }
 
@@ -273,12 +383,13 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v10_sibling_pool_rotatable_chief",
+        "version": "v12_strict_stage_isolated_with_rewind",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
         "default_model": default_model,
         "research_stage": "IDLE",
+        "research_iteration": 1,
         "global_frozen": False,
         "freeze_reason": "",
         "stage_gate": None,
@@ -295,6 +406,8 @@ def create_empty_state(
         "audits": [],
         "handoffs": [],
         "archived_agents": [],
+        "killed_ideas": [],
+        "stage_rewinds": [],
         "chief_chat": [],
         "logs": [],
         "checkpoints": [],
@@ -306,7 +419,11 @@ def create_empty_state(
 def load_state() -> dict[str, Any]:
     ensure_dirs()
     if STATE_FILE.is_file():
-        return json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        st.setdefault("research_iteration", 1)
+        st.setdefault("killed_ideas", [])
+        st.setdefault("stage_rewinds", [])
+        return st
     st = create_empty_state()
     save_state(st)
     return st
@@ -371,6 +488,8 @@ def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SN
             "audits": len(state["audits"]),
             "handoffs": len(state["handoffs"]),
             "archived": len(state["archived_agents"]),
+            "killed_ideas": len(state.get("killed_ideas", [])),
+            "stage_rewinds": len(state.get("stage_rewinds", [])),
             "chat_turns": len(state["chief_chat"]),
         },
     }
@@ -413,6 +532,284 @@ def rollback_checkpoint(state: dict[str, Any], checkpoint_id: str) -> tuple[dict
     return restored, cids_to_kill
 
 
+def _archive_agent_to_vault(
+    state: dict[str, Any],
+    ag: dict[str, Any],
+    *,
+    reason: str,
+    handoff_id: str,
+    successor_id: str = "",
+) -> str:
+    """内部辅助：将指定退役/阶段切换智能体无损封存入沉淀库并返回其旧 conversation_id。"""
+    ensure_dirs()
+    archived = copy.deepcopy(ag)
+    archived["status"] = "ARCHIVED"
+    archived["live_state"] = "archived"
+    archived["archived_at"] = now_ts()
+    archived["successor_id"] = successor_id
+    archived["handoff_id"] = handoff_id
+    archived.setdefault(
+        "life_summary",
+        {
+            "core_contributions": [reason],
+            "defects_intercepted": [],
+            "mistakes_and_reflections": [f"阶段切换/回退自动归档：{reason}"],
+            "advice_to_successor": ["严格遵守当前阶段专职角色边界，绝不跨阶段混用；启动前先核阅沉淀库与已斩杀 Idea 尸检报告。"],
+            "final_context_pct": float(ag.get("context_pct", 0.0)),
+            "total_tasks_handled": len(ag.get("io_records", [])),
+            "total_audits_or_vetoes": 0,
+        },
+    )
+    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ag['agent_id']}_gen{ag.get('generation', 1)}_{handoff_id}")
+    vf = VAULT_DIR / f"{safe_tag}.json"
+    vf.write_text(json.dumps(archived, ensure_ascii=False, indent=2), encoding="utf-8")
+    archived["vault_file"] = str(vf)
+    state.setdefault("archived_agents", []).insert(0, archived)
+    return str(ag.get("conversation_id") or "")
+
+
+def advance_stage(
+    state: dict[str, Any],
+    next_stage: str,
+    *,
+    approved_by: str = "最高权限用户（你）",
+    summary: str = "",
+    archive_previous_stage_agents: bool = True,
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    严格按序推进科研阶段（IDLE→SURVEY→IDEA_DESIGN→EXP_PLAN→EXP_EXECUTION→VERIFY_CONCLUDE）：
+    1. 禁止跳级跨阶段；
+    2. 自动将上一阶段已完结的专职子会话无损封存入沉淀库，并返回待守护层 manage_subagents(kill) 回收的旧会话列表
+       （100% 保护唯一科研主管与全局治理角色存活！），从代码层杜绝跨阶段角色混用；
+    3. 自动落盘检查点快照。
+    """
+    curr_stage = state.get("research_stage", "IDLE")
+    if next_stage not in STAGE_ORDER:
+        raise ValueError(f"INVALID_NEXT_STAGE: {next_stage} 不在合法五阶段 {STAGE_ORDER} 中")
+    curr_idx = STAGE_INDEX.get(curr_stage, 0)
+    next_idx = STAGE_INDEX[next_stage]
+    if next_idx != curr_idx + 1:
+        raise RuntimeError(
+            f"STAGE_ORDER_VIOLATION: 当前处于 {curr_stage} (idx={curr_idx})，仅允许顺序推进至下一阶段，严禁跳级进入 {next_stage}！"
+        )
+
+    protected_cids = {
+        str(state.get("router_conversation_id") or ""),
+        str(state.get("active_chief_conversation_id") or ""),
+    }
+    cids_to_kill: list[str] = []
+    archived_ids: list[str] = []
+    if archive_previous_stage_agents:
+        kept_agents: list[dict[str, Any]] = []
+        for ag in state.get("agents", []):
+            rid = ag.get("role_id", "")
+            owner = ROLE_OWNER_STAGE.get(rid, "ALL_STAGES")
+            if rid in GOVERNANCE_ROLES or owner == "ALL_STAGES" or owner == next_stage:
+                kept_agents.append(ag)
+                continue
+            cid = _archive_agent_to_vault(
+                state,
+                ag,
+                reason=f"阶段 {curr_stage} 已获批推进至 {next_stage}，原阶段专职角色自动退场封存",
+                handoff_id=f"STAGE-ADV-{curr_stage}-TO-{next_stage}",
+            )
+            archived_ids.append(ag["agent_id"])
+            if cid and cid not in protected_cids:
+                cids_to_kill.append(cid)
+        state["agents"] = kept_agents
+
+    state["research_stage"] = next_stage
+    state["stage_gate"] = {
+        "stage": next_stage,
+        "next_stage": STAGE_ORDER[next_idx] if next_idx < len(STAGE_ORDER) else None,
+        "status": "IN_PROGRESS",
+        "title": f"阶段 {next_idx} ({next_stage}) 已获批启动（第 {state.get('research_iteration', 1)} 轮迭代）",
+        "summary": summary or f"已由 {approved_by} 批准从 {curr_stage} 推进至 {next_stage}；本阶段仅允许拉起专职角色 {list(STAGE_DEDICATED_ROLES[next_stage])}。",
+        "requested_at": now_ts(),
+        "requested_by": approved_by,
+    }
+    append_log(
+        state,
+        category="STAGE_GATE",
+        severity="MAJOR",
+        actor_label=approved_by,
+        target_label=f"{curr_stage} → {next_stage}",
+        action="STAGE_ADVANCED_STRICT_ISOLATED",
+        detail=(
+            f"正式从 {curr_stage} 推进至 {next_stage}；自动封存上一阶段专职节点 {len(archived_ids)} 位"
+            f"（待回收会话 {len(cids_to_kill)} 个），现仅开放本阶段专职角色：{', '.join(STAGE_DEDICATED_ROLES[next_stage])}。"
+        ),
+        verdict="APPROVED",
+        evidence_refs=[curr_stage, next_stage, *archived_ids],
+    )
+    create_checkpoint(state, label=f"阶段推进：{curr_stage} → {next_stage}（封存旧阶段专职 {len(archived_ids)} 位）", trigger="STAGE_ADVANCE")
+    save_state(state)
+    return state, sorted(set(cids_to_kill))
+
+
+def rewind_stage(
+    state: dict[str, Any],
+    target_stage: str,
+    *,
+    reason: str,
+    triggered_by: str = "唯一科研主管 + 最高权限用户",
+    killed_idea: Optional[dict[str, Any]] = None,
+    archive_rewound_agents: bool = True,
+    unfreeze: bool = False,
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    非破坏性「失败斩杀与科学阶段回退」（Idea Kill & Stage Rewind）：
+    当阶段 3 预审/阶段 4 实验/阶段 5 验真触发 Kill Criteria 证实 Idea 不可行或效果太差时，
+    绝不丢失任何已拉取论文、失败实验证据与审计教训，而是：
+    1. 若传入 killed_idea，永久生成并落盘《斩杀尸检报告》（runtime_state/vault/POSTMORTEM_*.json + state['killed_ideas']），
+       强制供回退后新一轮的理论架构师/实验设计师作为避坑铁律，彻底杜绝「失忆重踩旧坑」；
+    2. 将处于回退目标阶段及之后阶段的专职子会话自动无损封存入沉淀库并返回 cids_to_kill（供守护层 manage_subagents(kill) 回收），
+       同时 100% 保护唯一科研主管（chief_director）与治理角色存活主持转向；
+    3. 若回退至 EXP_EXECUTION 之前，将相关进行中实验标记为 KILLED_BY_REWIND（保留历史记录而非抹除）；
+    4. 切换 research_stage = target_stage、递增 research_iteration、记录 stage_rewinds 与检查点 CP-XXX。
+    """
+    ensure_dirs()
+    curr_stage = state.get("research_stage", "IDLE")
+    if target_stage not in STAGE_ORDER:
+        raise ValueError(f"INVALID_REWIND_TARGET: {target_stage} 必须是 {STAGE_ORDER} 之一")
+    curr_idx = STAGE_INDEX.get(curr_stage, 0)
+    target_idx = STAGE_INDEX[target_stage]
+    if target_idx >= curr_idx:
+        raise RuntimeError(
+            f"INVALID_REWIND_DIRECTION: 当前处于 {curr_stage} (idx={curr_idx})，阶段回退目标 {target_stage} (idx={target_idx}) 必须严格早于当前阶段！"
+        )
+    if not (reason or "").strip():
+        raise ValueError("REWIND_REASON_REQUIRED: 阶段回退必须提供明确的实证失败/斩杀原因！")
+
+    rewind_id = mk_id("REWIND")
+    kill_id: Optional[str] = None
+    postmortem_file_str = ""
+
+    # 1. 若因实验效果太差斩杀 Idea，生成并永久落盘《斩杀尸检报告》
+    if killed_idea:
+        kill_id = str(killed_idea.get("kill_id") or mk_id("KILL"))
+        idea_id = str(killed_idea.get("idea_id") or "IDEA-UNKNOWN")
+        codename = str(killed_idea.get("codename") or idea_id)
+        pm = {
+            "kill_id": kill_id,
+            "rewind_id": rewind_id,
+            "idea_id": idea_id,
+            "codename": codename,
+            "killed_from_stage": curr_stage,
+            "rewound_to_stage": target_stage,
+            "triggered_kill_criteria": list(killed_idea.get("triggered_kill_criteria") or []),
+            "empirical_metrics_summary": str(killed_idea.get("empirical_metrics_summary") or reason),
+            "root_cause_analysis": str(killed_idea.get("root_cause_analysis") or reason),
+            "do_not_repeat_lessons": list(killed_idea.get("do_not_repeat_lessons") or [reason]),
+            "reusable_assets": list(killed_idea.get("reusable_assets") or []),
+            "evidence_refs": list(killed_idea.get("evidence_refs") or []),
+            "authorized_by": triggered_by,
+            "killed_at": now_ts(),
+        }
+        safe_pm_name = re.sub(r"[^A-Za-z0-9_-]", "_", f"POSTMORTEM_{idea_id}_{kill_id}")
+        pm_file = VAULT_DIR / f"{safe_pm_name}.json"
+        pm["vault_file"] = str(pm_file)
+        pm_file.write_text(json.dumps(pm, ensure_ascii=False, indent=2), encoding="utf-8")
+        postmortem_file_str = str(pm_file)
+        state.setdefault("killed_ideas", []).insert(0, pm)
+
+    # 2. 若回退至阶段 4 之前，将进行中实验标记为 KILLED_BY_REWIND（保留历史供复盘）
+    if target_idx < STAGE_INDEX["EXP_EXECUTION"]:
+        for exp in state.get("experiments", []):
+            if exp.get("status") not in ("KILLED_BY_REWIND", "TERMINATED", "ARCHIVED"):
+                exp["status"] = "KILLED_BY_REWIND"
+                exp["killed_by_rewind_id"] = rewind_id
+                exp["kill_reason"] = reason
+
+    # 3. 封存并准备回收所有归属阶段 >= target_idx 的非治理专职子会话（保护科研主管存活！）
+    protected_cids = {
+        str(state.get("router_conversation_id") or ""),
+        str(state.get("active_chief_conversation_id") or ""),
+    }
+    cids_to_kill: list[str] = []
+    archived_ids: list[str] = []
+    if archive_rewound_agents:
+        kept_agents: list[dict[str, Any]] = []
+        for ag in state.get("agents", []):
+            rid = ag.get("role_id", "")
+            owner = ROLE_OWNER_STAGE.get(rid, "ALL_STAGES")
+            owner_idx = STAGE_INDEX.get(owner, 0)
+            if rid in GOVERNANCE_ROLES or owner == "ALL_STAGES" or owner_idx < target_idx:
+                kept_agents.append(ag)
+                continue
+            cid = _archive_agent_to_vault(
+                state,
+                ag,
+                reason=f"触发科学阶段回退 {curr_stage} → {target_stage}（{rewind_id}）：{reason}",
+                handoff_id=rewind_id,
+            )
+            archived_ids.append(ag["agent_id"])
+            if cid and cid not in protected_cids:
+                cids_to_kill.append(cid)
+        state["agents"] = kept_agents
+
+    # 4. 切换回目标阶段并递增科研迭代轮次
+    state["research_stage"] = target_stage
+    state["research_iteration"] = int(state.get("research_iteration", 1)) + 1
+    if unfreeze:
+        state["global_frozen"] = False
+        state["freeze_reason"] = ""
+
+    next_idx = target_idx
+    state["stage_gate"] = {
+        "stage": target_stage,
+        "next_stage": STAGE_ORDER[next_idx] if next_idx < len(STAGE_ORDER) else None,
+        "status": "REWIND_PIVOT_ACTIVE",
+        "title": f"已科学回退至阶段 {target_idx} ({target_stage}) · 第 {state['research_iteration']} 轮转向迭代（{rewind_id}）",
+        "summary": (
+            f"因「{reason}」从 {curr_stage} 回退至 {target_stage}"
+            + (f"，已永久归档斩杀尸检 {kill_id}（{killed_idea.get('codename', '')}）" if killed_idea else "")
+            + f"；全部 {len(state.get('papers', []))} 篇论文实证与历史审计 100% 保留，现开放本阶段专职角色：{', '.join(STAGE_DEDICATED_ROLES[target_stage])}。"
+        ),
+        "requested_at": now_ts(),
+        "requested_by": triggered_by,
+    }
+
+    append_log(
+        state,
+        category="IDEA_KILL" if killed_idea else "STAGE_REWIND",
+        severity="BLOCKER" if killed_idea else "MAJOR",
+        actor_label=triggered_by,
+        target_label=f"{curr_stage} ↩ {target_stage} ({rewind_id})",
+        action="IDEA_KILLED_AND_STAGE_REWOUND" if killed_idea else "STAGE_REWOUND",
+        detail=(
+            f"触发知识保留型科学回退 {curr_stage} → {target_stage}（迭代轮次 #{state['research_iteration']}）：{reason}。"
+            f"封存回收后续阶段专职节点 {len(archived_ids)} 位（待 kill {len(cids_to_kill)} 个）；"
+            + (f"已沉淀斩杀尸检 {kill_id} -> {postmortem_file_str}。" if kill_id else "无 Idea 斩杀，仅重构当前目标阶段。")
+        ),
+        verdict="KILLED_REWOUND" if killed_idea else "REWOUND",
+        evidence_refs=[x for x in [rewind_id, kill_id or "", postmortem_file_str, *archived_ids] if x],
+    )
+
+    cp = create_checkpoint(
+        state,
+        label=f"科学阶段回退 ({rewind_id})：{curr_stage} ↩ {target_stage}" + (f" [斩杀 {killed_idea.get('idea_id', '')}]" if killed_idea else ""),
+        trigger="IDEA_KILL_REWIND" if killed_idea else "STAGE_REWIND",
+    )
+
+    rewind_rec = {
+        "rewind_id": rewind_id,
+        "from_stage": curr_stage,
+        "to_stage": target_stage,
+        "iteration_after": state["research_iteration"],
+        "reason": reason,
+        "triggered_by": triggered_by,
+        "kill_id": kill_id,
+        "archived_agent_ids": archived_ids,
+        "killed_conversation_ids": sorted(set(cids_to_kill)),
+        "checkpoint_id": cp["checkpoint_id"],
+        "timestamp": now_ts(),
+    }
+    state.setdefault("stage_rewinds", []).insert(0, rewind_rec)
+    save_state(state)
+    return state, sorted(set(cids_to_kill))
+
+
 def upsert_agent(
     state: dict[str, Any],
     *,
@@ -427,15 +824,32 @@ def upsert_agent(
     model: str = "",
     spawned_by: str = "唯一科研主管",
     context_limit_tokens: int = 128000,
+    allow_legacy_update: bool = False,
 ) -> dict[str, Any]:
+    if role_id not in ROLE_META:
+        raise ValueError(f"UNKNOWN_ROLE_ID: 未知角色 {role_id!r}，合法角色为 {sorted(ROLE_META.keys())}")
+
     stage = state.get("research_stage", "IDLE")
-    if stage in PRE_EXECUTION_STAGES and role_id in EXECUTION_ONLY_ROLES:
+    meta = ROLE_META[role_id]
+    existing = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
+
+    # 严格五阶段专职角色隔离闸门：每个阶段只能创建并启用归属本阶段的专属角色 + 跨阶段治理角色！
+    allowed = STAGE_ALLOWED_ROLES.get(stage, GOVERNANCE_ROLES)
+    if role_id not in allowed and not (existing is not None and allow_legacy_update):
+        owner = ROLE_OWNER_STAGE.get(role_id, "UNKNOWN")
+        if stage in PRE_EXECUTION_STAGES and role_id in EXECUTION_ONLY_ROLES:
+            raise RuntimeError(
+                f"STAGE_GATE_BLOCKED: 当前处于阶段 {stage}，未获最高权限用户批准进入阶段 4 (EXP_EXECUTION) 前严禁创建 {role_id} ({meta['role_name']})！"
+            )
         raise RuntimeError(
-            f"STAGE_GATE_BLOCKED: 当前处于阶段 {stage}，未获最高权限用户批准前严禁创建 {role_id}！"
+            f"STAGE_ROLE_ISOLATION_VIOLATION: 当前处于阶段 {stage}，角色 {role_id} ({meta['role_name']}) 专属于阶段 {owner}，严禁跨阶段混用！当前阶段合法专职角色为：{list(STAGE_DEDICATED_ROLES.get(stage, ()))}"
         )
 
-    meta = ROLE_META.get(role_id, ROLE_META["literature_scout"])
-    existing = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
+    if stage == "EXP_EXECUTION" and role_id in STAGE_DEDICATED_ROLES["EXP_EXECUTION"] and not (experiment_id or (existing and existing.get("experiment_id"))):
+        raise ValueError(
+            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组实验配 1 套专属子网）！"
+        )
+
     harvest = harvest_transcript(transcript_uri, context_limit_tokens) if transcript_uri else None
 
     if existing:
@@ -459,6 +873,7 @@ def upsert_agent(
         "role_id": role_id,
         "role_name": meta["role_name"],
         "subagent_type": meta["subagent_type"],
+        "owner_stage": meta["owner_stage"],
         "generation": generation,
         "scope_tag": scope_tag,
         "experiment_id": experiment_id,
@@ -483,7 +898,7 @@ def upsert_agent(
             {
                 "timestamp": now_ts(),
                 "phase": "SESSION_SPAWNED",
-                "summary": f"真实 Antigravity 会话上线（{meta['subagent_type']}）",
+                "summary": f"真实 Antigravity 会话上线（{meta['subagent_type']} · {meta['stage_label']}）",
                 "detail": f"由 {spawned_by} 通过原生 invoke_subagent 启动真实后台会话，conversationId={conversation_id or 'MAIN_SESSION'}。",
                 "context_pct": harvest["context_pct"] if (harvest and harvest["found"]) else 0.9,
             }

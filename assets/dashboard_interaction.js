@@ -118,7 +118,7 @@
         ["papers", "📚 论文实证库", `${(STATE.papers || []).length}篇`],
         ["audits", "🛡 严审台账", `${(STATE.audits || []).length}`],
         ["handoffs", "🔄 70%交接监管", `${(STATE.handoffs || []).length}`],
-        ["vault", "🏛 沉淀库", `${(STATE.archived_agents || []).length}`],
+        ["vault", "🏛 沉淀库", (STATE.killed_ideas || []).length ? `${(STATE.archived_agents || []).length}位·${(STATE.killed_ideas || []).length}斩` : `${(STATE.archived_agents || []).length}`],
         ["logs", "📜 清晰日志", `${(STATE.logs || []).length}`]
       ];
       const body = ui.tab === "stage" ? renderStageTab() : ui.tab === "papers" ? renderPapersTab() : ui.tab === "audits" ? renderAuditsTab() : ui.tab === "handoffs" ? renderHandoffsTab() : ui.tab === "vault" ? renderVaultTab() : renderLogsTab();

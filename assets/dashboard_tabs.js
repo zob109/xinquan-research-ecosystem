@@ -1,20 +1,29 @@
     function renderStageTab() {
       const currStage = STATE.research_stage || "IDLE";
       const currIdx = STAGE_META[currStage]?.idx || 0;
+      const iterNo = STATE.research_iteration || 1;
+      const killedCnt = (STATE.killed_ideas || []).length;
+      const rewindCnt = (STATE.stage_rewinds || []).length;
       const quickCmds = currStage === "SURVEY"
         ? [
             "再派一个专项文献调研员专门深挖 MoE 低比特路由与训推对齐",
             "批准进入阶段 2（Idea 与理论假设）",
-            "把某篇论文的实测对比表展开讲清楚",
-            "演练 70% 上下文换代：让工作交接审核员按 10 闸 6 红线严审",
-            "撤回上一条命令并回溯状态"
+            "查岗：同步全部在岗子会话实况并刷新大屏",
+            "演练 70% 上下文换代：让工作交接审核员按 10 闸 6 红线严审"
           ]
-        : [
-            "去帮我查查现在 LLM 低比特训练的最新研究进展与实测效果",
-            "再派一个专项文献调研员深挖特定方向",
-            "批准进入下一阶段",
-            "全局急停并终止全部后台 Subagent"
-          ];
+        : currStage === "EXP_EXECUTION" || currStage === "VERIFY_CONCLUDE"
+          ? [
+              "实验效果触发 Kill 线：斩杀当前 Idea 并科学回退至阶段 2（保留全部论文与尸检教训）",
+              "仅实验方案有缺陷：保留当前 Idea 并科学回退至阶段 3 重构实验方案",
+              "方向整体受阻：斩杀当前路线并回退至阶段 1 补充前沿调研",
+              "全局急停并终止全部后台 Subagent"
+            ]
+          : [
+              "批准进入下一阶段（自动封存上阶段专职节点并启用本阶段专职角色）",
+              "若当前方案不可行：科学回退至上一阶段并沉淀失败教训",
+              "查岗：同步全部在岗子会话实况并刷新大屏",
+              "全局急停并终止全部后台 Subagent"
+            ];
       return `
         <div class="space-y-3">
           <div class="net-stage">
@@ -35,10 +44,10 @@
             <div class="net-scroll" style="max-height: 54vh;">${buildNetworkSVG()}</div>
           </div>
 
-          <!-- 五阶段门控条 -->
+          <!-- 五阶段门控与科学回退状态条 -->
           <div class="xq-panel px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div class="flex flex-wrap items-center gap-1.5">
-              <span class="font-semibold xq-teal mr-1">五阶段门控：</span>
+              <span class="font-semibold xq-teal mr-1">五阶段专职门控：</span>
               ${STAGE_ORDER.map((sid, i) => {
                 const n = i + 1;
                 const cls = currIdx > n ? "pill-emerald" : currIdx === n ? "pill-xhigh" : "pill-slate";
@@ -46,7 +55,12 @@
                 return `<span class="pill ${cls}">${pre}${esc(STAGE_META[sid].short)}</span>${i < STAGE_ORDER.length - 1 ? '<span class="xq-muted">→</span>' : ""}`;
               }).join("")}
             </div>
-            ${STATE.stage_gate ? `<span class="pill pill-amber">${esc(STATE.stage_gate.title || "")}</span>` : ""}
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="pill pill-cyan mono">迭代 #${iterNo}</span>
+              ${killedCnt ? `<span class="pill pill-rose font-semibold">🪦 已斩杀 Idea ${killedCnt} 项</span>` : ""}
+              ${rewindCnt ? `<span class="pill pill-amber mono">↩ 回退 ${rewindCnt} 次</span>` : ""}
+              ${STATE.stage_gate ? `<span class="pill pill-amber">${esc(STATE.stage_gate.title || "")}</span>` : ""}
+            </div>
           </div>
 
           <!-- 真实主会话指挥台说明 + 真实对话实录（绝无假聊天框！） -->
@@ -195,8 +209,33 @@
 
     function renderVaultTab() {
       const arch = STATE.archived_agents || [];
-      if (!arch.length) return `<div class="xq-panel p-6 text-center space-y-2 text-xs"><div class="flex justify-center">${renderRoleSVG("vault_node", 48, "teal")}</div><div class="text-sm font-semibold">智能体沉淀库当前为空</div><p class="xq-muted">待任意真实会话（含科研主管 Gen-N）达 70% 并通过工作交接审核员 10 闸放行后，其完整人生轨迹、人生总结与生前真实输入输出将永久沉积于此。</p></div>`;
-      return `<div class="space-y-3 text-xs">${arch.map(a => {
+      const killed = STATE.killed_ideas || [];
+      const rewinds = STATE.stage_rewinds || [];
+      if (!arch.length && !killed.length && !rewinds.length) return `<div class="xq-panel p-6 text-center space-y-2 text-xs"><div class="flex justify-center">${renderRoleSVG("vault_node", 48, "teal")}</div><div class="text-sm font-semibold">智能体与斩杀尸检沉淀库当前为空</div><p class="xq-muted">待任意真实会话达 70% 换代封存、阶段切换归档，或实验触发 Kill 线斩杀 Idea 回退阶段时，其人生总结与《斩杀尸检报告》将永久沉积于此，防止后续迭代失忆重踩旧坑。</p></div>`;
+      const killedMarkup = killed.length ? `
+        <div class="xq-panel p-3.5 space-y-2.5 border border-rose-500/30">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-rose-500/20 pb-2">
+            <span class="text-sm font-semibold xq-rose">🪦 已斩杀 Idea 尸检档案（共 ${killed.length} 项 · 回退阶段永久避坑铁律）</span>
+            <span class="pill pill-amber mono">科学阶段回退 ${rewinds.length} 次</span>
+          </div>
+          ${killed.map(k => `
+            <div class="xq-sub p-3 space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="pill pill-rose mono font-semibold">${esc(k.kill_id)}</span>
+                  <span class="font-semibold text-sm">${esc(k.idea_id)} · ${esc(k.codename)}</span>
+                  <span class="pill pill-amber mono">${esc(k.killed_from_stage)} ↩ ${esc(k.rewound_to_stage)}</span>
+                </div>
+                <span class="mono xq-muted">${esc(k.killed_at || "")} · ${esc(k.authorized_by || "")}</span>
+              </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <div class="p-2 rounded bg-[#050b11] border border-rose-500/20"><div class="font-semibold xq-rose mb-1">触发证伪 Kill Criteria 与实测败因</div><div>${esc(k.empirical_metrics_summary || "")}</div>${(k.triggered_kill_criteria || []).length ? `<div class="mt-1 flex flex-wrap gap-1">${k.triggered_kill_criteria.map(c => `<span class="pill pill-rose mono">${esc(c)}</span>`).join("")}</div>` : ""}<div class="xq-muted mt-1">根因：${esc(k.root_cause_analysis || "")}</div></div>
+                <div class="p-2 rounded bg-[#050b11] border border-amber-500/20"><div class="font-semibold xq-amber mb-1">禁止重踩清单（继任阶段强制继承）</div><ul class="list-disc pl-4 space-y-0.5">${(k.do_not_repeat_lessons || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>无</li>"}</ul>${(k.reusable_assets || []).length ? `<div class="xq-emerald mt-1">可复用资产：${esc(k.reusable_assets.join("；"))}</div>` : ""}</div>
+              </div>
+              ${k.vault_file ? `<div class="mono xq-muted">尸检落盘：${esc(k.vault_file)}</div>` : ""}
+            </div>`).join("")}
+        </div>` : "";
+      const archMarkup = arch.map(a => {
         const ls = a.life_summary || {};
         return `
         <div class="xq-panel p-3.5 space-y-3">
@@ -211,7 +250,8 @@
           </div>
           ${(a.life_trajectory || []).length ? `<div class="space-y-1"><div class="font-semibold xq-teal">生前人生轨迹（${a.life_trajectory.length} 条）</div>${a.life_trajectory.map(e => `<div class="xq-sub p-2 flex justify-between gap-2"><span><strong>[${esc(e.phase)}]</strong> ${esc(e.summary)} — <span class="xq-muted">${esc(e.detail)}</span></span><span class="mono xq-muted">${e.context_pct}%</span></div>`).join("")}</div>` : ""}
         </div>`;
-      }).join("")}</div>`;
+      }).join("");
+      return `<div class="space-y-3 text-xs">${killedMarkup}${archMarkup}</div>`;
     }
 
     function renderLogsTab() {
@@ -220,14 +260,14 @@
         if (ui.logSearch.trim() && !`${l.action} ${l.actor_label} ${l.target_label} ${l.detail} ${l.verdict}`.toLowerCase().includes(ui.logSearch.trim().toLowerCase())) return false;
         return true;
       });
-      const cats = ["ALL", "GOAL", "STAGE_GATE", "SUBAGENT", "PAPER_GROUNDING", "AUDIT", "HANDOFF", "ARCHIVE", "TIME_TRAVEL", "SYSTEM"];
+      const cats = ["ALL", "GOAL", "STAGE_GATE", "STAGE_REWIND", "IDEA_KILL", "DISPATCH", "SUBAGENT", "PAPER_GROUNDING", "AUDIT", "HANDOFF", "ARCHIVE", "TIME_TRAVEL", "EMERGENCY_STOP", "SYSTEM"];
       return `
         <div class="space-y-3 text-xs">
           <div class="xq-panel p-2.5 flex flex-wrap gap-2">
             <input id="log-q-in" class="xq-input flex-1 min-w-[160px]" value="${esc(ui.logSearch)}" placeholder="按会话、角色、论文号或关键字检索真实日志..." />
             <select id="log-cat-sel" class="xq-input w-44">${cats.map(c => `<option value="${c}" ${ui.logCat === c ? "selected" : ""}>类别：${c}</option>`).join("")}</select>
           </div>
-          ${logs.map(l => `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${l.seq}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK"].includes(l.verdict) ? "pill-rose" : "pill-emerald"}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${l.actor_context_pct}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`).join("")}
+          ${logs.map(l => `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${l.seq}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK","KILLED_REWOUND","REWOUND","FROZEN"].includes(l.verdict) ? "pill-rose" : "pill-emerald"}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${l.actor_context_pct}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`).join("")}
         </div>`;
     }
 

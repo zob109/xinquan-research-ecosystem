@@ -381,11 +381,47 @@ class HandoffRecord:
 
 
 @dataclass
+class KilledIdeaPostmortem:
+    """被实验/红队证伪斩杀的 Idea 尸检档案：永久沉淀失败实证与避坑铁律，防止回退阶段后失忆重踩旧坑。"""
+    kill_id: str
+    rewind_id: str
+    idea_id: str
+    codename: str
+    killed_from_stage: str
+    rewound_to_stage: str
+    triggered_kill_criteria: list[str]
+    empirical_metrics_summary: str
+    root_cause_analysis: str
+    do_not_repeat_lessons: list[str]
+    reusable_assets: list[str] = field(default_factory=list)
+    evidence_refs: list[str] = field(default_factory=list)
+    authorized_by: str = "唯一科研主管 + 最高权限用户"
+    killed_at: str = field(default_factory=utc_now_iso)
+    vault_file: str = ""
+
+
+@dataclass
+class StageRewindRecord:
+    """非破坏性科学阶段回退记录（保留全部已验证论文、失败日志与斩杀尸检，安全回收后续阶段专职子会话）。"""
+    rewind_id: str
+    from_stage: str
+    to_stage: str
+    iteration_after: int
+    reason: str
+    triggered_by: str
+    kill_id: Optional[str] = None
+    archived_agent_ids: list[str] = field(default_factory=list)
+    killed_conversation_ids: list[str] = field(default_factory=list)
+    checkpoint_id: str = ""
+    timestamp: str = field(default_factory=utc_now_iso)
+
+
+@dataclass
 class AuditLogEntry:
     log_id: str
     seq: int
     timestamp: str
-    category: str       # GOAL | TASK | MESSAGE | AUDIT | CONTEXT | HANDOFF | ARCHIVE | PAPER_GROUNDING | TIME_TRAVEL | SUPREME_INTERRUPT | SYSTEM
+    category: str       # GOAL | TASK | MESSAGE | AUDIT | CONTEXT | HANDOFF | ARCHIVE | PAPER_GROUNDING | TIME_TRAVEL | STAGE_REWIND | IDEA_KILL | SUPREME_INTERRUPT | SYSTEM
     severity: Severity
     actor_id: str
     actor_label: str

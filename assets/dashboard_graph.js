@@ -53,11 +53,16 @@
         chief_director: `<ellipse cx="32" cy="13.5" rx="14" ry="3.4" stroke="${sub}" stroke-dasharray="3 2"/><circle cx="32" cy="24" r="8.5" stroke="${stroke}"/><circle cx="29" cy="24" r="1.1" fill="${stroke}"/><circle cx="35" cy="24" r="1.1" fill="${stroke}"/><path d="M29.5 28 Q32 30 34.5 28" stroke="${stroke}"/><path d="M17 53 C18 40, 24 36, 32 36 C40 36, 46 40, 47 53" stroke="${stroke}"/><path d="M47 44 L55 31" stroke="${sub}"/><circle cx="56" cy="29.5" r="2.1" fill="${sub}"/>`,
         literature_scout: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><path d="M37 22 L53 16 L55 21 L39 27 Z" stroke="${sub}" fill="rgba(34,211,238,0.16)"/><rect x="43" y="34" width="12" height="15" rx="2" stroke="${sub}" fill="rgba(45,212,191,0.12)"/>`,
         baseline_inspector: `<circle cx="28" cy="23" r="8" stroke="${stroke}"/><rect x="21.5" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><rect x="29" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><circle cx="46" cy="39" r="6.5" stroke="${sub}"/><line x1="50.8" y1="44" x2="56" y2="49.5" stroke="${sub}" stroke-width="2.6"/>`,
+        survey_synthesizer: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><path d="M40 31 Q46 28 52 31 V49 Q46 46 40 49 Z" stroke="${sub}" fill="rgba(45,212,191,0.12)"/><line x1="46" y1="29.5" x2="46" y2="47.5" stroke="${sub}"/>`,
         theory_architect: `<circle cx="28" cy="24" r="8" stroke="${stroke}"/><circle cx="25.5" cy="23.5" r="1" fill="${stroke}"/><circle cx="30.5" cy="23.5" r="1" fill="${stroke}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><circle cx="48" cy="20" r="6" stroke="${sub}" fill="rgba(34,211,238,0.14)"/><path d="M46 26 L50 26" stroke="${sub}"/>`,
+        idea_redteam_reviewer: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><circle cx="48" cy="39" r="8" stroke="${sub}" fill="rgba(251,113,133,0.12)"/><circle cx="48" cy="39" r="3.5" stroke="${sub}"/><line x1="48" y1="29" x2="48" y2="33" stroke="${sub}"/><line x1="48" y1="45" x2="48" y2="49" stroke="${sub}"/><line x1="38" y1="39" x2="42" y2="39" stroke="${sub}"/><line x1="54" y1="39" x2="58" y2="39" stroke="${sub}"/>`,
+        experiment_designer: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><rect x="40" y="31" width="16" height="18" rx="2" stroke="${sub}" fill="rgba(34,211,238,0.12)"/><line x1="40" y1="37" x2="56" y2="37" stroke="${sub}"/><line x1="48" y1="31" x2="48" y2="49" stroke="${sub}"/>`,
+        plan_fairness_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><line x1="39" y1="32" x2="57" y2="32" stroke="${sub}"/><line x1="48" y1="27" x2="48" y2="48" stroke="${sub}"/><path d="M41 32 L38 39 H44 Z" stroke="${sub}"/><path d="M55 32 L52 39 H58 Z" stroke="${sub}"/><line x1="43" y1="48" x2="53" y2="48" stroke="${stroke}"/>`,
         code_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><path d="M45 31 L56 34.5 V43.5 C56 48.5, 51.5 52, 45 54 C38.5 52, 34 48.5, 34 43.5 V34.5 Z" stroke="${sub}" fill="rgba(34,211,238,0.12)"/><path d="M41 42 L44 45 L49.5 39" stroke="${stroke}"/>`,
         experiment_auditor: `<circle cx="32" cy="23" r="8" stroke="${stroke}"/><path d="M18 53 C19 41, 24 36, 32 36 C40 36, 45 41, 46 53" stroke="${stroke}"/><line x1="12" y1="35" x2="52" y2="35" stroke="${sub}"/><path d="M14 35 L10 43 H18 Z" stroke="${sub}"/><path d="M50 35 L46 43 H54 Z" stroke="${sub}"/>`,
         research_engineer: `<circle cx="27" cy="24" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><rect x="39" y="34" width="17" height="12" rx="2" stroke="${sub}"/><path d="M44 38 L42 40 L44 42 M51 38 L53 40 L51 42" stroke="${stroke}"/>`,
         result_verifier: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 26 36 C32 36, 37 41, 38 53" stroke="${stroke}"/><rect x="42" y="39" width="4" height="13" stroke="${sub}"/><rect x="48" y="32" width="4" height="20" stroke="${sub}"/><rect x="54" y="25" width="4" height="27" stroke="${stroke}"/>`,
+        paper_writer: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><circle cx="23.5" cy="22.5" r="1" fill="${stroke}"/><circle cx="28.5" cy="22.5" r="1" fill="${stroke}"/><path d="M13 53 C14 41, 19 36, 26 36 C33 36, 38 41, 39 53" stroke="${stroke}"/><rect x="41" y="29" width="14" height="20" rx="2" stroke="${sub}" fill="rgba(45,212,191,0.1)"/><path d="M44 35 H52 M44 40 H52 M44 45 H49" stroke="${stroke}"/><path d="M50 48 L57 41" stroke="${sub}" stroke-width="2.4"/>`,
         handoff_auditor: `<circle cx="27" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 20 36, 27 36 C34 36, 39 41, 40 53" stroke="${stroke}"/><rect x="41" y="28" width="15" height="21" rx="2" stroke="${sub}"/><path d="M45 36 L47 38 L52 33" stroke="${stroke}"/><line x1="45" y1="43" x2="52" y2="43" stroke="${sub}"/>`,
         archivist_scribe: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 19 36, 26 36 C33 36, 37 41, 38 53" stroke="${stroke}"/><rect x="41" y="26" width="14" height="25" rx="2" stroke="${sub}"/><line x1="45" y1="33" x2="51" y2="33" stroke="${stroke}"/><line x1="45" y1="39" x2="51" y2="39" stroke="${stroke}"/>`,
         paper_vault: `<rect x="14" y="16" width="22" height="30" rx="2.5" stroke="${stroke}" fill="rgba(45,212,191,0.1)"/><rect x="28" y="20" width="22" height="30" rx="2.5" stroke="${sub}" fill="#050c13"/><line x1="33" y1="29" x2="45" y2="29" stroke="${stroke}"/><line x1="33" y1="35" x2="45" y2="35" stroke="${stroke}"/><path d="M33 42 L36.5 45 L44 39" stroke="${sub}"/>`,
@@ -88,8 +93,22 @@
       const agents = STATE.agents || [];
       const exps = STATE.experiments || [];
       const scouts = agents.filter(a => a.role_id === "literature_scout");
-      const colW = 360, scoutStep = 195;
-      const canvasW = Math.max(1060, Math.max(1, exps.length) * colW + 240, scouts.length * scoutStep + 240);
+      const stageSpecialistOrder = [
+        "survey_synthesizer", "baseline_inspector",
+        "theory_architect", "idea_redteam_reviewer",
+        "experiment_designer", "plan_fairness_auditor",
+        "result_verifier", "paper_writer"
+      ];
+      const t2 = agents
+        .filter(a => !a.experiment_id && stageSpecialistOrder.includes(a.role_id))
+        .sort((a, b) => stageSpecialistOrder.indexOf(a.role_id) - stageSpecialistOrder.indexOf(b.role_id));
+      const colW = 360, scoutStep = 195, t2Step = 215;
+      const canvasW = Math.max(
+        1060,
+        Math.max(1, exps.length) * colW + 240,
+        scouts.length * scoutStep + 240,
+        (t2.length + 1) * t2Step + 220
+      );
       const cx = canvasW / 2;
 
       addNode({ id: "NODE_USER", kind: "user", role_id: "user_supreme", title: "最高权限用户（你）", effort: "", subtag: "主聊天框发令", r: 22, baseX: cx, baseY: 42, ctx: 0 });
@@ -106,21 +125,44 @@
         return { nodes, edges, clusters, byId, width: canvasW, height: 396 };
       }
 
-      const t2 = agents.filter(a => !a.experiment_id && ["theory_architect", "baseline_inspector"].includes(a.role_id))
-        .sort((a, b) => (a.role_id === "theory_architect" ? -1 : 1) - (b.role_id === "theory_architect" ? -1 : 1));
-      const t2Span = Math.min(235, canvasW * 0.23);
+      const roleCmdLabel = {
+        survey_synthesizer: "阶段1·综述",
+        baseline_inspector: "阶段1·原文纠察",
+        theory_architect: "阶段2·Idea架构",
+        idea_redteam_reviewer: "阶段2·理论红队",
+        experiment_designer: "阶段3·方案设计",
+        plan_fairness_auditor: "阶段3·公平预审",
+        result_verifier: "阶段5·统计验真",
+        paper_writer: "阶段5·论文编纂"
+      };
+      const t2Span = t2.length <= 2 ? Math.min(235, canvasW * 0.23) : t2Step;
+      const t2StartX = t2.length === 1 ? cx : (t2.length === 2 ? cx - t2Span : cx - ((t2.length - 1) * t2Span) / 2);
       t2.forEach((ag, i) => {
-        const bx = t2.length === 1 ? cx : (i === 0 ? cx - t2Span : cx + t2Span);
+        const bx = t2.length === 1 ? cx : (t2.length === 2 ? (i === 0 ? cx - t2Span : cx + t2Span) : t2StartX + i * t2Span);
         addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 24, baseX: bx, baseY: 438, ctx: ag.context_pct || 0, live_state: ag.live_state });
-        addEdge(chief.agent_id, ag.agent_id, "command", ag.role_id === "baseline_inspector" ? "原文核验" : "理论综合", true);
+        addEdge(chief.agent_id, ag.agent_id, "command", roleCmdLabel[ag.role_id] || "专职调度", true);
       });
+      const pairLinks = [
+        ["survey_synthesizer", "baseline_inspector", "综述↔纠察"],
+        ["theory_architect", "idea_redteam_reviewer", "理论↔红队"],
+        ["experiment_designer", "plan_fairness_auditor", "方案↔预审"],
+        ["result_verifier", "paper_writer", "验真↔成文"]
+      ];
+      pairLinks.forEach(([rA, rB, lbl]) => {
+        const aNode = t2.find(a => a.role_id === rA);
+        const bNode = t2.find(a => a.role_id === rB);
+        if (aNode && bNode) addEdge(aNode.agent_id, bNode.agent_id, "peer", lbl, false);
+      });
+      // Backward compatibility for legacy v10/v11 states mixing theory_architect + baseline_inspector
+      const synAg = t2.find(a => a.role_id === "survey_synthesizer");
       const thAg = t2.find(a => a.role_id === "theory_architect");
       const bsAg = t2.find(a => a.role_id === "baseline_inspector");
-      if (thAg && bsAg) addEdge(thAg.agent_id, bsAg.agent_id, "peer", "综述↔纠察", false);
+      if (!synAg && thAg && bsAg) addEdge(thAg.agent_id, bsAg.agent_id, "peer", "综述↔纠察", false);
 
       const paperCnt = (STATE.papers || []).length;
       if (bsAg || scouts.length || paperCnt) {
-        const anchorX = bsAg ? Math.min(canvasW - 95, byId[bsAg.agent_id].baseX + 198) : Math.min(canvasW - 95, cx + 380);
+        const rightMostT2X = t2.length ? Math.max(...t2.map(a => byId[a.agent_id].baseX)) : cx + 180;
+        const anchorX = Math.min(canvasW - 95, rightMostT2X + 195);
         addNode({ id: "NODE_PAPER_VAULT", kind: "papers", role_id: "paper_vault", title: `论文实证库(${paperCnt}篇)`, effort: "", subtag: "磁盘 SHA-256", r: 22, baseX: anchorX, baseY: 438, ctx: 0 });
         if (bsAg) addEdge("NODE_PAPER_VAULT", bsAg.agent_id, "paper", `实拉${paperCnt}篇`, true);
       }
@@ -136,7 +178,8 @@
           });
           addEdge(chief.agent_id, sc.agent_id, "command", sc.scope_tag || "专项深挖", true);
           if (byId["NODE_PAPER_VAULT"]) addEdge("NODE_PAPER_VAULT", sc.agent_id, "paper", "", false);
-          if (thAg) addEdge(sc.agent_id, thAg.agent_id, "peer", "", false);
+          if (synAg) addEdge(sc.agent_id, synAg.agent_id, "peer", "", false);
+          else if (thAg) addEdge(sc.agent_id, thAg.agent_id, "peer", "", false);
         });
       }
 
@@ -183,13 +226,15 @@
         addNode({ id: arch.agent_id, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${arch.conversation_id.slice(-6)}` : arch.live_state, r: 23, baseX: archX, baseY: bottomY, ctx: arch.context_pct || 0, live_state: arch.live_state });
         if (hoAud) addEdge(hoAud.agent_id, arch.agent_id, "archive", "10闸过审→沉淀", false);
       }
-      if (hoAud || arch || (STATE.archived_agents || []).length) {
-        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${(STATE.archived_agents || []).length}位)`, effort: "", subtag: "人生轨迹+总结", r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
+      const killedCnt = (STATE.killed_ideas || []).length;
+      if (hoAud || arch || (STATE.archived_agents || []).length || killedCnt) {
+        const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : "人生轨迹+总结";
+        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${(STATE.archived_agents || []).length}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
         if (arch) addEdge(arch.agent_id, "NODE_VAULT", "archive", "封存归档", false);
         else if (hoAud) addEdge(hoAud.agent_id, "NODE_VAULT", "archive", "封存归档", false);
       }
 
-      return { nodes, edges, clusters, byId, width: canvasW, height: (hoAud || arch || (STATE.archived_agents || []).length) ? bottomY + 216 : bottomY + 70 };
+      return { nodes, edges, clusters, byId, width: canvasW, height: (hoAud || arch || (STATE.archived_agents || []).length || killedCnt) ? bottomY + 216 : bottomY + 70 };
     }
 
     function buildNetworkSVG() {
