@@ -2426,6 +2426,50 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.complete_agent_rotation(st_sp, handoff_id="HO-SP", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id=" cid-c2 ", life_summary=gp["life_summary"])
             self.assertEqual(next(a for a in st_sp["agents"] if a["agent_id"] == "C2")["conversation_id"], "cid-c2")
 
+    def test_v12_16_resolved_str_false_kill_pm_type_cid_trim_and_none_cp_ho(self) -> None:
+        """Regression suite for v12.16 strict resolved bool, kill_experiment non-dict postmortem, trimmed cids, and None checkpoint/handoff entries."""
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+
+            # 1. kill_experiment rejects non-dict postmortem with ValueError (not AttributeError)
+            st = lr.create_empty_state(router_conversation_id="r1", artifact_dir=td)
+            st["research_stage"] = "EXP_EXECUTION"
+            lr.register_experiment(st, exp_id="EXP-1", name="E1")
+            with self.assertRaises(ValueError) as ctx_pm:
+                lr.kill_experiment(st, "EXP-1", reason="bad", postmortem="not-a-dict")  # type: ignore[arg-type]
+            self.assertIn("POSTMORTEM_INVALID", str(ctx_pm.exception))
+
+            # 2. findings=[{"resolved": "false"}] MUST NOT clear VETO_BLOCKER (strict bool is True)
+            st_f = lr.create_empty_state(router_conversation_id="rf", artifact_dir=td)
+            st_f["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_f, agent_id="BI1", role_id="baseline_inspector", conversation_id="cid-bi1")
+            lr.register_audit(st_f, audit_id="AUD-F1", auditor_agent_id="BI1", target_subject="s", audit_type="BASELINE_INSPECTION", verdict="VETO_BLOCKER", summary="bad", findings=[{"severity": "BLOCKER", "resolved": "false"}])
+            self.assertEqual([a["audit_id"] for a in lr.get_unresolved_stage_vetoes(st_f, "SURVEY")], ["AUD-F1"])
+            st_f["audits"][0]["findings"][0]["resolved"] = True
+            self.assertEqual(lr.get_unresolved_stage_vetoes(st_f, "SURVEY"), [])
+
+            # 3. upsert_agent, sync_live_states, and adopt_workspace_in_new_session trim conversation_id whitespace
+            st_u = lr.create_empty_state(router_conversation_id="ru", artifact_dir=td)
+            ag_u = lr.upsert_agent(st_u, agent_id="C1", role_id="chief_director", conversation_id=" cid-trim ")
+            self.assertEqual(ag_u["conversation_id"], "cid-trim")
+            self.assertEqual(lr.sync_live_states(st_u, [{"conversationId": " cid-trim ", "state": "running"}], refresh_transcripts=False), 1)
+            self.assertEqual(ag_u["live_state"], "running")
+            lr.adopt_workspace_in_new_session(st_u, router_conversation_id="new-r", live_subagents=[{"conversationId": " cid-trim "}])
+            self.assertEqual([a["agent_id"] for a in st_u["agents"]], ["C1"])
+
+            # 4. rollback_checkpoint, complete_agent_rotation, and audit_runtime_handoff tolerate None items in checkpoints/handoffs
+            cp = lr.create_checkpoint(st_u, label="ok")
+            st_u["checkpoints"].insert(0, None)  # type: ignore[list-item]
+            lr.rollback_checkpoint(st_u, cp["checkpoint_id"])
+            st_hr = lr.create_empty_state(router_conversation_id="rhr", artifact_dir=td)
+            st_hr["handoffs"] = [None]  # type: ignore[list-item]
+            with self.assertRaises(PermissionError):
+                lr.complete_agent_rotation(st_hr, handoff_id="HO-1", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id="c2", life_summary={"core_contributions": ["c"], "mistakes_and_reflections": ["m"], "advice_to_successor": ["a"]})
+            lr.upsert_agent(st_hr, agent_id="C1", role_id="chief_director", conversation_id="c1")
+            lr.upsert_agent(st_hr, agent_id="HO1", role_id="handoff_auditor", conversation_id="h1")
+            res_ho = lr.audit_runtime_handoff(st_hr, handoff_id="HO-1", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=_good_handoff_pkg(), auto_inject_blockers=False)
+            self.assertEqual(res_ho["verdict"], "PASS")
+
 
 if __name__ == "__main__":
     unittest.main()

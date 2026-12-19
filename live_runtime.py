@@ -579,7 +579,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.15_strict_stage_isolated_redos_ws_hardened",
+        "version": "v12.16_strict_stage_isolated_strictbool_trim_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -720,7 +720,7 @@ def rollback_checkpoint(
     开启 auto_sanitize=True（默认）时，若回溯目标是旧版 v10/v11 快照，会自动清理跨阶段遗留与失效旧节点入沉淀库，
     防止回溯 CP-022 等历史快照后把基线纠察员/旧侦察员复活到当前阶段画布！
     """
-    target = next((c for c in state.get("checkpoints", []) if c["checkpoint_id"] == checkpoint_id), None)
+    target = next((c for c in state.get("checkpoints", []) if isinstance(c, dict) and c.get("checkpoint_id") == checkpoint_id), None)
     if not target:
         raise ValueError(f"CHECKPOINT_NOT_FOUND: {checkpoint_id}")
     raw_cp_file = target.get("file")
@@ -751,7 +751,7 @@ def rollback_checkpoint(
         restored["artifact_dir"] = curr_artifact_dir
     cids_to_kill = sorted(cid for cid in (old_cids - new_cids) if cid and cid not in protected)
 
-    idx = next(i for i, c in enumerate(state["checkpoints"]) if c["checkpoint_id"] == checkpoint_id)
+    idx = next(i for i, c in enumerate(state["checkpoints"]) if isinstance(c, dict) and c.get("checkpoint_id") == checkpoint_id)
     restored["checkpoints"] = state["checkpoints"][: idx + 1]
     append_log(
         restored,
@@ -1079,7 +1079,7 @@ def get_unresolved_stage_vetoes(
         if trk and ((trk, exp_id) in seen_newer_override_keys or (trk, exp_id, aud_role) in seen_newer_pass_keys):
             continue
         findings = a.get("findings")
-        if isinstance(findings, list) and findings and all(isinstance(f, dict) and bool(f.get("resolved")) for f in findings):
+        if isinstance(findings, list) and findings and all(isinstance(f, dict) and f.get("resolved") is True for f in findings):
             continue
         if not trk:
             if exp_id in seen_newer_override_exps:
@@ -1231,7 +1231,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.15_strict_stage_isolated_redos_ws_hardened"
+    state["version"] = "v12.16_strict_stage_isolated_strictbool_trim_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1270,9 +1270,9 @@ def adopt_workspace_in_new_session(
     if not clean_router_cid:
         raise ValueError("INVALID_ROUTER_CONVERSATION_ID: 新会话接管必须提供真实非空的 router_conversation_id！")
     live_cids = {
-        str(x.get("conversationId") or "")
+        str(x.get("conversationId") or "").strip()
         for x in (live_subagents if isinstance(live_subagents, (list, tuple)) else [])
-        if isinstance(x, dict) and x.get("conversationId")
+        if isinstance(x, dict) and str(x.get("conversationId") or "").strip()
     }
     curr_stage = state.get("research_stage", "IDLE")
     allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
@@ -1304,7 +1304,7 @@ def adopt_workspace_in_new_session(
     for ag in state.get("agents", []):
         if not isinstance(ag, dict):
             continue
-        cid = str(ag.get("conversation_id") or "")
+        cid = str(ag.get("conversation_id") or "").strip()
         rid = ag.get("role_id", "")
         is_live_here = bool(cid and cid in live_cids)
         is_dead = ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived")
@@ -1322,7 +1322,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.15_strict_stage_isolated_redos_ws_hardened"
+    state["version"] = "v12.16_strict_stage_isolated_strictbool_trim_hardened"
 
     append_log(
         state,
@@ -1510,11 +1510,11 @@ def kill_experiment(
     if exp.get("status") in KILLED_EXPERIMENT_STATUSES:
         raise RuntimeError(f"EXPERIMENT_ALREADY_KILLED: 实验组 {exp_id} 当前状态为 {exp.get('status')}，严禁重复斩杀覆盖原始尸检记录！")
 
+    if postmortem is not None and not isinstance(postmortem, dict):
+        raise ValueError("POSTMORTEM_INVALID: postmortem 必须是结构化字典！")
     kill_id = str((postmortem or {}).get("kill_id") or mk_id("KILL")).strip() or mk_id("KILL")
     pm_file_str = ""
     if postmortem:
-        if not isinstance(postmortem, dict):
-            raise ValueError("POSTMORTEM_INVALID: postmortem 必须是结构化字典！")
         if any(isinstance(existing_pm, dict) and str(existing_pm.get("kill_id") or "") == kill_id for existing_pm in state.get("killed_ideas", [])):
             raise ValueError(f"DUPLICATE_KILL_ID: 尸检编号 {kill_id} 已存在，严禁覆盖历史斩杀档案！")
         idea_id = str(postmortem.get("idea_id") or exp.get("idea_id") or exp_id)
@@ -2409,13 +2409,13 @@ def upsert_agent(
                         f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（或不同赛道调研员显式传不同 scope_tag）。"
                     )
 
-    eff_cid = conversation_id or (existing.get("conversation_id", "") if existing else "")
+    eff_cid = clean_cid or (str(existing.get("conversation_id") or "").strip() if existing else "")
     eff_transcript = transcript_uri or (existing.get("transcript_uri", "") if existing else "") or resolve_transcript_path(eff_cid)
     harvest = harvest_transcript(eff_transcript, context_limit_tokens) if eff_transcript else None
 
     if existing:
-        if conversation_id:
-            existing["conversation_id"] = conversation_id
+        if clean_cid:
+            existing["conversation_id"] = clean_cid
         if eff_transcript:
             existing["transcript_uri"] = eff_transcript
         existing["live_state"] = live_state
@@ -2447,7 +2447,7 @@ def upsert_agent(
         "experiment_id": experiment_id,
         "model": model or (harvest.get("model") if (harvest and harvest.get("model")) else "") or state.get("default_model", "Gemini 4 Neon"),
         "thinking_effort": meta["effort"],
-        "conversation_id": conversation_id,
+        "conversation_id": clean_cid,
         "transcript_uri": eff_transcript,
         "transcript_bytes": harvest["bytes"] if harvest else 0,
         "token_source": harvest.get("token_source", "init") if harvest else "init",
@@ -2624,9 +2624,9 @@ def sync_live_states(
     2. 对 conversation_id 已不在 live_list 中的失联/跨机遗留节点自动标为 stopped，杜绝永久挂着假绿灯「● 正在干活」。
     """
     by_cid = {
-        str(x.get("conversationId") or ""): x
+        str(x.get("conversationId") or "").strip(): x
         for x in (live_list if isinstance(live_list, (list, tuple)) else [])
-        if isinstance(x, dict) and x.get("conversationId")
+        if isinstance(x, dict) and str(x.get("conversationId") or "").strip()
     }
     updated = 0
     for ag in state.get("agents", []):
@@ -2634,7 +2634,7 @@ def sync_live_states(
             continue
         if ag.get("status") in ("ARCHIVED", "FROZEN_KILLED") or ag.get("live_state") in ("killed", "archived"):
             continue
-        cid = str(ag.get("conversation_id") or "")
+        cid = str(ag.get("conversation_id") or "").strip()
         if cid and cid in by_cid:
             item = by_cid[cid]
             ag["live_state"] = str(item.get("state") or ag.get("live_state") or "idle")
@@ -2864,7 +2864,7 @@ def audit_runtime_handoff(
     if not isinstance(pkg_dict, dict):
         raise ValueError("INVALID_HANDOFF_PACKAGE: pkg_dict 必须为结构化字典！")
     handoff_id = clean_hid
-    existing_ho = next((h for h in state.get("handoffs", []) if h.get("handoff_id") == handoff_id), None)
+    existing_ho = next((h for h in state.get("handoffs", []) if isinstance(h, dict) and h.get("handoff_id") == handoff_id), None)
     if existing_ho and existing_ho.get("status") == "APPROVED_TRANSFERRED":
         raise PermissionError(
             f"HANDOFF_ALREADY_CONSUMED: 交接单 {handoff_id} 已完成换代消费，严禁重审覆盖状态后二次重放！"
@@ -3017,7 +3017,7 @@ def audit_runtime_handoff(
         "reviewed_at": now_ts(),
     }
 
-    ho = next((h for h in state["handoffs"] if h["handoff_id"] == handoff_id), None)
+    ho = next((h for h in state["handoffs"] if isinstance(h, dict) and h.get("handoff_id") == handoff_id), None)
     if not ho:
         ho = {
             "handoff_id": handoff_id,
@@ -3076,7 +3076,7 @@ def complete_agent_rotation(
     ensure_dirs()
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行换代！")
-    ho = next((h for h in state["handoffs"] if h["handoff_id"] == handoff_id), None)
+    ho = next((h for h in state["handoffs"] if isinstance(h, dict) and h.get("handoff_id") == handoff_id), None)
     if not ho or not ho.get("audit_history") or ho["audit_history"][-1].get("verdict") != "PASS":
         raise PermissionError(f"HANDOFF_NOT_APPROVED: 交接单 {handoff_id} 尚未通过工作交接审核员 10 闸 PASS 放行，严禁交接换代！")
     if ho.get("status") == "APPROVED_TRANSFERRED":
