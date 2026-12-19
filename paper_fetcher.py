@@ -18,7 +18,7 @@ from typing import Optional
 from models import FetchedPaper, new_id, utc_now_iso
 
 
-ARXIV_ID_RE = re.compile(r"(\d{4}\.\d{4,5}(?:v\d+)?)", re.IGNORECASE)
+ARXIV_ID_RE = re.compile(r"((?:[a-z-]+(?:\.[A-Z]{2})?/\d{7}|\d{4}\.\d{4,5})(?:v\d+)?)", re.IGNORECASE)
 
 
 def normalize_arxiv_id(raw: str) -> str:
@@ -53,7 +53,7 @@ VALID_ACCEPTANCE_STATUSES = {
 }
 
 _UNDER_REVIEW_RE = re.compile(
-    r"\b(?:under\s+review|submitted\s+to|in\s+submission|under\s+submission|currently\s+under\s+review|accepted\s+for\s+review|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
+    r"\b(?:under\s+review|submitted\s+(?:to|for)|resubmitted\s+to|in\s+submission|under\s+submission|in\s+preparation\s+for|currently\s+under\s+review|accepted\s+for\s+review|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(
@@ -84,7 +84,7 @@ def infer_acceptance_from_arxiv(
     j = " ".join((journal_ref or "").split())
     d = " ".join((doi or "").split())
 
-    if j:
+    if j and not re.search(r"\b(?:arxiv\s+preprint|preprint|withdrawn|rejected|under\s+review|submitted|submission)\b", j, re.IGNORECASE):
         return {
             "acceptance_status": "ACCEPTED",
             "accepted_venue": j[:120],
@@ -125,8 +125,8 @@ def infer_acceptance_from_arxiv(
             "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 声明已接收/发表：{c}",
         }
 
-    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含 preprint/rejected/withdrawn/submitted/submission/review
-    if c and not re.search(r"\b(?:preprint|rejected|withdrawn|submitted|submission|submitting|review|draft|working\s+paper|declined|denied|erratum|not|never)\b", c, re.IGNORECASE):
+    # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含模板/格式/投稿/拒稿/撤稿/在审词
+    if c and not re.search(r"\b(?:preprint|rejected|withdrawn|submitted|submission|submitting|resubmitted|review|draft|working\s+paper|declined|denied|erratum|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|consideration|preparation)\b", c, re.IGNORECASE):
         vm = _VENUE_YEAR_RE.search(c)
         if vm and re.search(r"20\d{2}", vm.group(1)):
             return {
@@ -183,12 +183,13 @@ def archive_verified_paper_local(
     if acceptance_status not in VALID_ACCEPTANCE_STATUSES:
         acceptance_status = "STATUS_UNVERIFIED"
 
+    file_id = clean_id.replace("/", "_")
     if raw_content is not None:
         ext = "pdf" if raw_content.lstrip()[:5].startswith(b"%PDF-") else "txt"
-        local_path = os.path.join(vault_dir, f"arxiv_{clean_id}.{ext}")
+        local_path = os.path.join(vault_dir, f"arxiv_{file_id}.{ext}")
         payload = raw_content
     else:
-        local_path = os.path.join(vault_dir, f"arxiv_{clean_id}_verified.json")
+        local_path = os.path.join(vault_dir, f"arxiv_{file_id}_verified.json")
         payload = json.dumps(
             {
                 "arxiv_id": clean_id,
@@ -427,6 +428,11 @@ def verify_paper_grounding(paper: FetchedPaper, *, require_acceptance_verified: 
     actual = sha256_file(paper.local_path)
     if actual != paper.sha256:
         return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 本地文件哈希不匹配（期望 {paper.sha256[:12]}，实际 {actual[:12]}）"
+    if paper.local_path.lower().endswith(".pdf"):
+        with open(paper.local_path, "rb") as f:
+            head = f.read(1024)
+        if not head.lstrip()[:5].startswith(b"%PDF-"):
+            return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) .pdf 文件头非合法 %PDF-（可能为 HTML 限流页或损坏文件）"
     if require_acceptance_verified:
         if paper.acceptance_status not in VALID_ACCEPTANCE_STATUSES or paper.acceptance_status == "STATUS_UNVERIFIED":
             return False, f"论文 {paper.paper_id} ({paper.arxiv_id}) 缺少明确接收状态标注（必须标明已接收顶会/在审/仅预印本）"

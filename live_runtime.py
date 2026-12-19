@@ -408,6 +408,14 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
         "google_search", "google:browse", "find_by_name", "grep_search",
     }
 
+    def _safe_int(v: Any) -> int:
+        if isinstance(v, bool) or v is None:
+            return 0
+        try:
+            return max(0, int(v))
+        except (TypeError, ValueError):
+            return 0
+
     try:
         with p.open("r", encoding="utf-8", errors="replace") as f:
             for line in f:
@@ -420,6 +428,8 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
                     obj = json.loads(line_s)
                 except Exception:
                     continue
+                if not isinstance(obj, dict):
+                    continue
 
                 ts = str(obj.get("timestamp") or obj.get("created_at") or "")[:19]
 
@@ -430,9 +440,9 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
                     if obj.get("model"):
                         latest_model = str(obj["model"])
                     step_tok = (
-                        int(obj.get("input_tokens") or 0)
-                        + int(obj.get("cache_read_tokens") or 0)
-                        + int(obj.get("output_tokens") or 0)
+                        _safe_int(obj.get("input_tokens"))
+                        + _safe_int(obj.get("cache_read_tokens"))
+                        + _safe_int(obj.get("output_tokens"))
                     )
                     if step_tok > 0:
                         if peak_api_tokens >= 15000 and step_tok < peak_api_tokens * 0.7:
@@ -518,7 +528,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.6_strict_stage_isolated_full_zero_bypass",
+        "version": "v12.7_strict_stage_isolated_systematic_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -570,7 +580,7 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
             if has_stale:
                 sanitize_stage_agents(
                     st,
-                    reason=f"load_state 自动按 v12.4 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
+                    reason=f"load_state 自动按 v12.7 隔离规则归档阶段 {curr_stage} 的跨阶段遗留与已急停旧节点",
                 )
         return st
     st = create_empty_state()
@@ -675,12 +685,18 @@ def rollback_checkpoint(
     restored.setdefault("research_iteration", 1)
     restored.setdefault("killed_ideas", [])
     restored.setdefault("stage_rewinds", [])
+    curr_router_cid = str(state.get("router_conversation_id") or "").strip()
+    curr_artifact_dir = str(state.get("artifact_dir") or "").strip()
     new_cids = {a.get("conversation_id") for a in restored.get("agents", []) if a.get("conversation_id")}
     protected = {
-        str(state.get("router_conversation_id") or ""),
+        curr_router_cid,
         str(restored.get("router_conversation_id") or restored.get("chief_conversation_id") or ""),
     }
     protected.discard("")
+    if curr_router_cid:
+        restored["router_conversation_id"] = curr_router_cid
+    if curr_artifact_dir:
+        restored["artifact_dir"] = curr_artifact_dir
     cids_to_kill = sorted(cid for cid in (old_cids - new_cids) if cid and cid not in protected)
 
     idx = next(i for i, c in enumerate(state["checkpoints"]) if c["checkpoint_id"] == checkpoint_id)
@@ -731,10 +747,10 @@ def _validate_real_life_summary(life_summary: Optional[dict[str, Any]]) -> dict[
     """校验归档人生总结必须为真实有内容的沉淀（严禁空字段或占位模板灌水入沉淀库）。"""
     if not isinstance(life_summary, dict):
         raise ValueError("LIFE_SUMMARY_INCOMPLETE: 必须提供结构化 life_summary 字典！")
-    cc = [str(x).strip() for x in (life_summary.get("core_contributions") or []) if str(x).strip()]
-    mr = [str(x).strip() for x in (life_summary.get("mistakes_and_reflections") or []) if str(x).strip()]
-    ad = [str(x).strip() for x in (life_summary.get("advice_to_successor") or []) if str(x).strip()]
-    di = [str(x).strip() for x in (life_summary.get("defects_intercepted") or []) if str(x).strip()]
+    cc = [x.strip() for x in _as_str_list(life_summary.get("core_contributions")) if x.strip()]
+    mr = [x.strip() for x in _as_str_list(life_summary.get("mistakes_and_reflections")) if x.strip()]
+    ad = [x.strip() for x in _as_str_list(life_summary.get("advice_to_successor")) if x.strip()]
+    di = [x.strip() for x in _as_str_list(life_summary.get("defects_intercepted")) if x.strip()]
     missing = []
     if not cc:
         missing.append("core_contributions")
@@ -1082,11 +1098,11 @@ def resume_ecosystem(
 def sanitize_stage_agents(
     state: dict[str, Any],
     *,
-    reason: str = "按 v12.2 五阶段严格隔离清理历史跨阶段残留节点",
+    reason: str = "按 v12.7 五阶段严格隔离清理历史跨阶段残留节点",
     save: bool = True,
 ) -> tuple[dict[str, Any], list[str]]:
     """
-    清理 state['agents'] 中不属于当前阶段专职隔离表、已处于 FROZEN_KILLED/killed、
+    清理 state['agents'] 中不属于当前阶段专职隔离表、已处于 FROZEN_KILLED/ARCHIVED/killed/archived、
     或同一单例角色（如 chief_director）多出的旧代僵尸节点，无损归档入沉淀库。
     """
     ensure_dirs()
@@ -1100,14 +1116,14 @@ def sanitize_stage_agents(
     archived_ids: list[str] = []
     cids_to_kill: list[str] = []
     tag = mk_id("SANITIZE")
-    # 针对单例角色保留最新（generation 最大、且非 killed）的一位
+    # 针对单例角色保留最新（generation 最大、且非 dead/archived）的一位
     best_singleton_id: dict[str, str] = {}
     for srole in SINGLETON_ROLES:
         cands = [
             a for a in state.get("agents", [])
             if a.get("role_id") == srole
-            and a.get("status") != "FROZEN_KILLED"
-            and a.get("live_state") != "killed"
+            and a.get("status") not in ("FROZEN_KILLED", "ARCHIVED")
+            and a.get("live_state") not in ("killed", "archived")
         ]
         if cands:
             cands.sort(key=lambda x: int(x.get("generation") or 1), reverse=True)
@@ -1115,7 +1131,7 @@ def sanitize_stage_agents(
 
     for ag in state.get("agents", []):
         rid = ag.get("role_id", "")
-        is_dead = ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed"
+        is_dead = ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived")
         is_dup_singleton = rid in SINGLETON_ROLES and best_singleton_id.get(rid) != ag.get("agent_id")
         if rid in allowed and not is_dead and not is_dup_singleton:
             kept.append(ag)
@@ -1126,13 +1142,13 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.6_strict_stage_isolated_full_zero_bypass"
+    state["version"] = "v12.7_strict_stage_isolated_systematic_hardened"
     if archived_ids:
         append_log(
             state,
             category="STAGE_GATE",
             severity="MAJOR",
-            actor_label="极简守护层（v12.2 隔离巡检）",
+            actor_label="极简守护层（v12.7 隔离巡检）",
             target_label=curr_stage,
             action="STALE_STAGE_AGENTS_SANITIZED",
             detail=f"在阶段 {curr_stage} 自动清理归档跨阶段/已失效历史节点 {len(archived_ids)} 位：{', '.join(archived_ids)}。",
@@ -1234,10 +1250,13 @@ def register_experiment(
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁注册新实验组！")
     if state.get("research_stage") != "EXP_EXECUTION":
         raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 4 (EXP_EXECUTION) 注册实验组！")
-    if any(e.get("exp_id") == exp_id for e in state.get("experiments", [])):
-        raise ValueError(f"DUPLICATE_EXPERIMENT_ID: 实验组 {exp_id} 已存在！")
+    clean_exp_id = str(exp_id or "").strip()
+    if not clean_exp_id:
+        raise ValueError("INVALID_EXPERIMENT_ID: exp_id 不能为空或纯空白！")
+    if any(e.get("exp_id") == clean_exp_id for e in state.get("experiments", [])):
+        raise ValueError(f"DUPLICATE_EXPERIMENT_ID: 实验组 {clean_exp_id} 已存在！")
     exp = {
-        "exp_id": exp_id,
+        "exp_id": clean_exp_id,
         "name": name,
         "idea_id": idea_id,
         "milestone": milestone,
@@ -1372,11 +1391,13 @@ def kill_experiment(
     if exp.get("status") in KILLED_EXPERIMENT_STATUSES:
         raise RuntimeError(f"EXPERIMENT_ALREADY_KILLED: 实验组 {exp_id} 当前状态为 {exp.get('status')}，严禁重复斩杀覆盖原始尸检记录！")
 
-    kill_id = str((postmortem or {}).get("kill_id") or mk_id("KILL"))
+    kill_id = str((postmortem or {}).get("kill_id") or mk_id("KILL")).strip() or mk_id("KILL")
     pm_file_str = ""
     if postmortem:
         if not isinstance(postmortem, dict):
             raise ValueError("POSTMORTEM_INVALID: postmortem 必须是结构化字典！")
+        if any(str(existing_pm.get("kill_id") or "") == kill_id for existing_pm in state.get("killed_ideas", [])):
+            raise ValueError(f"DUPLICATE_KILL_ID: 尸检编号 {kill_id} 已存在，严禁覆盖历史斩杀档案！")
         idea_id = str(postmortem.get("idea_id") or exp.get("idea_id") or exp_id)
         pm = {
             "kill_id": kill_id,
@@ -1491,8 +1512,11 @@ def register_audit(
             f"AUDITOR_ROLE_REQUIRED_FOR_STAGE: 阶段 {curr_stage} 的官方严审单仅允许由专职审稿官 {list(required_auditors)} 签发，严禁 {aud_ag['role_id']} 越权伪造审计单！"
         )
 
-    if any(a.get("audit_id") == audit_id for a in state.get("audits", [])):
-        raise ValueError(f"DUPLICATE_AUDIT_ID: 严审单编号 {audit_id} 已存在！")
+    clean_audit_id = str(audit_id or "").strip()
+    if not clean_audit_id:
+        raise ValueError("INVALID_AUDIT_ID: audit_id 不能为空或纯空白！")
+    if any(a.get("audit_id") == clean_audit_id for a in state.get("audits", [])):
+        raise ValueError(f"DUPLICATE_AUDIT_ID: 严审单编号 {clean_audit_id} 已存在！")
 
     curr_iter = int(state.get("research_iteration") or 1)
     bound_exp_id = str(aud_ag.get("experiment_id") or "").strip()
@@ -1502,6 +1526,11 @@ def register_audit(
             f"AUDITOR_EXPERIMENT_MISMATCH: 审核员 {auditor_agent_id} 专属于实验组 {bound_exp_id}，严禁越权代签实验组 {req_exp_id} 的审计单！"
         )
     eff_exp_id = bound_exp_id or req_exp_id
+    if curr_stage == "EXP_EXECUTION" and eff_exp_id:
+        reg_exps = [e for e in state.get("experiments", []) if int(e.get("iteration") or 1) == curr_iter]
+        if reg_exps and not any(e.get("exp_id") == eff_exp_id for e in reg_exps):
+            raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {eff_exp_id} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
+    audit_id = clean_audit_id
 
     if findings is not None:
         if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
@@ -1598,9 +1627,11 @@ def advance_stage(
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先解冻再推进阶段！")
     curr_stage = state.get("research_stage", "IDLE")
+    if curr_stage not in STAGE_INDEX:
+        raise ValueError(f"INVALID_CURRENT_STAGE: 当前状态阶段 {curr_stage!r} 非法，拒绝推进！")
     if next_stage not in STAGE_ORDER:
         raise ValueError(f"INVALID_NEXT_STAGE: {next_stage} 不在合法五阶段 {STAGE_ORDER} 中")
-    curr_idx = STAGE_INDEX.get(curr_stage, 0)
+    curr_idx = STAGE_INDEX[curr_stage]
     next_idx = STAGE_INDEX[next_stage]
     if next_idx != curr_idx + 1:
         raise RuntimeError(
@@ -1834,9 +1865,11 @@ def rewind_stage(
             f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先解冻或显式传入 unfreeze=True 再执行科学阶段回退！"
         )
     curr_stage = state.get("research_stage", "IDLE")
+    if curr_stage not in STAGE_INDEX:
+        raise ValueError(f"INVALID_CURRENT_STAGE: 当前状态阶段 {curr_stage!r} 非法，拒绝回退！")
     if target_stage not in STAGE_ORDER:
         raise ValueError(f"INVALID_REWIND_TARGET: {target_stage} 必须是 {STAGE_ORDER} 之一")
-    curr_idx = STAGE_INDEX.get(curr_stage, 0)
+    curr_idx = STAGE_INDEX[curr_stage]
     target_idx = STAGE_INDEX[target_stage]
     if target_idx >= curr_idx:
         raise RuntimeError(
@@ -1884,7 +1917,9 @@ def rewind_stage(
     if killed_idea is not None:
         if not isinstance(killed_idea, dict):
             raise ValueError("POSTMORTEM_INVALID: killed_idea 必须是结构化字典！")
-        kill_id = str(killed_idea.get("kill_id") or mk_id("KILL"))
+        kill_id = str(killed_idea.get("kill_id") or mk_id("KILL")).strip() or mk_id("KILL")
+        if any(str(existing_pm.get("kill_id") or "") == kill_id for existing_pm in state.get("killed_ideas", [])):
+            raise ValueError(f"DUPLICATE_KILL_ID: 尸检编号 {kill_id} 已存在，严禁覆盖历史斩杀档案！")
         idea_id = str(killed_idea.get("idea_id") or "IDEA-UNKNOWN")
         codename = str(killed_idea.get("codename") or idea_id)
         pm = {
@@ -2054,6 +2089,10 @@ def upsert_agent(
 ) -> dict[str, Any]:
     if role_id not in ROLE_META:
         raise ValueError(f"UNKNOWN_ROLE_ID: 未知角色 {role_id!r}，合法角色为 {sorted(ROLE_META.keys())}")
+    if int(context_limit_tokens or 0) <= 0:
+        raise ValueError(f"INVALID_CONTEXT_LIMIT_TOKENS: context_limit_tokens 必须大于 0（当前 {context_limit_tokens!r}）！")
+    experiment_id = str(experiment_id or "").strip()
+    scope_tag = str(scope_tag or "").strip()
     if state.get("global_frozen") and not allow_frozen:
         raise RuntimeError(
             f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先调用 resume_ecosystem() 解冻后再创建或激活子会话！"
@@ -2304,6 +2343,10 @@ def record_dispatch_started(
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
     if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
         raise RuntimeError(
+            f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，严禁向已终止或归档节点写回 I/O 复活状态！"
+        )
+    if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(
             f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，已终止或归档，严禁向死节点派活！"
         )
 
@@ -2457,6 +2500,10 @@ def record_agent_io(
     ag = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
     if not ag:
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
+    if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(
+            f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，严禁向已终止或归档节点写回 I/O 复活状态！"
+        )
     if transcript_uri:
         ag["transcript_uri"] = transcript_uri
     elif not ag.get("transcript_uri") and ag.get("conversation_id"):
@@ -2540,6 +2587,10 @@ def track_session_tokens(
     ag = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
     if not ag:
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
+    if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(
+            f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，严禁向已终止或归档节点写回 I/O 复活状态！"
+        )
 
     limit = max(1, int(ag.get("context_limit_tokens") or 128000))
     # 优先采收真实 transcript.jsonl 精确 API Token，杜绝在 exact_api 基础上叠加字符估算造成双重计数！
@@ -2840,6 +2891,8 @@ def complete_agent_rotation(
 
     old_cid = str(out_ag.get("conversation_id") or "").strip()
     inc_cid_clean = str(incoming_conversation_id or "").strip()
+    if not inc_cid_clean:
+        raise ValueError("INVALID_INCOMING_CONVERSATION_ID: 换代接棒必须提供真实非空的新代 conversation_id！")
     router_cid = str(state.get("router_conversation_id") or "").strip()
     # 原子性预校验（严禁在修改 state 或落盘 vault 后才报错，并彻底堵死复用旧代 conversation_id 或撞车其他活跃节点 ID；允许原地复用 outgoing_agent_id 槽位升级 Gen-(N+1)！）
     if incoming_agent_id != outgoing_agent_id and any(a.get("agent_id") == incoming_agent_id for a in state.get("agents", [])):

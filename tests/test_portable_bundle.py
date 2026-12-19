@@ -1,4 +1,4 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12.6."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.7."""
 from __future__ import annotations
 
 import hashlib
@@ -1444,6 +1444,140 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             # resolve_transcript_path rejects traversal
             self.assertEqual(lr.resolve_transcript_path("..\\..\\secret"), "")
             self.assertEqual(lr.resolve_transcript_path("../../secret"), "")
+
+    def test_v12_7_systematic_10dim_audit_fixes(self) -> None:
+        """Regression suite for all 21 v12.7 systematic 10-dimension audit bugs."""
+        import handoff_auditor as ha
+        from models import AgentInstance, AgentStatus, AgentTask, FetchedPaper, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+
+        # 1. paper_fetcher: format/template/resubmitted/arXiv journal_ref/legacy IDs/PDF magic in verify_paper_grounding
+        self.assertEqual(pf.infer_acceptance_from_arxiv(comment="15 pages, 4 figures, NeurIPS 2025 format")["acceptance_status"], "PREPRINT_UNREVIEWED")
+        self.assertEqual(pf.infer_acceptance_from_arxiv(comment="15 pages, formatted for ICLR 2026 template")["acceptance_status"], "PREPRINT_UNREVIEWED")
+        self.assertEqual(pf.infer_acceptance_from_arxiv(comment="Resubmitted to ICML 2026")["acceptance_status"], "UNDER_REVIEW")
+        self.assertEqual(pf.infer_acceptance_from_arxiv(journal_ref="arXiv preprint arXiv:2501.00001")["acceptance_status"], "PREPRINT_UNREVIEWED")
+        self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/cs/0601001v1"), "cs/0601001v1")
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = pathlib.Path(td)
+            # Legacy arXiv ID saves cleanly without slash-path failure
+            leg = pf.archive_verified_paper_local(
+                vault_dir=str(tmp_dir), arxiv_id="cs/0601001v1", title="Legacy", authors=["A"],
+                venue_year="arXiv 2006", abstract_excerpt="abs", extracted_metrics=[], key_hyperparams=[],
+                fetched_by="scout", raw_content=b"%PDF-1.4\nlegacy", acceptance_status="PREPRINT_UNREVIEWED",
+                accepted_venue="未接收（仅 arXiv 预印本）",
+            )
+            self.assertTrue(pathlib.Path(leg.local_path).is_file())
+            self.assertTrue(pf.verify_paper_grounding(leg, require_acceptance_verified=True)[0])
+            # Fake HTML masquerading as .pdf rejected by verify_paper_grounding
+            fake_pdf = tmp_dir / "fake.pdf"
+            fake_pdf.write_bytes(b"<html>429 Too Many Requests</html>")
+            bad_fp = FetchedPaper(
+                "P-FAKE", "2501.00001", "t", ["a"], "v", "u", "pu", str(fake_pdf),
+                pf.sha256_file(str(fake_pdf)), 34, "b", acceptance_status="ACCEPTED", accepted_venue="ICML 2025",
+            )
+            ok, msg = pf.verify_paper_grounding(bad_fp, require_acceptance_verified=True)
+            self.assertFalse(ok)
+            self.assertIn("%PDF-", msg)
+
+            # 2. handoff_auditor: hex literal 0x100 rejected by G8; None life_summary & trajectory events don't crash
+            out = AgentInstance("A1", "chief_director", "主", 1, AgentStatus.HANDOFF_AUDITING, 90000, tasks=[AgentTask("TASK-1", "t", "d", "u", "A1", status="IN_PROGRESS")])
+            aud = AgentInstance("A2", "handoff_auditor", "审", 1, AgentStatus.ACTIVE, 1000)
+            pkg = HandoffPackage(
+                revision=1,
+                verified_facts=[{"claim": "ptr check", "evidence": "a.py", "protocol": "addr 0x100"}],
+                disputed_or_unverified=[{"item": "r", "evidence": "AUD-1"}],
+                open_hypotheses=[{"hypothesis": "h", "falsification_plan": "f"}],
+                known_pitfalls_and_failures=[{"pitfall": "p", "evidence": "err.log", "prohibition": "no"}],
+                exact_resume_breakpoint={"current_state": "Stage 2 active now", "first_atomic_action": "Run check next step", "precheck_gate": "Verify sha256", "blockers": "Handle TASK-1 now"},
+                redline_checklist=[{"redline": "r1", "status": "ok"}, {"redline": "r2", "status": "ok"}, {"redline": "r3", "status": "ok"}],
+                inter_agent_commitments=[{"peer": "B1", "item": "x", "status": "open"}],
+                unresolved_blockers=[],
+                life_trajectory_snapshot=[None, {"timestamp": "2026-01-01", "summary": "s", "detail": "detail long"}, {}],  # type: ignore[list-item]
+                life_summary=None,  # type: ignore[arg-type]
+            )
+            res = ha.audit_handoff_package(pkg, out, aud)
+            g_map = {g.gate_id: g for g in res.gate_scores}
+            self.assertFalse(g_map["G8"].passed)
+            self.assertFalse(g_map["G9"].passed)
+            self.assertFalse(g_map["G10"].passed)
+
+            # 3. harvest_transcript survives malformed token lines & non-dict JSON lines
+            tp = tmp_dir / "mixed.jsonl"
+            tp.write_text("\n".join([
+                "[1, 2, 3]",
+                '"plain string"',
+                '{"type":"PLANNER_RESPONSE","input_tokens":"bad","cache_read_tokens":null,"output_tokens":10}',
+                '{"type":"PLANNER_RESPONSE","input_tokens":20000,"cache_read_tokens":5000,"output_tokens":500}',
+                '{"type":"PLANNER_RESPONSE","input_tokens":-100,"cache_read_tokens":0,"output_tokens":0}',
+            ]), encoding="utf-8")
+            hv = lr.harvest_transcript(str(tp))
+            self.assertEqual(hv["token_source"], "exact_api")
+            self.assertEqual(hv["estimated_tokens"], 25500)
+
+            # 4. live_runtime edge/state/validation locks
+            lr.set_base_dir(tmp_dir)
+            st = lr.create_empty_state(router_conversation_id="router-OLD", artifact_dir=str(tmp_dir / "art-old"))
+            lr.create_checkpoint(st, label="cp-old")
+            st["router_conversation_id"] = "router-NEW"
+            st["artifact_dir"] = str(tmp_dir / "art-new")
+            restored, _ = lr.rollback_checkpoint(st, "CP-001")
+            self.assertEqual(restored["router_conversation_id"], "router-NEW")
+            self.assertEqual(restored["artifact_dir"], str(tmp_dir / "art-new"))
+
+            # Corrupted stage rejected
+            st_bad = lr.create_empty_state(router_conversation_id="r1", artifact_dir=str(tmp_dir))
+            st_bad["research_stage"] = "CORRUPTED_STAGE"
+            with self.assertRaises(ValueError):
+                lr.advance_stage(st_bad, "SURVEY")
+            with self.assertRaises(ValueError):
+                lr.rewind_stage(st_bad, "SURVEY", reason="x")
+
+            # Whitespace IDs, zero context_limit_tokens, string life_summary
+            st2 = lr.create_empty_state(router_conversation_id="r2", artifact_dir=str(tmp_dir))
+            st2["research_stage"] = "EXP_EXECUTION"
+            with self.assertRaises(ValueError):
+                lr.register_experiment(st2, exp_id="   ", name="Blank")
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st2, agent_id="CA-WS", role_id="code_auditor", experiment_id="   ", conversation_id="ca-ws")
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st2, agent_id="CA-Z", role_id="code_auditor", experiment_id="EXP-1", conversation_id="ca-z", context_limit_tokens=0)
+            ls_str = lr._validate_real_life_summary({"core_contributions": "did real work", "mistakes_and_reflections": "learned lesson", "advice_to_successor": "check logs"})
+            self.assertEqual(ls_str["core_contributions"], ["did real work"])
+
+            # Duplicate kill_id blocked in both kill_experiment & rewind_stage
+            lr.register_experiment(st2, exp_id="EXP-1", name="E1")
+            lr.register_experiment(st2, exp_id="EXP-2", name="E2")
+            lr.kill_experiment(st2, "EXP-1", reason="r1", postmortem={"kill_id": "KILL-UNIQUE", "idea_id": "I1"})
+            with self.assertRaises(ValueError):
+                lr.kill_experiment(st2, "EXP-2", reason="r2", postmortem={"kill_id": "KILL-UNIQUE", "idea_id": "I2"})
+            with self.assertRaises(ValueError):
+                lr.rewind_stage(st2, "IDEA_DESIGN", reason="r3", killed_idea={"kill_id": "KILL-UNIQUE", "idea_id": "I3", "root_cause_analysis": "x", "do_not_repeat_lessons": ["y"], "empirical_metrics_summary": "z"})
+
+            # Nonexistent Stage 4 experiment_id in register_audit blocked; whitespace audit_id blocked
+            lr.upsert_agent(st2, agent_id="CA-U", role_id="code_auditor", experiment_id="EXP-1", conversation_id="ca-u")
+            with self.assertRaises(ValueError):
+                lr.register_audit(st2, audit_id="   ", auditor_agent_id="CA-U", target_subject="x", audit_type="CODE_AUDIT", verdict="PASS", summary="ok")
+            st2["agents"].append({"agent_id": "CA-UNBOUND", "role_id": "code_auditor", "role_name": "代码审核员", "generation": 1, "status": "ACTIVE", "live_state": "idle", "experiment_id": "", "conversation_id": "ca-ub"})
+            with self.assertRaises(ValueError):
+                lr.register_audit(st2, audit_id="AUD-GHOST", auditor_agent_id="CA-UNBOUND", target_subject="x", audit_type="CODE_AUDIT", verdict="PASS", summary="ok", experiment_id="EXP-NO-SUCH")
+
+            # sanitize_stage_agents never keeps ARCHIVED Gen-9 chief over live Gen-1 chief
+            st3 = lr.create_empty_state(router_conversation_id="r3", artifact_dir=str(tmp_dir))
+            st3["agents"].append({"agent_id": "OLD-ARCH", "role_id": "chief_director", "role_name": "主管", "generation": 9, "status": "ARCHIVED", "live_state": "archived", "conversation_id": "old-9"})
+            lr.upsert_agent(st3, agent_id="C-LIVE", role_id="chief_director", generation=1, conversation_id="c-live")
+            lr.sanitize_stage_agents(st3)
+            self.assertEqual([a["agent_id"] for a in st3["agents"]], ["C-LIVE"])
+
+            # record_agent_io rejects FROZEN_KILLED agent; complete_agent_rotation rejects blank incoming_conversation_id
+            lr.upsert_agent(st3, agent_id="HO-1", role_id="handoff_auditor", conversation_id="ho-1")
+            st3["agents"][0]["context_pct"] = 72.0
+            gp = _good_handoff_pkg()
+            lr.audit_runtime_handoff(st3, handoff_id="HO-BLANK-CID", outgoing_agent_id="C-LIVE", incoming_label="C2", auditor_agent_id="HO-1", pkg_dict=gp, auto_inject_blockers=False)
+            with self.assertRaises(ValueError):
+                lr.complete_agent_rotation(st3, handoff_id="HO-BLANK-CID", outgoing_agent_id="C-LIVE", incoming_agent_id="C2", incoming_conversation_id="   ", life_summary=gp["life_summary"])
+            lr.emergency_stop(st3, reason="stop")
+            with self.assertRaises(RuntimeError):
+                lr.record_agent_io(st3, agent_id="C-LIVE", title="ghost", input_from="u", input_prompt="p", output_to="u", output_verdict="DELIVERED", output_summary="s", output_deliverable="d")
 
 
 if __name__ == "__main__":

@@ -63,10 +63,11 @@ PROVENANCE_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
-# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐，严加词边界防 "case"/"research"/"time"/"stdlib" 误匹配放行！）
+# 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐，严加词边界防 "case"/"research"/"time"/"stdlib"/"0x100" 误匹配放行！）
 PROTOCOL_QUANT_PATTERN = re.compile(
     r"(?:\b(?:seed=\d+|avg@\d+|n=\d+|N=\d+|64K|16K|GiB|eps=|lr=|FKL|RKL|TIM|std|SE|tokens?|tok/s|bpw)\b"
-    r"|\d+\s*(?:题|步|轮|篇)|%|\d+(?:\.\d+)?(?:×|x(?![A-Za-z])))",
+    r"|\d+\s*(?:题|步|轮|篇)|%"
+    r"|(?<![0-9A-Za-z_])(?:[1-9]\d*(?:\.\d+)?|0\.\d+)(?:×|x(?![A-Za-z0-9_])))",
     re.IGNORECASE,
 )
 
@@ -94,6 +95,7 @@ def _flatten_strings(obj) -> list[str]:
 
 
 def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
+    ls = pkg.life_summary
     blob_parts = (
         _flatten_strings(pkg.verified_facts)
         + _flatten_strings(pkg.disputed_or_unverified)
@@ -103,10 +105,10 @@ def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
         + _flatten_strings(pkg.redline_checklist)
         + _flatten_strings(pkg.inter_agent_commitments)
         + _flatten_strings(pkg.unresolved_blockers)
-        + _flatten_strings(pkg.life_summary.core_contributions)
-        + _flatten_strings(pkg.life_summary.defects_intercepted)
-        + _flatten_strings(pkg.life_summary.mistakes_and_reflections)
-        + _flatten_strings(pkg.life_summary.advice_to_successor)
+        + _flatten_strings(getattr(ls, "core_contributions", []) if ls is not None else [])
+        + _flatten_strings(getattr(ls, "defects_intercepted", []) if ls is not None else [])
+        + _flatten_strings(getattr(ls, "mistakes_and_reflections", []) if ls is not None else [])
+        + _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else [])
     )
     full_text = "\n".join(blob_parts)
     full_lower = full_text.lower()
@@ -328,11 +330,18 @@ def audit_handoff_package(
 
     # G9 (6分, 重要): 人生轨迹 Chronological Trace 完整性
     g9_issues: list[str] = []
-    if len(pkg.life_trajectory_snapshot) < 3:
+    traj = pkg.life_trajectory_snapshot if isinstance(pkg.life_trajectory_snapshot, list) else []
+    if len(traj) < 3:
         g9_issues.append("人生轨迹事件少于 3 条，无法还原完整工作演化脉络")
     else:
-        for ev in pkg.life_trajectory_snapshot:
-            if not str(ev.timestamp or "").strip() or not str(ev.summary or "").strip() or len(str(ev.detail or "").strip()) < 8:
+        for ev in traj:
+            if ev is None:
+                g9_issues.append("人生轨迹中存在空条目(None)")
+                break
+            ts = ev.get("timestamp") if isinstance(ev, dict) else getattr(ev, "timestamp", "")
+            sm = ev.get("summary") if isinstance(ev, dict) else getattr(ev, "summary", "")
+            dt = ev.get("detail") if isinstance(ev, dict) else getattr(ev, "detail", "")
+            if not str(ts or "").strip() or not str(sm or "").strip() or len(str(dt or "").strip()) < 8:
                 g9_issues.append("人生轨迹中存在缺时间戳或描述含糊的条目")
                 break
     g9_pass = len(g9_issues) == 0
@@ -340,7 +349,7 @@ def audit_handoff_package(
     gates.append(HandoffGateScore(
         gate_id="G9", gate_name="人生轨迹（Life Trajectory）完整性", weight=6,
         is_fatal_redline=False, passed=g9_pass, score=g9_score,
-        findings=f"共沉淀 {len(pkg.life_trajectory_snapshot)} 条时间戳完整的人生轨迹。" if g9_pass else "；".join(g9_issues),
+        findings=f"共沉淀 {len(traj)} 条时间戳完整的人生轨迹。" if g9_pass else "；".join(g9_issues),
     ))
     if not g9_pass:
         revisions.extend([f"[G9] {x}" for x in g9_issues])
@@ -348,9 +357,9 @@ def audit_handoff_package(
     # G10 (6分, 重要): 人生总结 Life Summary 反思与忠告深度
     ls = pkg.life_summary
     g10_issues: list[str] = []
-    cc_valid = [s for s in _flatten_strings(ls.core_contributions) if s.strip()]
-    mr_valid = [s for s in _flatten_strings(ls.mistakes_and_reflections) if s.strip()]
-    ad_valid = [s for s in _flatten_strings(ls.advice_to_successor) if s.strip()]
+    cc_valid = [s for s in _flatten_strings(getattr(ls, "core_contributions", []) if ls is not None else []) if s.strip()]
+    mr_valid = [s for s in _flatten_strings(getattr(ls, "mistakes_and_reflections", []) if ls is not None else []) if s.strip()]
+    ad_valid = [s for s in _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else []) if s.strip()]
     if len(cc_valid) < 1:
         g10_issues.append("人生总结缺少核心贡献清单")
     if len(mr_valid) < 1:

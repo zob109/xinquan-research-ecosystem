@@ -255,25 +255,26 @@
           const cH = vers.length ? 350 : 234;
           clusters.push({ exp_id: expId, name: asStr(exp.name || expId), status: asStr(exp.status), killed: false, x: ex - colW * 0.46, y: expBaseY - 40, w: colW * 0.92, h: cH });
           maxExpBottomY = Math.max(maxExpBottomY, expBaseY - 40 + cH);
-          engs.forEach(ag => {
+          const spreadX = (center, idx, total, step = 166) => total <= 1 ? center : center + (idx - (total - 1) / 2) * step;
+          engs.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex, baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, engs.length), baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
             addEdge(chiefNodeId, agId, "command", expId, true);
           });
           const audY = engs.length ? expBaseY + 128 : expBaseY + 44;
-          cAuds.forEach(ag => {
+          cAuds.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex - 82, baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex - 82, idx, cAuds.length, 158), baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
             engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", "代码送审", true));
           });
-          eAuds.forEach(ag => {
+          eAuds.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex + 82, baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex + 82, idx, eAuds.length, 158), baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
             engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", "公平送审", false));
           });
-          vers.forEach(ag => {
+          vers.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex, baseY: audY + 114, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, vers.length), baseY: audY + 114, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
             addEdge(agId, chiefNodeId, "feedback", "验真回传", false);
           });
         });
@@ -283,10 +284,14 @@
       if (killedExps.length && ui.showKilledExps) {
         const kBaseY = maxExpBottomY + 78;
         const kStartX = cx - (killedExps.length * killedColW) / 2 + killedColW / 2;
+        const seenKilledIds = new Set();
         killedExps.forEach((kexp, ki) => {
           const kx = kStartX + ki * killedColW;
           const kH = 128;
           const kExpId = asStr(kexp.exp_id || `KILLED-${ki + 1}`);
+          const baseKId = `NODE_KILLED_EXP_${kExpId}`;
+          const knodeId = seenKilledIds.has(baseKId) ? `${baseKId}_${ki}` : baseKId;
+          seenKilledIds.add(knodeId);
           clusters.push({
             exp_id: kExpId,
             name: asStr(kexp.name || kExpId),
@@ -298,7 +303,6 @@
             w: killedColW * 0.9,
             h: kH
           });
-          const knodeId = `NODE_KILLED_EXP_${kExpId}`;
           addNode({
             id: knodeId,
             kind: "killed_exp",
@@ -367,7 +371,7 @@
           });
           addEdge("NODE_KILLED_EXPLORED", "NODE_VAULT", "killed", "灰阶探索轨迹", false);
         } else if (killedExps.length && ui.showKilledExps) {
-          killedExps.forEach((kexp, ki) => addEdge(`NODE_KILLED_EXP_${asStr(kexp.exp_id || `KILLED-${ki + 1}`)}`, "NODE_VAULT", "killed", "尸检沉淀", false));
+          nodes.filter(n => n.kind === "killed_exp").forEach(kn => addEdge(kn.id, "NODE_VAULT", "killed", "尸检沉淀", false));
         }
       }
 
