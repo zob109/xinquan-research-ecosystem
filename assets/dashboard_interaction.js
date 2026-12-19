@@ -20,15 +20,18 @@
       let tabBody = "";
       if (ui.drawerTab === "io") {
         tabBody = ios.length ? ios.map((rec, i) => {
-          const v = rec.output?.verdict || "DELIVERED";
+          const v = String(rec.output?.verdict || "DELIVERED");
           const bad = ["VETO_BLOCKER", "REJECT", "BLOCKED"].includes(v);
           const inProg = v === "IN_PROGRESS";
+          const isPassLike = ["PASS", "APPROVED", "DELIVERED", "COMPLETED", "VERIFIED", "DONE", "READY"].includes(v) || v.startsWith("APPROVED_") || v.startsWith("PASS_");
+          const vCls = bad ? "pill-rose" : inProg ? "pill-cyan" : v === "SUPREME_OVERRIDE" ? "pill-amber" : isPassLike ? "pill-emerald" : "pill-slate";
+          const vTxtCls = bad ? "xq-rose" : inProg ? "xq-cyan" : v === "SUPREME_OVERRIDE" ? "xq-amber" : isPassLike ? "xq-emerald" : "xq-muted";
           const snapTools = (Array.isArray(rec.tool_calls_snapshot) ? rec.tool_calls_snapshot : (i === 0 ? tools : [])).filter(t => t && typeof t === "object");
           const recArts = asArr(rec.output?.artifacts);
           return `
             <div class="io-card p-3 space-y-2.5">
               <div class="flex flex-wrap justify-between gap-2 border-b border-teal-500/15 pb-1.5">
-                <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-cyan">#${ios.length - i}</span><span class="font-semibold">${esc(rec.title)}</span><span class="pill ${bad ? "pill-rose" : inProg ? "pill-cyan" : "pill-emerald"} mono">${inProg ? "● 执行中" : esc(v)}</span></div>
+                <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-cyan">#${ios.length - i}</span><span class="font-semibold">${esc(rec.title)}</span><span class="pill ${vCls} mono">${inProg ? "● 执行中" : esc(v)}</span></div>
                 <span class="mono xq-muted">${esc(rec.timestamp)} · ctx ${rec.context_pct ?? 0}%</span>
               </div>
               <div class="io-in-box p-2.5 space-y-1">
@@ -37,7 +40,7 @@
               </div>
               ${snapTools.length ? `<div class="xq-sub p-2 space-y-1"><div class="font-semibold xq-teal">🔧 执行动作（${snapTools.length} 步）</div><div class="flex flex-wrap gap-1">${snapTools.map((t, ti) => `<span class="pill pill-slate mono">#${ti + 1} ${esc(t.tool)}${t.summary ? ` · ${esc(asStr(t.summary).slice(0, 36))}` : ""}</span>`).join("")}</div></div>` : ""}
               <div class="${bad ? "io-out-box-rose" : "io-out-box"} p-2.5 space-y-1">
-                <div class="font-semibold ${bad ? "xq-rose" : inProg ? "xq-cyan" : "xq-emerald"}">${inProg ? "⏳ 当前执行进展" : `📤 真实会话输出（交付给：${esc(rec.output?.to || "唯一科研主管")}）`}</div>
+                <div class="font-semibold ${vTxtCls}">${inProg ? "⏳ 当前执行进展" : `📤 真实会话输出（交付给：${esc(rec.output?.to || "唯一科研主管")}）`}</div>
                 <div class="font-medium">${esc(rec.output?.summary || "")}</div>
                 <pre class="io-pre">${esc(rec.output?.deliverable_body || "")}</pre>
                 ${recArts.length ? `<div class="flex flex-wrap gap-1 pt-1">${recArts.map(a => `<span class="pill pill-teal mono">${esc(a)}</span>`).join("")}</div>` : ""}

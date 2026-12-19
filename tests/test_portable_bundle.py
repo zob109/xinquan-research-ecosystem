@@ -1922,6 +1922,112 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.register_paper(st, fp)
             self.assertEqual(len(st["papers"]), 1)
 
+    def test_v12_11_dark_corner_veto_role_null_cp_rotation_limit_and_killed_audit(self) -> None:
+        """Regression suite for all 9 v12.11 dark-corner bugs + phantom regex tool guard + cross-role track auto-supersede."""
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            gp = _good_handoff_pkg()
+
+            # 1. Cross-role PASS must NOT clear empty-track or same-track VETO from another auditor role; SUPREME_OVERRIDE still clears
+            st_v = lr.create_empty_state(router_conversation_id="r-v", artifact_dir=td)
+            st_v["research_stage"] = "EXP_EXECUTION"
+            st_v["audits"] = [
+                {"audit_id": "CA-PASS", "stage": "EXP_EXECUTION", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "CODE_AUDIT", "auditor_role_id": "code_auditor", "verdict": "PASS"},
+                {"audit_id": "EA-VETO-LEGACY", "stage": "EXP_EXECUTION", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "", "auditor_role_id": "experiment_auditor", "verdict": "VETO_BLOCKER"},
+            ]
+            self.assertEqual([a["audit_id"] for a in lr.get_unresolved_stage_vetoes(st_v, "EXP_EXECUTION")], ["EA-VETO-LEGACY"])
+            st_v["audits"].insert(0, {"audit_id": "EA-PASS", "stage": "EXP_EXECUTION", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "EXEC_AUDIT", "auditor_role_id": "experiment_auditor", "verdict": "PASS"})
+            self.assertEqual(lr.get_unresolved_stage_vetoes(st_v, "EXP_EXECUTION"), [])
+            # Same non-empty track collision across roles: code_auditor PASS must NOT clear experiment_auditor VETO
+            st_v["audits"] = [
+                {"audit_id": "CA-MAIN-PASS", "stage": "EXP_EXECUTION", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "MAIN", "auditor_role_id": "code_auditor", "verdict": "PASS"},
+                {"audit_id": "EA-MAIN-VETO", "stage": "EXP_EXECUTION", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "MAIN", "auditor_role_id": "experiment_auditor", "verdict": "VETO_BLOCKER"},
+            ]
+            self.assertEqual([a["audit_id"] for a in lr.get_unresolved_stage_vetoes(st_v, "EXP_EXECUTION")], ["EA-MAIN-VETO"])
+            st_v["audits"].insert(0, {"audit_id": "OVR-MAIN", "stage": "EXP_EXECUTION", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "MAIN", "auditor_role_id": "", "verdict": "SUPREME_OVERRIDE"})
+            self.assertEqual(lr.get_unresolved_stage_vetoes(st_v, "EXP_EXECUTION"), [])
+
+            # register_audit auto-supersede must NOT cross auditor roles even on identical audit_track
+            lr.register_experiment(st_v, exp_id="EXP-1", name="Active")
+            lr.upsert_agent(st_v, agent_id="CA-1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
+            lr.upsert_agent(st_v, agent_id="EA-1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="cid-ea1")
+            st_v["audits"] = []
+            ea_veto = lr.register_audit(st_v, audit_id="EA-S1", auditor_agent_id="EA-1", target_subject="cfg", audit_type="EXPERIMENT_AUDIT", audit_track="SHARED", verdict="VETO_BLOCKER", summary="bad")
+            lr.register_audit(st_v, audit_id="CA-S1", auditor_agent_id="CA-1", target_subject="code", audit_type="CODE_AUDIT", audit_track="SHARED", verdict="PASS", summary="ok")
+            self.assertFalse(ea_veto.get("superseded_by"))
+
+            # 2. register_audit rejects new audit signed against KILLED_BRANCH experiment
+            lr.kill_experiment(st_v, "EXP-1", reason="diverged")
+            st_v["agents"].append({"agent_id": "CA-Z", "role_id": "code_auditor", "role_name": "代码审核员", "generation": 1, "status": "ACTIVE", "live_state": "idle", "experiment_id": "EXP-1", "conversation_id": "cid-caz"})
+            with self.assertRaises(RuntimeError) as ctx_ka:
+                lr.register_audit(st_v, audit_id="CA-AFTER-KILL", auditor_agent_id="CA-Z", target_subject="dead", audit_type="CODE_AUDIT", verdict="PASS", summary="too late")
+            self.assertIn("EXPERIMENT_ALREADY_KILLED", str(ctx_ka.exception))
+
+            # 3. rollback_checkpoint handles JSON null lists & research_iteration=None safely, and syncs chief pointers when auto_sanitize=False
+            st_cp = lr.create_empty_state(router_conversation_id="r-cp", artifact_dir=td)
+            lr.upsert_agent(st_cp, agent_id="C1", role_id="chief_director", conversation_id="cid-c1")
+            cp_meta = lr.create_checkpoint(st_cp, label="null-test")
+            cp_p = pathlib.Path(cp_meta["file"])
+            cp_data = json.loads(cp_p.read_text(encoding="utf-8"))
+            for k in ("agents", "killed_ideas", "stage_rewinds", "logs", "research_iteration"):
+                cp_data[k] = None
+            cp_p.write_text(json.dumps(cp_data), encoding="utf-8")
+            restored, _ = lr.rollback_checkpoint(st_cp, cp_meta["checkpoint_id"], auto_sanitize=False)
+            self.assertEqual(restored["agents"], [])
+            self.assertEqual(restored["killed_ideas"], [])
+            self.assertEqual(restored["stage_rewinds"], [])
+            self.assertEqual(restored["research_iteration"], 1)
+            self.assertEqual(restored["active_chief_agent_id"], "")
+
+            # 4. sync_live_states skips None / non-dict entries cleanly
+            st_sync = lr.create_empty_state(router_conversation_id="r-sync", artifact_dir=td)
+            lr.upsert_agent(st_sync, agent_id="C1", role_id="chief_director", conversation_id="cid-s1")
+            self.assertEqual(lr.sync_live_states(st_sync, [None, "bad", {"conversationId": "cid-s1", "state": "running"}], refresh_transcripts=False), 1)  # type: ignore[list-item]
+            self.assertEqual(st_sync["agents"][0]["live_state"], "running")
+
+            # 5. record_dispatch_started & record_agent_io tolerate None output/tool_calls/missing containers & string context_refs/artifacts
+            ag_null = st_sync["agents"][0]
+            ag_null["io_records"] = [None, {"output": None}]
+            ag_null["tool_calls"] = None
+            del ag_null["life_trajectory"]
+            drec = lr.record_dispatch_started(st_sync, agent_id="C1", title="T1", input_from="u", input_prompt="go", context_refs="REF-SINGLE")  # type: ignore[arg-type]
+            self.assertEqual(drec["input"]["context_refs"], ["REF-SINGLE"])
+            ag_null["io_records"].append({"output": None})
+            ag_null["tool_calls"] = None
+            irec = lr.record_agent_io(st_sync, agent_id="C1", title="T1", input_from="u", input_prompt="go", output_to="u", output_verdict="DELIVERED", output_summary="ok", output_deliverable="body", context_refs="CTX-ONE", artifacts="a.md")  # type: ignore[arg-type]
+            self.assertEqual(irec["input"]["context_refs"], ["CTX-ONE"])
+            self.assertEqual(irec["output"]["artifacts"], ["a.md"])
+            self.assertEqual(len(ag_null["life_trajectory"]), 1)
+
+            # 6. complete_agent_rotation preserves custom context_limit_tokens (e.g. 256000) & handoff_threshold_pct
+            st_rot = lr.create_empty_state(router_conversation_id="r-rot", artifact_dir=td)
+            lr.upsert_agent(st_rot, agent_id="C1", role_id="chief_director", conversation_id="cid-r1", context_limit_tokens=256000)
+            st_rot["agents"][0]["handoff_threshold_pct"] = 65
+            lr.upsert_agent(st_rot, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            # 7 & 8. _validate_real_life_summary & audit_runtime_handoff tolerate non-numeric counts/pcts without ValueError
+            bad_num_pkg = json.loads(json.dumps(gp))
+            bad_num_pkg["life_summary"]["final_context_pct"] = "bad"
+            bad_num_pkg["life_summary"]["total_tasks_handled"] = "NaN"
+            bad_num_pkg["life_summary"]["total_audits_or_vetoes"] = True
+            bad_num_pkg["life_trajectory_snapshot"] = [{"phase": "WORK", "summary": "s", "detail": "d", "context_pct": "oops"}]
+            lr.audit_runtime_handoff(st_rot, handoff_id="HO-NUM", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=bad_num_pkg, auto_inject_blockers=False)
+            lr.complete_agent_rotation(st_rot, handoff_id="HO-NUM", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id="cid-r2", life_summary=bad_num_pkg["life_summary"])
+            c2 = next(a for a in st_rot["agents"] if a["agent_id"] == "C2")
+            self.assertEqual(c2["context_limit_tokens"], 256000)
+            self.assertEqual(c2["handoff_threshold_pct"], 65)
+
+            # 9. harvest_transcript ignores JSON tool-like strings embedded in non-tool events (USER_INPUT/SYSTEM_MESSAGE/PLANNER_RESPONSE w/ empty tool_calls)
+            tp_phantom = tmp / "phantom.jsonl"
+            tp_phantom.write_text("\n".join([
+                json.dumps({"type": "USER_INPUT", "text": 'Please mention {"name": "run_command"} here'}),
+                json.dumps({"type": "SYSTEM_MESSAGE", "content": '{"tool_name": "edit_file"}'}),
+                json.dumps({"type": "CHECKPOINT", "summary": '{"functionCall": "write_file"}'}),
+                json.dumps({"type": "PLANNER_RESPONSE", "input_tokens": 5000, "thinking": '{"name": "search_web"}', "tool_calls": []}),
+            ]) + "\n", encoding="utf-8")
+            hv_p = lr.harvest_transcript(str(tp_phantom))
+            self.assertEqual(hv_p["tool_calls"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

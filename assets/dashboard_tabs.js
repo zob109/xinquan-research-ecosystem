@@ -180,7 +180,7 @@
         <div class="space-y-3 text-xs">
           <div class="xq-panel p-3"><span class="text-sm font-semibold xq-teal">全生态真实严审台账（共 ${audits.length} 份）</span></div>
           ${audits.length ? audits.map(a => {
-            const avCls = ["VETO_BLOCKER", "REJECT"].includes(a.verdict) ? "pill-rose" : a.verdict === "SUPREME_OVERRIDE" ? "pill-amber" : "pill-emerald";
+            const avCls = ["VETO_BLOCKER", "REJECT"].includes(a.verdict) ? "pill-rose" : a.verdict === "SUPREME_OVERRIDE" ? "pill-amber" : a.verdict === "PASS" ? "pill-emerald" : "pill-slate";
             return `
             <div class="xq-panel p-3.5 space-y-2">
               <div class="flex flex-wrap items-center gap-1.5">

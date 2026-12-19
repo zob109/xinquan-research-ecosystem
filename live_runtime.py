@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import os
 import re
 from datetime import datetime, timezone
@@ -71,6 +72,42 @@ def _as_str_list(val: Any) -> list[str]:
     if isinstance(val, (list, tuple)):
         return [str(x) for x in val if x is not None and str(x).strip()]
     return [str(val)]
+
+
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    """安全将外部字段转为有限浮点数（拒绝 bool / NaN / Inf / 非数字字符串）。"""
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        num = float(val)
+        return num if math.isfinite(num) else default
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_nonneg_int(val: Any, default: int = 0) -> int:
+    """安全将外部字段转为非负整数（拒绝 bool / NaN / Inf / 非数字字符串）。"""
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        num = float(val)
+        if not math.isfinite(num):
+            return default
+        return max(0, int(num))
+    except (TypeError, ValueError):
+        return default
+
+
+def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
+    """将 state 中的轮次与 11 个顶层列表字段规整为安全容器（防御 JSON null 或畸形类型）。"""
+    if st.get("research_iteration") is None or isinstance(st.get("research_iteration"), bool):
+        st["research_iteration"] = 1
+    else:
+        st["research_iteration"] = max(1, _safe_nonneg_int(st.get("research_iteration"), 1) or 1)
+    for list_k in ("agents", "experiments", "papers", "audits", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
+        if not isinstance(st.get(list_k), list):
+            st[list_k] = []
+    return st
 
 
 def _maybe_log_compaction_alert(state: dict[str, Any], ag: dict[str, Any], hv: dict[str, Any], tpath: str) -> None:
@@ -489,12 +526,12 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
                                 tool_calls.append({"tool": val, "summary": summary, "timestamp": ts})
                                 matched_top = True
                                 break
-                    if not matched_top:
-                        blob = json.dumps(obj, ensure_ascii=False)
-                        for m in re.finditer(r'"(?:tool_name|toolName|functionCall|name)"\s*:\s*"([a-zA-Z0-9_:-]{3,40})"', blob):
-                            tname = m.group(1)
-                            if tname in known_tools:
-                                tool_calls.append({"tool": tname, "summary": "", "timestamp": ts})
+                        if not matched_top:
+                            blob = json.dumps(obj, ensure_ascii=False)
+                            for m in re.finditer(r'"(?:tool_name|toolName|functionCall|name)"\s*:\s*"([a-zA-Z0-9_:-]{3,40})"', blob):
+                                tname = m.group(1)
+                                if tname in known_tools:
+                                    tool_calls.append({"tool": tname, "summary": "", "timestamp": ts})
 
                 # 收集简洁可读行摘录
                 role = obj.get("role") or obj.get("type") or obj.get("kind") or ""
@@ -541,7 +578,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.10_strict_stage_isolated_winuri_hardened",
+        "version": "v12.11_strict_stage_isolated_darkcorner_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -580,11 +617,7 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
         st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
         if not isinstance(st, dict):
             st = create_empty_state()
-        if st.get("research_iteration") is None:
-            st["research_iteration"] = 1
-        for list_k in ("agents", "experiments", "papers", "audits", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
-            if not isinstance(st.get(list_k), list):
-                st[list_k] = []
+        _normalize_state_containers(st)
         if auto_sanitize:
             curr_stage = st.get("research_stage", "IDLE")
             allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
@@ -697,14 +730,14 @@ def rollback_checkpoint(
         else:
             raise FileNotFoundError(f"CHECKPOINT_FILE_MISSING: {cp_file} (fallback {fallback} also missing)")
 
-    old_cids = {a.get("conversation_id") for a in state.get("agents", []) if a.get("conversation_id")}
+    old_cids = {a.get("conversation_id") for a in state.get("agents", []) if isinstance(a, dict) and a.get("conversation_id")}
     restored = json.loads(cp_file.read_text(encoding="utf-8"))
-    restored.setdefault("research_iteration", 1)
-    restored.setdefault("killed_ideas", [])
-    restored.setdefault("stage_rewinds", [])
+    if not isinstance(restored, dict):
+        raise ValueError(f"CHECKPOINT_CORRUPTED: {cp_file} 根节点不是 JSON 对象！")
+    _normalize_state_containers(restored)
     curr_router_cid = str(state.get("router_conversation_id") or "").strip()
     curr_artifact_dir = str(state.get("artifact_dir") or "").strip()
-    new_cids = {a.get("conversation_id") for a in restored.get("agents", []) if a.get("conversation_id")}
+    new_cids = {a.get("conversation_id") for a in restored.get("agents", []) if isinstance(a, dict) and a.get("conversation_id")}
     protected = {
         curr_router_cid,
         str(restored.get("router_conversation_id") or restored.get("chief_conversation_id") or ""),
@@ -725,7 +758,7 @@ def rollback_checkpoint(
         actor_label="最高权限用户（你）",
         target_label=checkpoint_id,
         action="CHECKPOINT_ROLLED_BACK",
-        detail=f"时间节点回溯至 [{checkpoint_id}]《{target['label']}》，需终止多余真实子会话 {len(cids_to_kill)} 个。",
+        detail=f"时间节点回溯至 [{checkpoint_id}]《{target.get('label', '')}》，需终止多余真实子会话 {len(cids_to_kill)} 个。",
         verdict="ROLLED_BACK",
         evidence_refs=[checkpoint_id, *cids_to_kill],
     )
@@ -736,6 +769,8 @@ def rollback_checkpoint(
             save=False,
         )
         cids_to_kill = sorted(set(cids_to_kill) | set(extra_kills))
+    else:
+        _sync_active_chief_pointers(restored)
     save_state(restored)
     return restored, cids_to_kill
 
@@ -785,9 +820,9 @@ def _validate_real_life_summary(life_summary: Optional[dict[str, Any]]) -> dict[
         "defects_intercepted": di,
         "mistakes_and_reflections": mr,
         "advice_to_successor": ad,
-        "final_context_pct": float(life_summary.get("final_context_pct") or 0.0),
-        "total_tasks_handled": int(life_summary.get("total_tasks_handled") or 0),
-        "total_audits_or_vetoes": int(life_summary.get("total_audits_or_vetoes") or 0),
+        "final_context_pct": _safe_float(life_summary.get("final_context_pct"), 0.0),
+        "total_tasks_handled": _safe_nonneg_int(life_summary.get("total_tasks_handled"), 0),
+        "total_audits_or_vetoes": _safe_nonneg_int(life_summary.get("total_audits_or_vetoes"), 0),
     }
 
 
@@ -1000,16 +1035,30 @@ def get_unresolved_stage_vetoes(
     ]
 
     unresolved: list[dict[str, Any]] = []
-    seen_newer_pass_keys: set[tuple[str, str]] = set()
-    seen_newer_pass_exps: set[str] = set()
+    seen_newer_pass_keys: set[tuple[str, str, str]] = set()
+    seen_newer_pass_role_exps: set[tuple[str, str]] = set()
+    seen_newer_pass_untyped_exps: set[str] = set()
+    seen_newer_override_keys: set[tuple[str, str]] = set()
+    seen_newer_override_exps: set[str] = set()
     for a in stage_audits:
+        if not isinstance(a, dict):
+            continue
         v = str(a.get("verdict") or "")
         trk = str(a.get("audit_track") or "").strip()
         exp_id = str(a.get("experiment_id") or "").strip()
-        if v in ("PASS", "SUPREME_OVERRIDE"):
+        aud_role = _infer_auditor_role_id(a)
+        if v == "SUPREME_OVERRIDE":
             if trk:
-                seen_newer_pass_keys.add((trk, exp_id))
-            seen_newer_pass_exps.add(exp_id)
+                seen_newer_override_keys.add((trk, exp_id))
+            seen_newer_override_exps.add(exp_id)
+            continue
+        if v == "PASS":
+            if trk:
+                seen_newer_pass_keys.add((trk, exp_id, aud_role))
+            if aud_role:
+                seen_newer_pass_role_exps.add((exp_id, aud_role))
+            else:
+                seen_newer_pass_untyped_exps.add(exp_id)
             continue
         if v not in ("VETO_BLOCKER", "REJECT"):
             continue
@@ -1017,13 +1066,19 @@ def get_unresolved_stage_vetoes(
             continue
         if exp_id and exp_id in killed_exp_ids:
             continue
-        if trk and (trk, exp_id) in seen_newer_pass_keys:
+        if trk and ((trk, exp_id) in seen_newer_override_keys or (trk, exp_id, aud_role) in seen_newer_pass_keys):
             continue
         findings = a.get("findings")
         if isinstance(findings, list) and findings and all(isinstance(f, dict) and bool(f.get("resolved")) for f in findings):
             continue
-        if not trk and exp_id in seen_newer_pass_exps:
-            continue
+        if not trk:
+            if exp_id in seen_newer_override_exps:
+                continue
+            if aud_role:
+                if (exp_id, aud_role) in seen_newer_pass_role_exps:
+                    continue
+            elif exp_id in seen_newer_pass_untyped_exps:
+                continue
         unresolved.append(a)
     return unresolved
 
@@ -1159,7 +1214,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.10_strict_stage_isolated_winuri_hardened"
+    state["version"] = "v12.11_strict_stage_isolated_darkcorner_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1243,7 +1298,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.10_strict_stage_isolated_winuri_hardened"
+    state["version"] = "v12.11_strict_stage_isolated_darkcorner_hardened"
 
     append_log(
         state,
@@ -1565,6 +1620,11 @@ def register_audit(
         reg_exps = [e for e in state.get("experiments", []) if int(e.get("iteration") or 1) == curr_iter]
         if reg_exps and not any(e.get("exp_id") == eff_exp_id for e in reg_exps):
             raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {eff_exp_id} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
+        matched_exp = next((e for e in reg_exps if e.get("exp_id") == eff_exp_id), None)
+        if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
+            raise RuntimeError(
+                f"EXPERIMENT_ALREADY_KILLED: 实验组 {eff_exp_id} 状态为 {matched_exp.get('status')}，严禁对已斩杀分支补签新审计单！"
+            )
     audit_id = clean_audit_id
 
     if findings is not None:
@@ -1620,6 +1680,7 @@ def register_audit(
             and int(old.get("iteration") or 1) == curr_iter
             and (old.get("audit_track") or "") == track
             and str(old.get("experiment_id") or "") == eff_exp_id
+            and (not _infer_auditor_role_id(old) or _infer_auditor_role_id(old) == aud_ag["role_id"])
             and not old.get("superseded_by")
         ):
             old["superseded_by"] = audit_id
@@ -2405,10 +2466,6 @@ def record_dispatch_started(
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
     if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
         raise RuntimeError(
-            f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，严禁向已终止或归档节点写回 I/O 复活状态！"
-        )
-    if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
-        raise RuntimeError(
             f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，已终止或归档，严禁向死节点派活！"
         )
 
@@ -2453,7 +2510,7 @@ def record_dispatch_started(
             f"CONTEXT_70PCT_HARD_LOCK: 节点 {display_name(ag)} 当前处于交接锁定态 ({ag['status']}, ctx={ctx_pct}% / {threshold}%)，严禁继续派发科研业务任务！仅允许传 is_handoff_draft_task=True 令其起草 10 闸交接包。"
         )
 
-    refs_list = list(context_refs or [])
+    refs_list = _as_str_list(context_refs)
     killed = state.get("killed_ideas", [])
     if (
         require_postmortem_ack
@@ -2492,9 +2549,13 @@ def record_dispatch_started(
             "deliverable_body": "⏳ 该真实后台子会话正在独立执行中，尚未返回终态交付物；可在主聊天框点击其 conversation:// 链接直看实时轨迹，或发送「查岗」获取此刻正在调用的工具。",
             "artifacts": [],
         },
-        "tool_calls_snapshot": list(ag.get("tool_calls", []))[:25],
+        "tool_calls_snapshot": (ag.get("tool_calls") if isinstance(ag.get("tool_calls"), list) else [])[:25],
     }
-    ag["io_records"] = [r for r in ag.get("io_records", []) if r.get("output", {}).get("verdict") != "IN_PROGRESS"]
+    raw_ios = ag.get("io_records") if isinstance(ag.get("io_records"), list) else []
+    ag["io_records"] = [
+        r for r in raw_ios
+        if isinstance(r, dict) and (r.get("output") if isinstance(r.get("output"), dict) else {}).get("verdict") != "IN_PROGRESS"
+    ]
     ag["io_records"].insert(0, rec)
     return rec
 
@@ -2511,9 +2572,15 @@ def sync_live_states(
     1. 活跃节点实时同步 state/stateDetail，并自动刷新 transcript.jsonl 精确 API Token 与工具轨迹（达 70% 自动标 HANDOFF_REQUIRED）；
     2. 对 conversation_id 已不在 live_list 中的失联/跨机遗留节点自动标为 stopped，杜绝永久挂着假绿灯「● 正在干活」。
     """
-    by_cid = {str(x.get("conversationId") or ""): x for x in (live_list or []) if x.get("conversationId")}
+    by_cid = {
+        str(x.get("conversationId") or ""): x
+        for x in (live_list if isinstance(live_list, (list, tuple)) else [])
+        if isinstance(x, dict) and x.get("conversationId")
+    }
     updated = 0
     for ag in state.get("agents", []):
+        if not isinstance(ag, dict):
+            continue
         if ag.get("status") in ("ARCHIVED", "FROZEN_KILLED") or ag.get("live_state") in ("killed", "archived"):
             continue
         cid = str(ag.get("conversation_id") or "")
@@ -2591,14 +2658,23 @@ def record_agent_io(
             if hv["context_pct"] >= float(ag.get("handoff_threshold_pct") or 70) and ag.get("status") == "ACTIVE":
                 ag["status"] = "HANDOFF_REQUIRED"
             _maybe_log_compaction_alert(state, ag, hv, ag["transcript_uri"])
-    if tool_calls:
-        merged = list(ag.get("tool_calls", [])) + list(tool_calls)
+    raw_tools = ag.get("tool_calls") if isinstance(ag.get("tool_calls"), list) else []
+    if tool_calls and isinstance(tool_calls, (list, tuple)):
+        merged = list(raw_tools) + list(tool_calls)
         ag["tool_calls"] = merged[-25:]
+    else:
+        ag["tool_calls"] = raw_tools
 
+    raw_ios = ag.get("io_records") if isinstance(ag.get("io_records"), list) else []
     if output_verdict != "IN_PROGRESS":
         ag["live_state"] = "idle"
         ag["state_detail"] = f"已交付：{title[:44]}"
-        ag["io_records"] = [r for r in ag.get("io_records", []) if r.get("output", {}).get("verdict") != "IN_PROGRESS"]
+        ag["io_records"] = [
+            r for r in raw_ios
+            if isinstance(r, dict) and (r.get("output") if isinstance(r.get("output"), dict) else {}).get("verdict") != "IN_PROGRESS"
+        ]
+    else:
+        ag["io_records"] = raw_ios
 
     rec = {
         "io_id": mk_id("IO"),
@@ -2610,18 +2686,20 @@ def record_agent_io(
         "input": {
             "from": input_from,
             "prompt": input_prompt,
-            "context_refs": list(context_refs or []),
+            "context_refs": _as_str_list(context_refs),
         },
         "output": {
             "to": output_to,
             "verdict": output_verdict,
             "summary": output_summary,
             "deliverable_body": output_deliverable,
-            "artifacts": list(artifacts or []),
+            "artifacts": _as_str_list(artifacts),
         },
-        "tool_calls_snapshot": list(ag.get("tool_calls", []))[-25:],
+        "tool_calls_snapshot": list(ag["tool_calls"])[-25:],
     }
     ag["io_records"].insert(0, rec)
+    if not isinstance(ag.get("life_trajectory"), list):
+        ag["life_trajectory"] = []
     ag["life_trajectory"].append(
         {
             "timestamp": now_ts(),
@@ -2780,9 +2858,9 @@ def audit_runtime_handoff(
         defects_intercepted=_as_str_list(ls_raw.get("defects_intercepted")),
         mistakes_and_reflections=_as_str_list(ls_raw.get("mistakes_and_reflections")),
         advice_to_successor=_as_str_list(ls_raw.get("advice_to_successor")),
-        final_context_pct=float(ls_raw.get("final_context_pct") or out_ag.get("context_pct") or 70.0),
-        total_tasks_handled=int(ls_raw.get("total_tasks_handled") or len(out_ag.get("io_records") or [])),
-        total_audits_or_vetoes=int(ls_raw.get("total_audits_or_vetoes") or 0),
+        final_context_pct=_safe_float(ls_raw.get("final_context_pct"), 0.0) or _safe_float(out_ag.get("context_pct"), 70.0) or 70.0,
+        total_tasks_handled=_safe_nonneg_int(ls_raw.get("total_tasks_handled"), 0) or len(out_ag.get("io_records") if isinstance(out_ag.get("io_records"), list) else []),
+        total_audits_or_vetoes=_safe_nonneg_int(ls_raw.get("total_audits_or_vetoes"), 0),
     )
     traj_raw = pkg_dict.get("life_trajectory_snapshot") or out_ag.get("life_trajectory") or []
     traj_objs = [
@@ -2791,7 +2869,7 @@ def audit_runtime_handoff(
             phase=str(t.get("phase") or "WORK"),
             summary=str(t.get("summary") or ""),
             detail=str(t.get("detail") or ""),
-            context_pct=float(t.get("context_pct") or 0.0),
+            context_pct=_safe_float(t.get("context_pct"), 0.0),
             related_id=str(t.get("related_id") or ""),
         )
         for t in (traj_raw if isinstance(traj_raw, list) else [])
@@ -2826,9 +2904,9 @@ def audit_runtime_handoff(
         agent_id=out_ag["agent_id"],
         role_id=out_ag["role_id"],
         role_name=out_ag["role_name"],
-        generation=int(out_ag.get("generation") or 1),
+        generation=max(1, _safe_nonneg_int(out_ag.get("generation"), 1) or 1),
         status=AgentStatus.HANDOFF_AUDITING,
-        context_used_tokens=int(out_ag.get("context_used_tokens") or 0),
+        context_used_tokens=_safe_nonneg_int(out_ag.get("context_used_tokens"), 0),
         model=out_ag.get("model", "Gemini 4 Neon"),
         thinking_effort=out_ag.get("thinking_effort", "high"),
         tasks=task_objs,
@@ -2837,14 +2915,14 @@ def audit_runtime_handoff(
         agent_id=aud_ag["agent_id"],
         role_id=aud_ag["role_id"],
         role_name=aud_ag["role_name"],
-        generation=int(aud_ag.get("generation") or 1),
+        generation=max(1, _safe_nonneg_int(aud_ag.get("generation"), 1) or 1),
         status=AgentStatus.ACTIVE,
-        context_used_tokens=int(aud_ag.get("context_used_tokens") or 0),
+        context_used_tokens=_safe_nonneg_int(aud_ag.get("context_used_tokens"), 0),
         model=aud_ag.get("model", "Gemini 4 Neon"),
         thinking_effort="high",
     )
 
-    eff_blockers = list(expected_blockers or [])
+    eff_blockers = _as_str_list(expected_blockers)
     if auto_inject_blockers:
         curr_stage = state.get("research_stage", "IDLE")
         for v in get_unresolved_stage_vetoes(state, curr_stage):
@@ -2964,8 +3042,8 @@ def complete_agent_rotation(
         )
 
     clean_ls = _validate_real_life_summary(life_summary)
-    clean_ls["final_context_pct"] = float(clean_ls.get("final_context_pct") or out_ag.get("context_pct", 70.0))
-    clean_ls["total_tasks_handled"] = int(clean_ls.get("total_tasks_handled") or len(out_ag.get("io_records", [])))
+    clean_ls["final_context_pct"] = _safe_float(clean_ls.get("final_context_pct"), 0.0) or _safe_float(out_ag.get("context_pct"), 70.0) or 70.0
+    clean_ls["total_tasks_handled"] = _safe_nonneg_int(clean_ls.get("total_tasks_handled"), 0) or len(out_ag.get("io_records") if isinstance(out_ag.get("io_records"), list) else [])
 
     arch_label = "学术档案与沉淀编纂员 + 极简守护层"
     if archivist_agent_id:
@@ -3050,6 +3128,7 @@ def complete_agent_rotation(
     state["archived_agents"].insert(0, archived)
 
     # 移除旧代、同级激活新代（所有其他同级下属节点原封不动存活！）
+    out_ctx_limit = _safe_nonneg_int(out_ag.get("context_limit_tokens"), 128000) or 128000
     state["agents"] = [a for a in state["agents"] if a["agent_id"] != outgoing_agent_id]
     inc_ag = upsert_agent(
         state,
@@ -3061,9 +3140,12 @@ def complete_agent_rotation(
         conversation_id=incoming_conversation_id,
         live_state="idle",
         model=out_ag.get("model", state.get("default_model", "Gemini 4 Neon")),
+        context_limit_tokens=out_ctx_limit,
         spawned_by="极简守护层（70% 10闸过审换代）",
         handoff_id=handoff_id,
     )
+    if out_ag.get("handoff_threshold_pct") is not None:
+        inc_ag["handoff_threshold_pct"] = out_ag["handoff_threshold_pct"]
     inc_ag["predecessor_id"] = outgoing_agent_id
     inc_ag["handoff_id"] = handoff_id
     ho["status"] = "APPROVED_TRANSFERRED"
