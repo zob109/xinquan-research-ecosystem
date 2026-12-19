@@ -87,7 +87,7 @@
               </div>
               <div class="space-y-1">
                 <div class="flex justify-between"><span class="xq-muted">真实 Transcript 上下文水位（70% 强制硬锁换代${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">${p.toFixed(1)}% (~${safeNum(ag.context_used_tokens, 0).toLocaleString()} / ${safeNum(ag.context_limit_tokens, 128000).toLocaleString()} tok)</span></div>
-                <div class="ctx-track"><div class="ctx-fill" style="width:${Math.min(100, p)}%;background:${fill};"></div><div class="ctx-mark70"></div></div>
+                <div class="ctx-track"><div class="ctx-fill" style="width:${Math.max(0, Math.min(100, p))}%;background:${fill};"></div><div class="ctx-mark70"></div></div>
               </div>
               <div class="flex flex-wrap gap-1.5">
                 <button class="btn ${ui.drawerTab === "io" ? "btn-teal" : ""} py-1 px-2.5" data-drawer-tab="io">⚡ 正在干嘛 / I/O (${ios.length})</button>

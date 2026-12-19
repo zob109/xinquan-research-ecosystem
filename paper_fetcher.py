@@ -62,11 +62,11 @@ VALID_ACCEPTANCE_STATUSES = {
 }
 
 _UNDER_REVIEW_RE = re.compile(
-    r"\b(?:under\s+review|submitted\s+(?:to|for)|resubmitted\s+to|in\s+submission|under\s+submission|in\s+preparation\s+for|currently\s+under\s+review|accepted\s+for\s+review|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
+    r"\b(?:under\s+review|submitted\s+(?:to|for)|resubmitted\s+to|in\s+submission|under\s+submission|in\s+preparation\s+for|currently\s+under\s+review|accepted\s+for\s+review|accepted\s+with\s+(?:major|minor)\s+revisions?|conditionally\s+accepted|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(
-    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t|won['’]t|wouldn['’]t|cannot|can['’]t)\s+(?:yet\s+|been\s+|be\s+|likely\s+to\s+be\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|no\s+longer\s+accepted|(?:if|upon)\s+accept(?:ed|ance)|(?:awaiting|pending)\s+acceptance|(?:rejected|withdrawn|retracted|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
+    r"\b(?:(?:not|never|hasn['’]t|haven['’]t|isn['’]t|wasn['’]t|weren['’]t|won['’]t|wouldn['’]t|cannot|can['’]t)\s+(?:yet\s+|been\s+|be\s+|likely\s+to\s+be\s+|previously\s+|officially\s+|formally\s+)?(?:accepted|published|camera[- ]ready)|no\s+(?:longer\s+)?accept(?:ed|ance)|(?:if|upon)\s+accept(?:ed|ance)|(?:awaiting|pending)\s+acceptance|(?:rejected|withdrawn|retracted|desk[- ]?rejected)(?:\s+(?:from|at|by))?)\b",
     re.IGNORECASE,
 )
 _EXPLICIT_ACCEPT_RE = re.compile(
@@ -110,7 +110,7 @@ def infer_acceptance_from_arxiv(
     d = " ".join((doi or "").split())
 
     if j and not re.search(
-        r"\b(?:arxiv|preprint|withdrawn|retracted|rejected|declined|unpublished|draft|not\s+(?:yet\s+|been\s+)?accepted|under\s+review|in\s+preparation|submitted|submission)\b",
+        r"\b(?:arxiv|preprint|withdrawn|retracted|rejected|declined|unpublished|draft|technical\s+report|tech\.?\s*report|working\s+paper|manuscript|not\s+(?:yet\s+|been\s+)?accepted|under\s+review|in\s+preparation|submitted|submission)\b",
         j,
         re.IGNORECASE,
     ):
@@ -157,7 +157,7 @@ def infer_acceptance_from_arxiv(
 
     # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含模板/格式/复现/基线/目标会议/投稿/拒稿/撤稿/在审词
     if c and not re.search(
-        r"\b(?:preprint|rejected|withdrawn|retracted|submitted|submission|submitting|resubmitted|review|draft|working\s+paper|declined|denied|erratum|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|awaiting|consideration|preparation|reproduc\w*|baseline|target|prepared\s+for|written\s+for|follow[- ]?up|following|extended\s+from|based\s+on|comparison|rebuttal|survey\s+of|latex)\b",
+        r"\b(?:preprint|rejected|withdrawn|retracted|submitted|submission|submitting|resubmitted|review|draft|working\s+paper|declined|denied|erratum|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|awaiting|consideration|preparation|reproduc\w*|baseline|target|prepared\s+for|written\s+for|paper\s+for|follow[- ]?up|following|extended\s+from|based\s+on|comparison|rebuttal|survey\s+of|latex)\b",
         c,
         re.IGNORECASE,
     ):

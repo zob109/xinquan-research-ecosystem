@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Iterable
 
 from models import (
@@ -125,7 +126,7 @@ def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
         + _flatten_strings(getattr(ls, "mistakes_and_reflections", []) if ls is not None else [])
         + _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else [])
     )
-    full_text = _INVISIBLE_CHARS_RE.sub("", "\n".join(blob_parts))
+    full_text = _INVISIBLE_CHARS_RE.sub("", unicodedata.normalize("NFKC", "\n".join(blob_parts)))
     full_norm = " ".join(full_text.lower().split())
     return [term for term in VAGUE_TERMS_BLACKLIST if " ".join(term.lower().split()) in full_norm]
 

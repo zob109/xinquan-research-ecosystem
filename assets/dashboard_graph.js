@@ -124,7 +124,7 @@
     function computeGraph() {
       const nodes = [], edges = [], clusters = [], byId = {};
       const addNode = (n) => {
-        const off = ui.nodeOffsets[n.id] || { dx: 0, dy: 0 };
+        const off = hasOwn(ui.nodeOffsets, n.id) ? ui.nodeOffsets[n.id] : { dx: 0, dy: 0 };
         n.x = n.baseX + off.dx; n.y = n.baseY + off.dy;
         nodes.push(n); byId[n.id] = n; return n;
       };
@@ -140,7 +140,7 @@
       const KILLED_EXP_SET = new Set(["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"]);
       const exps = allExps.filter(e => !KILLED_EXP_SET.has(e.status));
       const killedExps = allExps.filter(e => KILLED_EXP_SET.has(e.status));
-      const activeExpIds = new Set(exps.map(e => asStr(e.exp_id)));
+      const activeExpIds = new Set(exps.map(e => asStr(e.exp_id).trim()).filter(Boolean));
       const scouts = agents.filter(a => a.role_id === "literature_scout");
       const stageSpecialistOrder = [
         "survey_synthesizer", "baseline_inspector",
@@ -150,7 +150,7 @@
         "result_verifier", "paper_writer"
       ];
       const t2 = agents
-        .filter(a => stageSpecialistOrder.includes(a.role_id) && (!a.experiment_id || !activeExpIds.has(a.experiment_id)))
+        .filter(a => stageSpecialistOrder.includes(a.role_id) && (!asStr(a.experiment_id).trim() || !activeExpIds.has(asStr(a.experiment_id).trim())))
         .sort((a, b) => stageSpecialistOrder.indexOf(a.role_id) - stageSpecialistOrder.indexOf(b.role_id));
       const maxAudRow = exps.reduce((mx, exp) => {
         const expId = asStr(exp.exp_id).trim();
@@ -204,7 +204,7 @@
         const bx = t2.length === 1 ? cx : (t2.length === 2 ? (i === 0 ? cx - t2Span : cx + t2Span) : t2StartX + i * t2Span);
         const agId = asStr(ag.agent_id);
         addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 24, baseX: bx, baseY: 438, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
-        addEdge(chiefNodeId, agId, "command", roleCmdLabel[ag.role_id] || "专职调度", true);
+        addEdge(chiefNodeId, agId, "command", hasOwn(roleCmdLabel, ag.role_id) ? roleCmdLabel[ag.role_id] : "专职调度", true);
       });
       const pairLinks = [
         ["survey_synthesizer", "baseline_inspector", "综述↔纠察"],
@@ -423,7 +423,8 @@
         const isChief = n.role_id === "chief_director";
         const ringCol = isDimmedKilled ? "#64748b" : isDanger ? "#fb7185" : isWarn ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
         const subCol = isDimmedKilled ? "#94a3b8" : isDanger ? "#fda4af" : isWarn ? "#fde68a" : "#67e8f9";
-        const circ = 2 * Math.PI * (n.r + 4), dashOff = circ * (1 - Math.min(100, n.ctx || 0) / 100);
+        const ctxPct = Math.max(0, Math.min(100, safeNum(n.ctx, 0)));
+        const circ = 2 * Math.PI * (n.r + 4), dashOff = circ * (1 - ctxPct / 100);
         const a70 = (-90 + 252) * Math.PI / 180;
         const m1x = Math.cos(a70) * (n.r + 1), m1y = Math.sin(a70) * (n.r + 1), m2x = Math.cos(a70) * (n.r + 8), m2y = Math.sin(a70) * (n.r + 8);
         const sc = (n.r * 1.48) / 64;
@@ -438,7 +439,7 @@
             <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun ? 2.2 : 1.5}" ${isDimmedKilled ? 'stroke-dasharray="3 3"' : ""}/>
             <g transform="translate(${(-32 * sc).toFixed(1)}, ${(-32 * sc).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(n.role_id, ringCol, subCol)}</g>
             ${isRun ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
-            ${n.kind === "agent" ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(n.ctx || 0)}%</text>` : ""}
+            ${n.kind === "agent" ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>` : ""}
             <rect x="-78" y="${n.r + 9}" width="156" height="${n.effort ? 44 : 38}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${isDimmedKilled ? "rgba(148,163,184,0.3)" : (isChief || isRun ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)")}" stroke-width="1"/>
             <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 20))}</text>
             ${n.effort ? `<rect x="-72" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-51" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="24" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 13))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 21))}</text>`}

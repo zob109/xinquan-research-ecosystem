@@ -2193,6 +2193,70 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 lr.conclude_research(st_na, summary="x")
             self.assertIn("STAGE5_DUAL_GATE_INCOMPLETE", str(ctx_con.exception))
 
+    def test_v12_13_endtoend_unicode_acceptance_none_agents_and_payload_guards(self) -> None:
+        """Regression suite for v12.13 NFKC evasion, tricky acceptance phrasings, None-agent resilience, and invalid paper payload."""
+        import handoff_auditor as ha
+        from models import AgentInstance, AgentStatus, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+
+        # 1. Fullwidth Unicode evasion in handoff_auditor
+        out = AgentInstance("A1", "chief_director", "主", 1, AgentStatus.HANDOFF_AUDITING, 90000)
+        aud = AgentInstance("A2", "handoff_auditor", "审", 1, AgentStatus.ACTIVE, 1000)
+        pkg_fw = HandoffPackage(
+            revision=1,
+            verified_facts=[{"claim": "ｌｏｏｋｓ ｇｏｏｄ 80%", "evidence": "a.py", "protocol": "seed=42"}],
+            disputed_or_unverified=[{"item": "r", "evidence": "AUD-1"}],
+            open_hypotheses=[{"hypothesis": "h", "falsification_plan": "f"}],
+            known_pitfalls_and_failures=[{"pitfall": "p", "evidence": "a.log", "prohibition": "no"}],
+            exact_resume_breakpoint={"current_state": "Stage 1 running cleanly", "first_atomic_action": "Do next check safely", "precheck_gate": "Check sha256 hash", "blockers": "No open blockers now"},
+            redline_checklist=[{"redline": "r1", "status": "ok"}, {"redline": "r2", "status": "ok"}, {"redline": "r3", "status": "ok"}],
+            inter_agent_commitments=[{"peer": "B1", "item": "x", "status": "open"}],
+            unresolved_blockers=[],
+            life_trajectory_snapshot=[
+                LifeTrajectoryEvent("2026-01-01", "P1", "s1", "detailed event 1", 10.0),
+                LifeTrajectoryEvent("2026-01-02", "P2", "s2", "detailed event 2", 30.0),
+                LifeTrajectoryEvent("2026-01-03", "P3", "s3", "detailed event 3", 70.0),
+            ],
+            life_summary=LifeSummary(["c1"], ["d1"], ["m1"], ["a1", "a2"], 70.0, 1, 1),
+        )
+        r_fw = ha.audit_handoff_package(pkg_fw, out, aud)
+        self.assertIn("looks good", r_fw.vague_terms_detected)
+
+        # 2. paper_fetcher tricky non-accepted phrasings
+        for kw, bad_exp in (
+            (dict(comment="No acceptance at ICML 2025"), "ACCEPTED"),
+            (dict(comment="Accepted with major revision at ICLR 2026"), "ACCEPTED"),
+            (dict(comment="Conditionally accepted at NeurIPS 2025"), "ACCEPTED"),
+            (dict(comment="Paper for ICLR 2026"), "ACCEPTED"),
+            (dict(journal_ref="Technical report 2025"), "ACCEPTED"),
+            (dict(journal_ref="Working paper 2025"), "ACCEPTED"),
+        ):
+            self.assertNotEqual(pf.infer_acceptance_from_arxiv(**kw)["acceptance_status"], bad_exp, str(kw))
+
+        # 3. live_runtime None-agent resilience across sanitize/adopt/resume/load_state/advance_stage + register_paper payload guard
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            for fn in ("sanitize", "adopt", "resume", "load", "advance"):
+                st = lr.create_empty_state(router_conversation_id="r-1", artifact_dir=td)
+                st["agents"] = [None]  # type: ignore[list-item]
+                if fn == "sanitize":
+                    lr.sanitize_stage_agents(st)
+                elif fn == "adopt":
+                    lr.adopt_workspace_in_new_session(st, router_conversation_id="r-2", live_subagents=[None, "bad"])  # type: ignore[list-item]
+                elif fn == "resume":
+                    lr.resume_ecosystem(st)
+                elif fn == "load":
+                    lr.save_state(st)
+                    lr.load_state(auto_sanitize=True)
+                elif fn == "advance":
+                    lr.advance_stage(st, "SURVEY")
+                self.assertEqual(st["agents"], [] if fn != "load" else [None])
+
+            st_p = lr.create_empty_state(router_conversation_id="r-p", artifact_dir=td)
+            for bad_p in (None, "not-a-dict", 123):
+                with self.assertRaises(ValueError) as ctx_bp:
+                    lr.register_paper(st_p, bad_p)
+                self.assertIn("INVALID_PAPER_PAYLOAD", str(ctx_bp.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

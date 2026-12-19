@@ -1,6 +1,6 @@
     function renderStageTab() {
       const currStage = STATE.research_stage || "IDLE";
-      const currIdx = STAGE_META[currStage]?.idx || 0;
+      const currIdx = hasOwn(STAGE_META, currStage) ? STAGE_META[currStage].idx : 0;
       const iterNo = safeNum(STATE.research_iteration, 1);
       const killedCnt = asArr(STATE.killed_ideas).length;
       const rewindCnt = asArr(STATE.stage_rewinds).length;
@@ -203,7 +203,7 @@
       return `<div class="space-y-3 text-xs">${hos.map(h => `
         <div class="xq-panel p-3.5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-teal-500/15 pb-2">
-            <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-semibold xq-cyan">${esc(h.handoff_id)}</span><span class="font-semibold">${esc(h.outgoing_label)} → ${esc(h.incoming_label)}</span><span class="pill ${h.status === "APPROVED_TRANSFERRED" ? "pill-emerald" : "pill-rose"}">${esc(h.status)}</span></div>
+            <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-semibold xq-cyan">${esc(h.handoff_id)}</span><span class="font-semibold">${esc(h.outgoing_label)} → ${esc(h.incoming_label)}</span><span class="pill ${h.status === "APPROVED_TRANSFERRED" ? "pill-emerald" : h.status === "APPROVED_READY_TRANSFER" ? "pill-cyan" : "pill-rose"}">${esc(h.status)}</span></div>
             <span class="mono xq-amber">触发水位 ${safeNum(h.trigger_context_pct, 70)}%</span>
           </div>
           ${asArr(h.audit_history).filter(a => a && typeof a === "object").map(a => {
@@ -316,7 +316,11 @@
           ${logs.map(l => {
             const vCls = ["VETO_BLOCKER","REJECT","BLOCKED","ROLLED_BACK","KILLED_REWOUND","KILLED_BRANCH","REWOUND","FROZEN","COMPACTION_ALERT","CIRCUIT_BREAKER_ALERT"].includes(l.verdict)
               ? "pill-rose"
-              : ["THRESHOLD_HIT","SUPREME_OVERRIDE","SANITIZED"].includes(l.verdict) ? "pill-amber" : "pill-emerald";
+              : ["THRESHOLD_HIT","SUPREME_OVERRIDE","SANITIZED"].includes(l.verdict)
+                ? "pill-amber"
+                : ["PASS","APPROVED","CONCLUDED","VERIFIED","RESUMED","ADOPTED","REGISTERED","ARCHIVED","DELIVERED","OK"].includes(l.verdict)
+                  ? "pill-emerald"
+                  : "pill-slate";
             return `<div class="xq-panel p-3 space-y-1"><div class="flex flex-wrap justify-between gap-2"><div class="flex flex-wrap items-center gap-1.5"><span class="mono xq-muted">#${esc(l.seq ?? 0)}</span><span class="pill pill-slate">${esc(l.category)}</span><span class="mono xq-cyan font-semibold">${esc(l.action)}</span><span class="pill ${vCls}">${esc(l.verdict)}</span></div><span class="mono xq-muted">${esc(l.timestamp)} · ctx ${esc(l.actor_context_pct ?? 0)}%</span></div><div class="font-medium">${esc(l.actor_label)} <span class="xq-teal">→</span> ${esc(l.target_label)}</div><div>${esc(l.detail)}</div></div>`;
           }).join("")}
         </div>`;

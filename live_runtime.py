@@ -578,7 +578,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.12_strict_stage_isolated_fullmodule_hardened",
+        "version": "v12.13_strict_stage_isolated_endtoend_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -622,7 +622,8 @@ def load_state(*, auto_sanitize: bool = True) -> dict[str, Any]:
             curr_stage = st.get("research_stage", "IDLE")
             allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
             has_stale = any(
-                (a.get("role_id", "") not in allowed)
+                (not isinstance(a, dict))
+                or (a.get("role_id", "") not in allowed)
                 or (a.get("status") == "FROZEN_KILLED")
                 or (a.get("live_state") == "killed")
                 for a in st.get("agents", [])
@@ -1146,6 +1147,8 @@ def resume_ecosystem(
     if archive_frozen_agents:
         kept: list[dict[str, Any]] = []
         for ag in state.get("agents", []):
+            if not isinstance(ag, dict):
+                continue
             if ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed":
                 _archive_agent_to_vault(
                     state,
@@ -1200,7 +1203,8 @@ def sanitize_stage_agents(
     for srole in SINGLETON_ROLES:
         cands = [
             a for a in state.get("agents", [])
-            if a.get("role_id") == srole
+            if isinstance(a, dict)
+            and a.get("role_id") == srole
             and a.get("status") not in ("FROZEN_KILLED", "ARCHIVED")
             and a.get("live_state") not in ("killed", "archived")
         ]
@@ -1209,6 +1213,8 @@ def sanitize_stage_agents(
             best_singleton_id[srole] = cands[0]["agent_id"]
 
     for ag in state.get("agents", []):
+        if not isinstance(ag, dict):
+            continue
         rid = ag.get("role_id", "")
         is_dead = ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived")
         is_dup_singleton = rid in SINGLETON_ROLES and best_singleton_id.get(rid) != ag.get("agent_id")
@@ -1221,7 +1227,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.12_strict_stage_isolated_fullmodule_hardened"
+    state["version"] = "v12.13_strict_stage_isolated_endtoend_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1259,7 +1265,11 @@ def adopt_workspace_in_new_session(
     clean_router_cid = str(router_conversation_id or "").strip()
     if not clean_router_cid:
         raise ValueError("INVALID_ROUTER_CONVERSATION_ID: 新会话接管必须提供真实非空的 router_conversation_id！")
-    live_cids = {str(x.get("conversationId") or "") for x in (live_subagents or []) if x.get("conversationId")}
+    live_cids = {
+        str(x.get("conversationId") or "")
+        for x in (live_subagents if isinstance(live_subagents, (list, tuple)) else [])
+        if isinstance(x, dict) and x.get("conversationId")
+    }
     curr_stage = state.get("research_stage", "IDLE")
     allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
 
@@ -1274,7 +1284,8 @@ def adopt_workspace_in_new_session(
     for srole in SINGLETON_ROLES:
         cands = [
             a for a in state.get("agents", [])
-            if a.get("role_id") == srole
+            if isinstance(a, dict)
+            and a.get("role_id") == srole
             and str(a.get("conversation_id") or "") in live_cids
             and a.get("status") not in ("FROZEN_KILLED", "ARCHIVED")
             and a.get("live_state") not in ("killed", "archived")
@@ -1307,7 +1318,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.12_strict_stage_isolated_fullmodule_hardened"
+    state["version"] = "v12.13_strict_stage_isolated_endtoend_hardened"
 
     append_log(
         state,
@@ -1401,7 +1412,12 @@ def register_paper(
     from models import FetchedPaper
     from paper_fetcher import normalize_arxiv_id, verify_paper_grounding
 
-    p_dict = asdict(paper) if is_dataclass(paper) else dict(paper)
+    if is_dataclass(paper) and not isinstance(paper, type):
+        p_dict = asdict(paper)
+    elif isinstance(paper, dict):
+        p_dict = dict(paper)
+    else:
+        raise ValueError(f"INVALID_PAPER_PAYLOAD: paper 必须为 FetchedPaper 或字典（当前 {type(paper).__name__}）！")
     try:
         raw_sz = int(p_dict.get("size_bytes") or 0)
     except (TypeError, ValueError):
@@ -1816,6 +1832,8 @@ def advance_stage(
     if archive_previous_stage_agents:
         kept_agents: list[dict[str, Any]] = []
         for ag in state.get("agents", []):
+            if not isinstance(ag, dict):
+                continue
             rid = ag.get("role_id", "")
             owner = ROLE_OWNER_STAGE.get(rid, "ALL_STAGES")
             if rid in GOVERNANCE_ROLES or owner == "ALL_STAGES" or owner == next_stage:
@@ -2080,6 +2098,8 @@ def rewind_stage(
     if archive_rewound_agents:
         kept_agents: list[dict[str, Any]] = []
         for ag in state.get("agents", []):
+            if not isinstance(ag, dict):
+                continue
             rid = ag.get("role_id", "")
             owner = ROLE_OWNER_STAGE.get(rid, "ALL_STAGES")
             owner_idx = STAGE_INDEX.get(owner, 0)

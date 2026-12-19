@@ -1,4 +1,4 @@
-# 心泉科研生态系统 v12.12（Xinquan Research Ecosystem）
+# 心泉科研生态系统 v12.13（Xinquan Research Ecosystem）
 
 Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 全模块深度零绕过硬锁（含审稿官 RBAC/禁跨实验组越权与跨角色覆写 VETO/禁子审稿员自签 SUPREME_OVERRIDE、阶段 4 逐存活实验组双审与全斩杀拦路、阶段 5 前后双闸与 `conclude_research`、真实会话 ID 强隔离与防重放/防跨分支偷交接单、G6 精确 ID 边界与 G8 量化口径词边界、`paper_fetcher` 否定撤稿与 `submission` 严判、渐进式压缩检测与假工具过滤、论文验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 原子同步预检） + 新会话零残留自动清旧接管 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」** 科研生态系统：
 
