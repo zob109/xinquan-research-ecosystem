@@ -306,13 +306,15 @@ class TimelineCheckpoint:
 
 
 class ResearchStage(str, Enum):
-    """五阶段严谨科研推进流程（每阶段出口必须获最高权限用户批准，严禁未审批擅自跨阶段建工程师或开实验）。"""
+    """七阶段严谨科研推进流程（每阶段出口必须获最高权限用户批准，严禁未审批擅自跨阶段建工程师或开实验）。"""
     IDLE = "IDLE"                        # 阶段 0：静候立项
     SURVEY = "SURVEY"                    # 阶段 1：文献调研与基线论文拉取
     IDEA_DESIGN = "IDEA_DESIGN"          # 阶段 2：Idea 凝练与可证伪理论假设
     EXP_PLAN = "EXP_PLAN"                # 阶段 3：实验方案与公平性预审
-    EXP_EXECUTION = "EXP_EXECUTION"      # 阶段 4：实验子网代码严审与执行
-    VERIFY_CONCLUDE = "VERIFY_CONCLUDE"  # 阶段 5：消融扩展、多 Seed 验真与沉淀
+    CODE_IMPL = "CODE_IMPL"              # 阶段 4：Golden Reference 实现与代码严审
+    PERF_OPT = "PERF_OPT"                # 阶段 5：训练速度极致压缩与算子优化
+    EXP_EXECUTION = "EXP_EXECUTION"      # 阶段 6：正式多 Seed 实验执行与监控
+    VERIFY_CONCLUDE = "VERIFY_CONCLUDE"  # 阶段 7：消融扩展、多 Seed 验真与沉淀
 
 
 @dataclass

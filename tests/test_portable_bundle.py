@@ -3444,12 +3444,36 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 fp.write_text("ok=1\n", encoding="utf-8")
                 self.assertEqual(len(ee.compute_file_hashes([str(fp)], base)), 1, f"should allow {rel}")
 
-            # Malformed blocking_issues entries (blank string / dict without description) fail closed to REVISE
+            # Malformed blocking_issues / issue_resolutions entries fail closed to REVISE
             for bad_bi in (
                 '{"verdict":"APPROVE","blocking_issues":[{"id":"B1"}]}',
                 '{"verdict":"APPROVE","blocking_issues":["   "]}',
+                '{"verdict":"APPROVE","issue_resolutions":[{}]}',
+                '{"verdict":"APPROVE","issue_resolutions":[{"id":"  ","status":"FIXED"}]}',
+                '{"verdict":"APPROVE","issue_resolutions":[{"id":true,"status":"FIXED"}]}',
+                '{"verdict":"APPROVE","issue_resolutions":[{"id":"B1","status":"MAYBE"}]}',
             ):
                 self.assertEqual(ee.parse_structured_review("PERF_OPT_REVIEW", "GATE_REVIEW", bad_bi)["verdict"], "REVISE")
+
+            # SESSION_ID / model reject traversal & path separators
+            with self.assertRaises(ValueError):
+                ee.build_codex_command(codex_bin="c", model="gpt-6.3-astra", effort="max", workdir=base, output_file=base / "o.txt", resume_session_id="../etc")
+            with self.assertRaises(ValueError):
+                ee.build_codex_command(codex_bin="c", model="gpt-6.3-astra", effort="max", workdir=base, output_file=base / "o.txt", resume_session_id="a/b")
+
+            # Legacy _infer_auditor_role_id distinguishes RUN_FAIRNESS_AUDIT and RESULT_VERIFICATION
+            self.assertEqual(lr._infer_auditor_role_id({"audit_type": "RUN_FAIRNESS_AUDIT", "auditor_role": "执行公平审核员"}), "experiment_auditor")
+            self.assertEqual(lr._infer_auditor_role_id({"audit_type": "RESULT_VERIFICATION", "auditor_role": ""}), "result_verifier")
+
+            # models.ResearchStage stays in exact parity with 7-stage v13.0 STAGE_ORDER
+            import models as m
+            self.assertEqual([s.value for s in m.ResearchStage], ["IDLE", *lr.STAGE_ORDER])
+            # Early-stage upsert_agent error names the true target owner stage (PERF_OPT, not EXP_EXECUTION)
+            st_early = lr.create_empty_state(router_conversation_id="router-owner", artifact_dir=str(base))
+            st_early["research_stage"] = "IDEA_DESIGN"
+            with self.assertRaises(RuntimeError) as ctx_owner:
+                lr.upsert_agent(st_early, agent_id="PK-1", role_id="perf_kernel_engineer", conversation_id="cid-pk-1", experiment_id="EXP-1")
+            self.assertIn("PERF_OPT", str(ctx_owner.exception))
 
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf

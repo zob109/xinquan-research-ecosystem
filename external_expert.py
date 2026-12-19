@@ -673,7 +673,14 @@ def parse_structured_review(
             if not isinstance(raw_ir, list):
                 if str(raw_ir).strip():
                     malformed_gate_field = True
-            elif any(not isinstance(item, dict) for item in raw_ir):
+            elif any(
+                (not isinstance(item, dict))
+                or isinstance(item.get("id"), bool)
+                or (not isinstance(item.get("id"), str))
+                or (not item.get("id", "").strip())
+                or (item.get("status") is not None and str(item.get("status")).strip().upper() not in ("FIXED", "STILL_OPEN"))
+                for item in raw_ir
+            ):
                 malformed_gate_field = True
         blocking_issues = _normalize_blocking_issues(raw_bi)
         minor_notes = _normalize_minor_notes(parsed_obj.get("minor_notes"))
@@ -757,8 +764,10 @@ def _summarize_response(text: str, max_chars: int = 180) -> str:
 
 def _validate_safe_arg(name: str, val: str) -> str:
     s = str(val or "").strip()
-    if not s or s.startswith("-") or not _SAFE_TOKEN_RE.match(s):
+    if not s or s.startswith("-") or ".." in s or not _SAFE_TOKEN_RE.match(s):
         raise ValueError(f"INVALID_{name}: 参数 {name}={val!r} 含非法字符或以 '-' 开头！")
+    if name == "SESSION_ID" and ("/" in s or "\\" in s):
+        raise ValueError(f"INVALID_{name}: SESSION_ID 不得含路径分隔符：{val!r}")
     return s
 
 

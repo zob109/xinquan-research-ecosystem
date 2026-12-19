@@ -1118,7 +1118,7 @@ def _infer_auditor_role_id(audit: dict[str, Any]) -> str:
         return "perf_equiv_auditor"
     if "CODE" in atype or "代码" in arole:
         return "code_auditor"
-    if "EXPERIMENT" in atype or "EXEC" in atype or "实验数据" in arole:
+    if "EXPERIMENT" in atype or "EXEC" in atype or "RUN_AUDIT" in atype or "RUN_FAIRNESS" in atype or "执行公平" in arole or "实验数据" in arole:
         return "experiment_auditor"
     if "PLAN" in atype or "FAIRNESS" in atype or "方案" in arole:
         return "plan_fairness_auditor"
@@ -1126,7 +1126,7 @@ def _infer_auditor_role_id(audit: dict[str, Any]) -> str:
         return "idea_redteam_reviewer"
     if "BASELINE" in atype or "PAPER" in atype or "基线" in arole:
         return "baseline_inspector"
-    if "VERIFY" in atype or "MANUSCRIPT" in atype or "验真" in arole:
+    if "VERIFY" in atype or "RESULT_VERIF" in atype or "MANUSCRIPT" in atype or "验真" in arole:
         return "result_verifier"
     return ""
 
@@ -1470,7 +1470,7 @@ def register_experiment(
     hypothesis: str = "",
     eval_protocol: str = "",
 ) -> dict[str, Any]:
-    """在阶段 4 注册受控里程碑实验组（1 experiment_id = 1 个里程碑实验组，严禁按单 seed 爆炸拆组）。"""
+    """在阶段 4/5/6 (CODE_IMPL / PERF_OPT / EXP_EXECUTION) 注册受控里程碑实验组（1 experiment_id = 1 个里程碑实验组，严禁按单 seed 爆炸拆组）。"""
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁注册新实验组！")
     if state.get("research_stage") not in PER_EXPERIMENT_STAGES:
@@ -1500,7 +1500,7 @@ def register_experiment(
         actor_label="唯一科研主管",
         target_label=clean_exp_id,
         action="EXPERIMENT_GROUP_REGISTERED",
-        detail=f"注册阶段 4 里程碑实验组 [{clean_exp_id}]《{name}》（Idea={idea_id or 'N/A'}，迭代 #{exp['iteration']}）。",
+        detail=f"注册阶段 {state.get('research_stage')} 里程碑实验组 [{clean_exp_id}]《{name}》（Idea={idea_id or 'N/A'}，迭代 #{exp['iteration']}）。",
         verdict="REGISTERED",
         evidence_refs=[clean_exp_id],
     )
@@ -1609,9 +1609,9 @@ def kill_experiment(
     postmortem: Optional[dict[str, Any]] = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """
-    阶段 4 单实验分支局部斩杀（Partial Branch Kill）：
-    当阶段 4 并行跑多组实验、仅某一条分支触发止损时，保留其余并行实验与阶段 4 进度，
-    仅将该分支标为 KILLED_BRANCH（大屏自动置灰折叠保留探索轨迹），回收该组专属 3 位子会话并落盘尸检！
+    阶段 4/5/6 (CODE_IMPL / PERF_OPT / EXP_EXECUTION) 单实验分支局部斩杀（Partial Branch Kill）：
+    当并行跑多组实验、仅某一条分支触发止损时，保留其余并行实验与当前阶段进度，
+    仅将该分支标为 KILLED_BRANCH（大屏自动置灰折叠保留探索轨迹），回收该组专属子会话并落盘尸检！
     """
     ensure_dirs()
     if state.get("global_frozen"):
@@ -1697,11 +1697,11 @@ def kill_experiment(
         actor_label=triggered_by,
         target_label=f"{exp_id} ({exp.get('name', '')})",
         action="EXPERIMENT_BRANCH_KILLED",
-        detail=f"阶段 4 局部斩杀实验分支 {exp_id}（其余并行分支不受影响）：{reason}；封存该分支专属子会话 {len(archived_ids)} 位。",
+        detail=f"阶段 {state.get('research_stage')} 局部斩杀实验分支 {exp_id}（其余并行分支不受影响）：{reason}；封存该分支专属子会话 {len(archived_ids)} 位。",
         verdict="KILLED_BRANCH",
         evidence_refs=[x for x in [exp_id, kill_id, pm_file_str, *archived_ids] if x],
     )
-    create_checkpoint(state, label=f"阶段 4 局部斩杀实验分支：{exp_id} ({kill_id})", trigger="EXPERIMENT_BRANCH_KILL")
+    create_checkpoint(state, label=f"阶段 {state.get('research_stage')} 局部斩杀实验分支：{exp_id} ({kill_id})", trigger="EXPERIMENT_BRANCH_KILL")
     save_state(state)
     return state, sorted(set(cids_to_kill))
 
@@ -1772,7 +1772,7 @@ def register_audit(
     if curr_stage in PER_EXPERIMENT_STAGES and eff_exp_id:
         reg_exps = [e for e in state.get("experiments", []) if isinstance(e, dict) and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter]
         if reg_exps and not any(e.get("exp_id") == eff_exp_id for e in reg_exps):
-            raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {eff_exp_id} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
+            raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {eff_exp_id} 未在当前阶段 {curr_stage} 迭代 #{curr_iter} 注册！")
         matched_exp = next((e for e in reg_exps if e.get("exp_id") == eff_exp_id), None)
         if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
             raise RuntimeError(
@@ -2464,7 +2464,7 @@ def conclude_research(
         vetoes = get_unresolved_stage_vetoes(state, "VERIFY_CONCLUDE", iteration=curr_iter)
         if vetoes:
             raise RuntimeError(
-                f"STAGE5_VETO_UNRESOLVED: 阶段 5 存在未闭环 VETO_BLOCKER {[a.get('audit_id') for a in vetoes]}，严禁结题！"
+                f"STAGE5_VETO_UNRESOLVED: 阶段 7 (VERIFY_CONCLUDE) 存在未闭环 VETO_BLOCKER {[a.get('audit_id') for a in vetoes]}，严禁结题！"
             )
         s5_iter_audits = [
             (idx, a)
@@ -2528,11 +2528,11 @@ def conclude_research(
         actor_label=approved_by,
         target_label="VERIFY_CONCLUDE",
         action="RESEARCH_CONCLUDED_DUAL_VERIFIED",
-        detail=f"项目经阶段 5 前后双闸 PASS 正式结题：{summary or '双闸零缺陷通过'}。",
+        detail=f"项目经阶段 7 前后双闸 PASS 正式结题：{summary or '双闸零缺陷通过'}。",
         verdict="CONCLUDED",
         evidence_refs=list(final_deliverables or []),
     )
-    create_checkpoint(state, label=f"阶段 5 双闸结题（迭代 #{curr_iter}）", trigger="RESEARCH_CONCLUDED")
+    create_checkpoint(state, label=f"阶段 7 双闸结题（迭代 #{curr_iter}）", trigger="RESEARCH_CONCLUDED")
     save_state(state)
     return state
 
@@ -2902,13 +2902,13 @@ def upsert_agent(
                 f"SINGLETON_ROLE_VIOLATION: 角色 {role_id} ({meta['role_name']}) 全局唯一，已存在活跃实例 {[a['agent_id'] for a in other_active]}；换代必须走 complete_agent_rotation()！"
             )
 
-    # 严格五阶段专职角色隔离闸门：每个阶段只能创建并启用归属本阶段的专属角色 + 跨阶段治理角色！
+    # 严格七阶段专职角色隔离闸门：每个阶段只能创建并启用归属本阶段的专属角色 + 跨阶段治理角色！
     allowed = STAGE_ALLOWED_ROLES.get(stage, GOVERNANCE_ROLES)
     if role_id not in allowed and not (existing is not None and allow_legacy_update):
         owner = ROLE_OWNER_STAGE.get(role_id, "UNKNOWN")
         if stage in PRE_EXECUTION_STAGES and role_id in EXECUTION_ONLY_ROLES:
             raise RuntimeError(
-                f"STAGE_GATE_BLOCKED: 当前处于阶段 {stage}，未获最高权限用户批准进入阶段 4 (EXP_EXECUTION) 前严禁创建 {role_id} ({meta['role_name']})！"
+                f"STAGE_GATE_BLOCKED: 当前处于阶段 {stage}，未获最高权限用户批准进入阶段 {owner} 前严禁创建 {role_id} ({meta['role_name']})！"
             )
         raise RuntimeError(
             f"STAGE_ROLE_ISOLATION_VIOLATION: 当前处于阶段 {stage}，角色 {role_id} ({meta['role_name']}) 专属于阶段 {owner}，严禁跨阶段混用！当前阶段合法专职角色为：{list(STAGE_DEDICATED_ROLES.get(stage, ()))}"
@@ -3139,7 +3139,7 @@ def record_dispatch_started(
         )
         if not has_gate1_pass or gate1_revoked:
             raise RuntimeError(
-                "STAGE5_VERIFIER_GATE1_REQUIRED: 阶段 5 尚未取得统计与结果验真员 (xq_result_verifier) 的有效第一闸 RESULT_VERIFICATION PASS（或后续被新 VETO 推翻），严禁提前派发顶会论文编纂员 (xq_paper_writer) 成文！"
+                "STAGE5_VERIFIER_GATE1_REQUIRED: 阶段 7 (VERIFY_CONCLUDE) 尚未取得统计与结果验真员 (xq_result_verifier) 的有效第一闸 RESULT_VERIFICATION PASS（或后续被新 VETO 推翻），严禁提前派发顶会论文编纂员 (xq_paper_writer) 成文！"
             )
 
     threshold = _safe_float(ag.get("handoff_threshold_pct"), 70.0) or 70.0
@@ -4118,11 +4118,11 @@ def resolve_external_arbitration(
             active_exps = [str(e["exp_id"]).strip() for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
             if active_exps:
                 raise ValueError(
-                    f"ARBITRATION_EXPERIMENT_ID_REQUIRED: 阶段 4 存在活跃实验组 {active_exps}，仲裁必须显式指定 experiment_id，严禁空目标误写！"
+                    f"ARBITRATION_EXPERIMENT_ID_REQUIRED: 阶段 {target_stage} 存在活跃实验组 {active_exps}，仲裁必须显式指定 experiment_id，严禁空目标误写！"
                 )
         else:
             if iter_exps and not any(str(e.get("exp_id") or "").strip() == clean_eid for e in iter_exps):
-                raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {clean_eid} 未在当前阶段 4 迭代 #{target_iter} 注册！")
+                raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {clean_eid} 未在当前阶段 {target_stage} 迭代 #{target_iter} 注册！")
             matched_exp = next((e for e in iter_exps if str(e.get("exp_id") or "").strip() == clean_eid), None)
             if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
                 raise RuntimeError(
