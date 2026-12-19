@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """
-心泉科研生态系统 — 外援专家（本地 Codex CLI · gpt-6.3-astra / max）只读独立会诊引擎。
+心泉科研生态系统 — 外援专家（本地 Codex CLI · gpt-6.3-astra / max）只读独立审稿闸门引擎。
 
 核心定位：
-1. 仅作独立外援复核与头脑风暴顾问（实验方案审核 / 代码审核 / 实验参数配置审核 / Idea 讨论 / 自定义会诊）；
-2. 强制 `-s read-only` 只读沙箱与 `shell=False` 列表参数调用，绝不篡改工作区或绕过内部 15 角色一票否决门禁；
+1. 独立外援专家节点（实验方案审核 / 代码审核 / 实验参数配置审核 / Idea 讨论 / 自定义会诊），**不参与 70% 生命周期换代、退场或阶段回退回收**；
+2. 强制 `-s read-only` 只读沙箱与 `shell=False` 列表参数调用，绝不篡改工作区；与内部 15 角色审查官并列组成**双独立放行闸门**（未获 `ADVISORY_PASS` 认可前阻断阶段推进，须按意见整改重审！）；
 3. 零硬编码本机用户名：按 `explicit > XINQUAN_CODEX_BIN > PATH > ~/.codex/config.toml(CODEX_CLI_PATH) > 本地 Codex App 安装目录` 自动探测 `codex`；
 4. 支持多轮续聊（`resume_session_id` 走 `codex exec resume`），并将完整会诊报告原子落盘为 `.md` + `.json`。
 """
@@ -40,36 +40,36 @@ _MAX_TOTAL_ATTACH_BYTES = 360_000
 
 _KIND_GUIDANCE = {
     "PLAN_REVIEW": (
-        "你是独立顶会级实验方案审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
+        "你是独立顶会级实验方案审稿外援（只读审核，严禁修改任何文件；你的裁定直接决定是否放行下一阶段）。请重点核查：\n"
         "1. 假设与实验矩阵是否严格单变量、是否存在稻草人基线或超参预算不公平；\n"
         "2. VRAM / FLOPs / MFU / 卡时 / 磁盘预算与快验止损里程碑（Kill Criteria）是否自洽可证伪；\n"
         "3. 多 seed 统计功效、评测口径与潜在泄漏隐患。\n"
-        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS 或 VERDICT: ADVISORY_CONCERNS 或 VERDICT: ADVISORY_BLOCKER。"
+        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS（认可放行）或 VERDICT: ADVISORY_CONCERNS（须修改重审）或 VERDICT: ADVISORY_BLOCKER（致命打回）。"
     ),
     "CODE_REVIEW": (
-        "你是独立顶会级科研代码审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
+        "你是独立顶会级科研代码审稿外援（只读审核，严禁修改任何文件；你的裁定直接决定是否放行下一阶段）。请重点核查：\n"
         "1. 数学公式/算法实现一致性、数值稳定性（FP16/BF16 溢出、除零、缩放地板、NaN 风险）；\n"
         "2. 训练/评测隔离、RNG 种子可控性、数据泄漏、边界条件与静默默认值回退；\n"
         "3. 性能瓶颈、内存泄漏与可复现性缺陷（每条发现尽量附 `path:line` 与复现/修复建议）。\n"
-        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS 或 VERDICT: ADVISORY_CONCERNS 或 VERDICT: ADVISORY_BLOCKER。"
+        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS（认可放行）或 VERDICT: ADVISORY_CONCERNS（须修改重审）或 VERDICT: ADVISORY_BLOCKER（致命打回）。"
     ),
     "CONFIG_REVIEW": (
-        "你是独立实验参数配置审稿外援（只读审核，严禁修改任何文件）。请重点核查：\n"
+        "你是独立实验参数配置审稿外援（只读审核，严禁修改任何文件；你的裁定直接决定是否放行下一阶段）。请重点核查：\n"
         "1. 学习率/批大小/warmup/权重衰减/精度/梯度裁剪/步数/token 预算是否匹配底座规模与论文口径；\n"
         "2. 对照组与实验组配置 diff 是否存在隐性不公平、调度混杂或漏改参数；\n"
         "3. 硬件拓扑、并发度、检查点频率与评测脚本配置风险。\n"
-        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS 或 VERDICT: ADVISORY_CONCERNS 或 VERDICT: ADVISORY_BLOCKER。"
+        "请在文末独立一行严格输出裁定：VERDICT: ADVISORY_PASS（认可放行）或 VERDICT: ADVISORY_CONCERNS（须修改重审）或 VERDICT: ADVISORY_BLOCKER（致命打回）。"
     ),
     "IDEA_DISCUSSION": (
         "你是独立顶会级科研合作讨论外援（只读顾问，严禁修改任何文件）。请：\n"
         "1. 直击核心创新点与最致命反例/撞车风险，不阿谀奉承、不使用模糊吹捧词；\n"
         "2. 提出可证伪的最小验证实验与清晰的 Kill Criteria；\n"
         "3. 若思路存在根本缺陷，直接指出并给出可行的重构方向。\n"
-        "请在文末独立一行输出：VERDICT: DISCUSSION_NOTE（或若发现致命硬伤可写 VERDICT: ADVISORY_BLOCKER）。"
+        "请在文末独立一行输出：若为自由讨论写 VERDICT: DISCUSSION_NOTE；若为阶段放行评审则写 VERDICT: ADVISORY_PASS（认可放行）/ VERDICT: ADVISORY_CONCERNS（须修改重审）/ VERDICT: ADVISORY_BLOCKER（致命打回）。"
     ),
     "CUSTOM": (
         "你是独立科研顾问外援（只读模式，严禁修改任何文件）。请严谨、直接、基于证据回答下列问题，避免模糊措辞。\n"
-        "请在文末独立一行输出：VERDICT: DISCUSSION_NOTE（若为审核任务也可输出 ADVISORY_PASS / ADVISORY_CONCERNS / ADVISORY_BLOCKER）。"
+        "请在文末独立一行输出：VERDICT: DISCUSSION_NOTE（若为阶段放行审核必须输出 ADVISORY_PASS / ADVISORY_CONCERNS / ADVISORY_BLOCKER）。"
     ),
 }
 
@@ -438,7 +438,10 @@ def run_codex_consultation(
         "model": str(model).strip(),
         "effort": str(effort).strip().lower(),
         "sandbox": "read-only",
-        "advisory_only": True,
+        "advisory_only": False,
+        "gate_enforced": True,
+        "lifecycle_exempt": True,
+        "approved": bool(status == "COMPLETED" and verdict == "ADVISORY_PASS"),
         "kind": clean_kind,
         "title": clean_title,
         "requested_by": str(requested_by or "唯一科研主管"),
@@ -469,7 +472,7 @@ def run_codex_consultation(
         md_body = "\n".join([
             f"# [{consult_id}] 外援专家会诊：{clean_title}",
             "",
-            f"- **类型**：`{clean_kind}`（只读复核建议 · 不替代内部一票否决）",
+            f"- **类型**：`{clean_kind}`（只读沙箱 · 强制外援放行闸门 · 免生命周期换代）",
             f"- **模型 / 思考强度**：`{record['model']}` / `{record['effort']}`",
             f"- **裁定 / 结论**：`{verdict}`（状态 `{status}`，耗时 `{duration_sec}s`）",
             f"- **Codex Session ID**：`{session_id or 'N/A'}`",

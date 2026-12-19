@@ -312,7 +312,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 target_subject="阶段1论文池", audit_type="BASELINE_INSPECTION", verdict="PASS",
                 summary="全部补验通过", audit_track="S1_POOL", supersedes_audit_id="AUD-S1-R1",
             )
-            state, kills_s1 = lr.advance_stage(state, "IDEA_DESIGN")
+            state, kills_s1 = lr.advance_stage(state, "IDEA_DESIGN", require_external_expert_approval=False)
             self.assertEqual(set(kills_s1), {"cid-scout-1", "cid-base-1"})
 
             # Stage 2 -> Stage 3 -> Stage 4 (using explicit supreme_override_reason on Stage 2/3 just to test override logging too)
@@ -322,7 +322,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 state, audit_id="AUD-S2-PASS", auditor_agent_id="AGT-RT-1", target_agent_id="AGT-TH-1",
                 target_subject="IDEA-02", audit_type="IDEA_REDTEAM_AUDIT", verdict="PASS", summary="理论零缺陷",
             )
-            state, _ = lr.advance_stage(state, "EXP_PLAN")
+            state, _ = lr.advance_stage(state, "EXP_PLAN", require_external_expert_approval=False)
             lr.upsert_agent(state, agent_id="AGT-DES-1", role_id="experiment_designer", conversation_id="cid-des-1")
             lr.upsert_agent(state, agent_id="AGT-FAUD-1", role_id="plan_fairness_auditor", conversation_id="cid-faud-1")
             state, _ = lr.advance_stage(state, "EXP_EXECUTION", supreme_override_reason="测试最高权限特批放行通道")
@@ -740,13 +740,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 )
             self.assertIn("DUPLICATE_AUDIT_ID", str(ctx_dup.exception))
 
-            state, _ = lr.advance_stage(state, "IDEA_DESIGN")
+            state, _ = lr.advance_stage(state, "IDEA_DESIGN", require_external_expert_approval=False)
             lr.upsert_agent(state, agent_id="AGT-RT-1", role_id="idea_redteam_reviewer", conversation_id="cid-rt1")
             lr.register_audit(
                 state, audit_id="AUD-S2-ITER1-PASS", auditor_agent_id="AGT-RT-1", target_subject="IDEA-01",
                 audit_type="IDEA_REDTEAM_AUDIT", verdict="PASS", summary="Iter1 pass",
             )
-            state, _ = lr.advance_stage(state, "EXP_PLAN")
+            state, _ = lr.advance_stage(state, "EXP_PLAN", require_external_expert_approval=False)
             # Simulate Iter#1 unresolved VETO in Stage 3, then rewind Stage 3 -> Stage 2 (entering Iteration #2!)
             lr.upsert_agent(state, agent_id="AGT-FA-1", role_id="plan_fairness_auditor", conversation_id="cid-fa1")
             lr.register_audit(
@@ -773,7 +773,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 state, audit_id="AUD-S2-ITER2-PASS", auditor_agent_id="AGT-RT-2", target_subject="IDEA-02",
                 audit_type="IDEA_REDTEAM_AUDIT", verdict="PASS", summary="Iter2 pass",
             )
-            state, _ = lr.advance_stage(state, "EXP_PLAN")
+            state, _ = lr.advance_stage(state, "EXP_PLAN", require_external_expert_approval=False)
             self.assertEqual(lr.get_unresolved_stage_vetoes(state, "EXP_PLAN"), [])
 
             # 3. Non-contiguous checkpoint seq=22 -> next must be CP-023 (not CP-002!)
@@ -937,7 +937,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="Survey verified",
             )
-            st, _ = lr.advance_stage(st, "IDEA_DESIGN")
+            st, _ = lr.advance_stage(st, "IDEA_DESIGN", require_external_expert_approval=False)
             lr.upsert_agent(st, agent_id="AGT-TH-1", role_id="theory_architect", conversation_id="conv-th-1")
             lr.upsert_agent(st, agent_id="AGT-RT-1", role_id="idea_redteam_reviewer", conversation_id="conv-rt-1")
 
@@ -1005,7 +1005,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="Counterexample fixed",
             )
-            st, _ = lr.advance_stage(st, "EXP_PLAN")
+            st, _ = lr.advance_stage(st, "EXP_PLAN", require_external_expert_approval=False)
 
             # 4. Stage 3 -> Stage 4 dual-audit & per-experiment isolation & partial-kill & all-killed
             lr.upsert_agent(st, agent_id="AGT-FA-1", role_id="plan_fairness_auditor", conversation_id="conv-fa-1")
@@ -1018,7 +1018,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="Fair plan",
             )
-            st, _ = lr.advance_stage(st, "EXP_EXECUTION")
+            st, _ = lr.advance_stage(st, "EXP_EXECUTION", require_external_expert_approval=False)
             lr.register_experiment(st, exp_id="EXP-1", name="Branch 1", idea_id="IDEA-1")
             lr.register_experiment(st, exp_id="EXP-2", name="Branch 2", idea_id="IDEA-2")
             lr.upsert_agent(st, agent_id="AGT-CA-1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="conv-ca-1")
@@ -1082,7 +1082,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="EXP-2 statistically fair and beating baseline",
             )
-            st, _ = lr.advance_stage(st, "VERIFY_CONCLUDE")
+            st, _ = lr.advance_stage(st, "VERIFY_CONCLUDE", require_external_expert_approval=False)
 
             # 5. Stage 5 Gate 1 (RESULT_VERIFICATION) lock, revocation, and Gate 2 conclude_research()
             lr.upsert_agent(st, agent_id="AGT-RV-1", role_id="result_verifier", conversation_id="conv-rv-1")
@@ -1156,7 +1156,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 verdict="PASS",
                 summary="Manuscript numbers match raw logs 100%",
             )
-            lr.conclude_research(st, summary="All Stage 5 dual gates passed", final_deliverables=["paper.pdf"])
+            lr.conclude_research(st, summary="All Stage 5 dual gates passed", final_deliverables=["paper.pdf"], require_external_expert_approval=False)
             self.assertEqual(st["stage_gate"]["status"], "CONCLUDED")
 
             # 6. Anti-fake-rotation & atomicity: complete_agent_rotation reusing old_cid fails WITHOUT corrupting state["agents"]
@@ -1349,13 +1349,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("INVALID_AUDIT_FINDINGS", str(ctx_f.exception))
             lr.register_audit(st, audit_id="AUD-S1-PASS", auditor_agent_id="B1", target_subject="survey", audit_type="BASELINE_INSPECTION", verdict="PASS", summary="fixed", supersedes_audit_id="AUD-S1-VETO")
 
-            st, _ = lr.advance_stage(st, "IDEA_DESIGN")
+            st, _ = lr.advance_stage(st, "IDEA_DESIGN", require_external_expert_approval=False)
             lr.upsert_agent(st, agent_id="RT1", role_id="idea_redteam_reviewer", conversation_id="rt-1")
             lr.register_audit(st, audit_id="AUD-S2-PASS", auditor_agent_id="RT1", target_subject="idea", audit_type="IDEA_REDTEAM", verdict="PASS", summary="ok")
-            st, _ = lr.advance_stage(st, "EXP_PLAN")
+            st, _ = lr.advance_stage(st, "EXP_PLAN", require_external_expert_approval=False)
             lr.upsert_agent(st, agent_id="FA1", role_id="plan_fairness_auditor", conversation_id="fa-1")
             lr.register_audit(st, audit_id="AUD-S3-PASS", auditor_agent_id="FA1", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="PASS", summary="ok")
-            st, _ = lr.advance_stage(st, "EXP_EXECUTION")
+            st, _ = lr.advance_stage(st, "EXP_EXECUTION", require_external_expert_approval=False)
             lr.register_experiment(st, exp_id="EXP-1", name="E1")
             lr.register_experiment(st, exp_id="EXP-2", name="E2")
             lr.upsert_agent(st, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="ca-1")
@@ -1713,10 +1713,10 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.register_audit(st_b10, audit_id="AUD-G1-VETO", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="VETO_BLOCKER", summary="changed")
             lr.register_audit(st_b10, audit_id="AUD-G1-2", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="PASS", summary="ok2")
             with self.assertRaises(RuntimeError) as ctx_st:
-                lr.conclude_research(st_b10, summary="stale g2")
+                lr.conclude_research(st_b10, summary="stale g2", require_external_expert_approval=False)
             self.assertIn("STAGE5_STALE_MANUSCRIPT_AUDIT", str(ctx_st.exception))
             lr.register_audit(st_b10, audit_id="AUD-G2-FRESH", auditor_agent_id="RV1", target_subject="ms", audit_type="FINAL_MANUSCRIPT_AUDIT", verdict="PASS", summary="fresh ok")
-            lr.conclude_research(st_b10, summary="fresh dual gate")
+            lr.conclude_research(st_b10, summary="fresh dual gate", require_external_expert_approval=False)
             self.assertEqual(st_b10["stage_gate"]["status"], "CONCLUDED")
 
     def test_v12_9_final_surgical_and_property_fuzz_fixes(self) -> None:
@@ -2405,7 +2405,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.register_audit(st5, audit_id="A-G1", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION ", verdict="PASS", summary="ok")
             lr.record_dispatch_started(st5, agent_id="PW1", title="write", input_from="c", input_prompt="write paper")
             lr.register_audit(st5, audit_id="A-G2", auditor_agent_id="RV1", target_subject="ms", audit_type=" FINAL_MANUSCRIPT_AUDIT ", verdict="PASS", summary="ok")
-            lr.conclude_research(st5, summary="done")
+            lr.conclude_research(st5, summary="done", require_external_expert_approval=False)
 
             # 7. Whitespace-padded conversation_id self-audit blocked in register_audit & audit_runtime_handoff
             st_ws = lr.create_empty_state(router_conversation_id="r-ws", artifact_dir=td)
@@ -2585,6 +2585,10 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertTrue(pathlib.Path(rec["report_md_path"]).is_file())
             self.assertTrue(pathlib.Path(rec["report_json_path"]).is_file())
             self.assertEqual(st["audits"], [])  # Never pollutes/bypasses internal RBAC audits!
+            self.assertFalse(rec["advisory_only"])
+            self.assertTrue(rec["gate_enforced"])
+            self.assertTrue(rec["lifecycle_exempt"])
+            self.assertFalse(rec["approved"])
             self.assertEqual(len(lr.get_external_consults(st, kind="CODE_REVIEW")), 1)
             self.assertEqual(st["logs"][-1]["category"], "EXTERNAL_EXPERT")
 
@@ -2599,6 +2603,125 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx_fr:
                 lr.consult_external_expert(st, kind="PLAN_REVIEW", title="Blocked", question="q", codex_bin="codex.exe", runner=_fake_runner)
             self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr.exception))
+
+    def test_v12_19_blue_codex_gate_lifecycle_exempt_and_blocking(self) -> None:
+        """Verify Codex external expert is lifecycle-exempt AND strictly blocks stage progression & conclude until ADVISORY_PASS."""
+        import subprocess
+
+        def _mk_runner(reply_text: str):
+            def _runner(cmd, **kw):
+                out_idx = cmd.index("-o") + 1
+                pathlib.Path(cmd[out_idx]).write_text(reply_text, encoding="utf-8")
+                jsonl = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}),
+                    json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": reply_text, "phase": "final_answer"}}),
+                    json.dumps({"type": "turn.completed", "usage": {"input_tokens": 500, "output_tokens": 40}}),
+                ])
+                return subprocess.CompletedProcess(cmd, 0, stdout=jsonl, stderr="")
+            return _runner
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            st = lr.create_empty_state(router_conversation_id="r-19", artifact_dir=td)
+            self.assertEqual(st["version"], "v12.19_blue_codex_gate_lifecycle_exempt")
+
+            # IDLE -> SURVEY does not require external signoff
+            st, _ = lr.advance_stage(st, "SURVEY")
+            lr.upsert_agent(st, agent_id="BI1", role_id="baseline_inspector", conversation_id="cid-bi1")
+            lr.register_audit(st, audit_id="AUD-S1", auditor_agent_id="BI1", target_subject="S1", audit_type="BASELINE_INSPECTION", verdict="PASS", summary="ok")
+
+            # 1. PENDING blocks even though internal baseline_inspector is PASS
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+            with self.assertRaises(RuntimeError) as ctx_p:
+                lr.advance_stage(st, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[PENDING]", str(ctx_p.exception))
+
+            # 2. Pure DISCUSSION_NOTE does NOT unlock gate
+            lr.consult_external_expert(
+                st, kind="IDEA_DISCUSSION", title="Free brainstorm", question="ideas?",
+                codex_bin="codex.exe", runner=_mk_runner("可以探索方向 A\nVERDICT: DISCUSSION_NOTE"),
+            )
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+            with self.assertRaises(RuntimeError) as ctx_d:
+                lr.advance_stage(st, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[PENDING]", str(ctx_d.exception))
+
+            # 3. ADVISORY_CONCERNS blocks (NEEDS_REVISION) & ADVISORY_BLOCKER blocks (BLOCKED)
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="Check S1 R1", question="ok?",
+                codex_bin="codex.exe", runner=_mk_runner("漏了 1 篇接收核验\nVERDICT: ADVISORY_CONCERNS"),
+            )
+            with self.assertRaises(RuntimeError) as ctx_c:
+                lr.advance_stage(st, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[NEEDS_REVISION]", str(ctx_c.exception))
+
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="Check S1 R2", question="ok?",
+                codex_bin="codex.exe", runner=_mk_runner("核心基线数值错误\nVERDICT: ADVISORY_BLOCKER"),
+            )
+            with self.assertRaises(RuntimeError) as ctx_b:
+                lr.advance_stage(st, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[BLOCKED]", str(ctx_b.exception))
+
+            # 4. ADVISORY_PASS unlocks -> later CONCERNS re-locks -> newer ADVISORY_PASS re-unlocks!
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="Check S1 R3", question="fixed?",
+                codex_bin="codex.exe", runner=_mk_runner("全部已修复\nVERDICT: ADVISORY_PASS"),
+            )
+            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+            # DISCUSSION_NOTE after PASS must NOT break existing approval!
+            lr.consult_external_expert(
+                st, kind="IDEA_DISCUSSION", title="Follow-up chat", question="any extras?",
+                codex_bin="codex.exe", runner=_mk_runner("供参考\nVERDICT: DISCUSSION_NOTE"),
+            )
+            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+            # Re-review raising CONCERNS re-locks the gate!
+            lr.consult_external_expert(
+                st, kind="CONFIG_REVIEW", title="Late concern", question="check cfg",
+                codex_bin="codex.exe", runner=_mk_runner("batch size 不一致\nVERDICT: ADVISORY_CONCERNS"),
+            )
+            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
+            with self.assertRaises(RuntimeError) as ctx_relock:
+                lr.advance_stage(st, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[NEEDS_REVISION]", str(ctx_relock.exception))
+            # Final re-review ADVISORY_PASS unlocks and advances cleanly!
+            lr.consult_external_expert(
+                st, kind="CONFIG_REVIEW", title="Fixed cfg", question="recheck",
+                codex_bin="codex.exe", runner=_mk_runner("核验通过\nVERDICT: ADVISORY_PASS"),
+            )
+            st, _ = lr.advance_stage(st, "IDEA_DESIGN")
+            self.assertEqual(st["research_stage"], "IDEA_DESIGN")
+            # Next stage starts PENDING (cannot ride on Stage 1 approval!)
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+
+            # 5. Lifecycle exemption: rewind_stage & adopt_workspace_in_new_session preserve ALL external_consults and never kill/archive Codex
+            cnt_before = len(st["external_consults"])
+            st, _ = lr.rewind_stage(
+                st, "SURVEY", reason="Reset to survey for iter 2",
+                killed_idea={"idea_id": "IDEA-X", "codename": "X", "triggered_kill_criteria": ["K1"], "empirical_metrics_summary": "fail", "root_cause_analysis": "r", "do_not_repeat_lessons": ["l"]},
+            )
+            self.assertEqual(st["research_iteration"], 2)
+            self.assertEqual(len(st["external_consults"]), cnt_before)
+            # Iteration #2 MUST require fresh external approval (cannot ride on Iter #1 PASS!)
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "PENDING")
+            st = lr.adopt_workspace_in_new_session(st, router_conversation_id="r-19-new", artifact_dir=td, live_subagents=[], unfreeze=True)
+            self.assertEqual(len(st["external_consults"]), cnt_before)
+
+            # 6. Stage 5 conclude_research() enforces Codex ADVISORY_PASS alongside internal dual gates
+            st["research_stage"] = "VERIFY_CONCLUDE"
+            lr.upsert_agent(st, agent_id="RV1", role_id="result_verifier", conversation_id="cid-rv1")
+            lr.register_audit(st, audit_id="AUD-G1", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION", verdict="PASS", summary="ok")
+            lr.register_audit(st, audit_id="AUD-G2", auditor_agent_id="RV1", target_subject="ms", audit_type="FINAL_MANUSCRIPT_AUDIT", verdict="PASS", summary="ok")
+            with self.assertRaises(RuntimeError) as ctx_s5:
+                lr.conclude_research(st, summary="try conclude without codex")
+            self.assertIn("STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[PENDING]", str(ctx_s5.exception))
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="Stage 5 final signoff", question="approve conclude?",
+                codex_bin="codex.exe", runner=_mk_runner("终稿与数据一致\nVERDICT: ADVISORY_PASS"),
+            )
+            lr.conclude_research(st, summary="concluded with internal + external signoff")
+            self.assertEqual(st["stage_gate"]["status"], "CONCLUDED")
 
 
 if __name__ == "__main__":

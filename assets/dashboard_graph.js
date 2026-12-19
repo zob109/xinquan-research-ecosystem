@@ -115,15 +115,42 @@
         archivist_scribe: `<circle cx="26" cy="23" r="8" stroke="${stroke}"/><path d="M14 53 C15 41, 19 36, 26 36 C33 36, 37 41, 38 53" stroke="${stroke}"/><rect x="41" y="26" width="14" height="25" rx="2" stroke="${sub}"/><line x1="45" y1="33" x2="51" y2="33" stroke="${stroke}"/><line x1="45" y1="39" x2="51" y2="39" stroke="${stroke}"/>`,
         paper_vault: `<rect x="14" y="16" width="22" height="30" rx="2.5" stroke="${stroke}" fill="rgba(45,212,191,0.1)"/><rect x="28" y="20" width="22" height="30" rx="2.5" stroke="${sub}" fill="#050c13"/><line x1="33" y1="29" x2="45" y2="29" stroke="${stroke}"/><line x1="33" y1="35" x2="45" y2="35" stroke="${stroke}"/><path d="M33 42 L36.5 45 L44 39" stroke="${sub}"/>`,
         vault_node: `<rect x="14" y="17" width="36" height="32" rx="4" stroke="${stroke}" fill="rgba(45,212,191,0.08)"/><circle cx="32" cy="33" r="6" stroke="${sub}"/><line x1="32" y1="27" x2="32" y2="39" stroke="${sub}"/>`,
-        external_expert: `<circle cx="28" cy="23" r="8" stroke="${stroke}"/><rect x="21.5" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><rect x="29" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><path d="M47 17 L50 23 L56 26 L50 29 L47 35 L44 29 L38 26 L44 23 Z" stroke="${sub}" fill="rgba(251,191,36,0.22)"/><circle cx="48" cy="43" r="5" stroke="${sub}"/><path d="M45 43 H51 M48 40 V46" stroke="${stroke}"/>`,
+        external_expert: `<circle cx="28" cy="23" r="8" stroke="${stroke}"/><rect x="21.5" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><rect x="29" y="20.5" width="5.5" height="3.8" rx="1" stroke="${sub}"/><path d="M15 53 C16 41, 21 36, 28 36 C35 36, 40 41, 41 53" stroke="${stroke}"/><path d="M47 17 L50 23 L56 26 L50 29 L47 35 L44 29 L38 26 L44 23 Z" stroke="${sub}" fill="rgba(59,130,246,0.24)"/><circle cx="48" cy="43" r="5" stroke="${sub}"/><path d="M45 43 H51 M48 40 V46" stroke="${stroke}"/>`,
         killed_branch: `<path d="M22 49 V26 C22 18, 42 18, 42 26 V49 Z" stroke="${stroke}" fill="rgba(148,163,184,0.08)"/><line x1="16" y1="49" x2="48" y2="49" stroke="${stroke}"/><path d="M27 31 L37 41 M37 31 L27 41" stroke="${sub}" stroke-width="2.2"/>`
       };
       return hasOwn(map, roleId) ? map[roleId] : map.literature_scout;
     }
 
+    function getExternalGateMeta() {
+      const currStage = asStr(STATE.research_stage || "IDLE").trim();
+      const currIter = safeNum(STATE.research_iteration, 1);
+      const all = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const stageRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter);
+      const gateRecs = stageRecs.filter(c =>
+        ["ADVISORY_PASS", "ADVISORY_CONCERNS", "ADVISORY_BLOCKER"].includes(asStr(c.verdict).trim().toUpperCase())
+        || ["PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"].includes(asStr(c.kind).trim().toUpperCase())
+      );
+      const latest = gateRecs.length ? gateRecs[0] : null;
+      const lv = latest ? asStr(latest.verdict).trim().toUpperCase() : "";
+      const lst = latest ? asStr(latest.status).trim().toUpperCase() : "";
+      if (latest && lv === "ADVISORY_PASS" && lst === "COMPLETED") {
+        return { status: "APPROVED", approved: true, latest, badgeText: "✓认可", badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: "常驻免换代 · 已认可", edgeLabel: "已认可放行", edgeKind: "external", totalCount: all.length, stageCount: stageRecs.length, stage: currStage, iteration: currIter };
+      }
+      if (latest && lv === "ADVISORY_BLOCKER") {
+        return { status: "BLOCKED", approved: false, latest, badgeText: "✗打回", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 打回改", edgeLabel: "打回整改", edgeKind: "external_blocked", totalCount: all.length, stageCount: stageRecs.length, stage: currStage, iteration: currIter };
+      }
+      if (latest && lv === "ADVISORY_CONCERNS") {
+        return { status: "NEEDS_REVISION", approved: false, latest, badgeText: "⚠整改", badgeStroke: "#fbbf24", badgeColor: "#fde68a", pillCls: "pill-amber", subLine: "常驻免换代 · 须修改", edgeLabel: "须修改重审", edgeKind: "external_pending", totalCount: all.length, stageCount: stageRecs.length, stage: currStage, iteration: currIter };
+      }
+      if (latest) {
+        return { status: "ERROR", approved: false, latest, badgeText: "✗异常", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 审异常", edgeLabel: "重审异常", edgeKind: "external_blocked", totalCount: all.length, stageCount: stageRecs.length, stage: currStage, iteration: currIter };
+      }
+      return { status: "PENDING", approved: false, latest: null, badgeText: "待审", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", pillCls: "pill-blue", subLine: "常驻免换代 · 待认可", edgeLabel: "必过外援关", edgeKind: "external_pending", totalCount: all.length, stageCount: stageRecs.length, stage: currStage, iteration: currIter };
+    }
+
     function renderRoleSVG(roleId, size = 38, tone = "teal") {
-      const stroke = tone === "rose" ? "#fb7185" : tone === "amber" ? "#fbbf24" : tone === "cyan" ? "#22d3ee" : "#2dd4bf";
-      const sub = tone === "rose" ? "#fda4af" : tone === "amber" ? "#fde68a" : "#67e8f9";
+      const stroke = tone === "rose" ? "#fb7185" : tone === "amber" ? "#fbbf24" : tone === "blue" ? "#3b82f6" : tone === "cyan" ? "#22d3ee" : "#2dd4bf";
+      const sub = tone === "rose" ? "#fda4af" : tone === "amber" ? "#fde68a" : tone === "blue" ? "#93c5fd" : "#67e8f9";
       return `<div class="avatar-ring" style="width:${size}px;height:${size}px;border-color:${stroke};"><svg viewBox="0 0 64 64" width="${size}" height="${size}" fill="none" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(roleId, stroke, sub)}</svg></div>`;
     }
 
@@ -182,22 +209,8 @@
       addNode({ id: "NODE_GUARDIAN", kind: "guardian", role_id: "router_guardian", title: "极简守护与换代外壳", effort: "", subtag: "同级平铺·防误杀", r: 22, baseX: cx, baseY: 158, ctx: 0 });
       addEdge("NODE_USER", "NODE_GUARDIAN", "command", "主聊天框直达", true);
 
-      const extList = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
-      const extCnt = extList.length;
-      addNode({
-        id: "NODE_EXTERNAL_CODEX",
-        kind: "external_expert",
-        role_id: "external_expert",
-        title: extCnt ? `外援·Codex(${extCnt}次)` : "外援·Codex（待命）",
-        effort: "max",
-        subtag: "gpt-6.3-astra",
-        r: 22,
-        baseX: cx + 258,
-        baseY: 158,
-        ctx: 0,
-        dimmedTone: extCnt === 0
-      });
-      addEdge("NODE_GUARDIAN", "NODE_EXTERNAL_CODEX", extCnt ? "external" : "killed", extCnt ? "外援会诊" : "按需呼请", false);
+      const extGate = getExternalGateMeta();
+      const extCnt = extGate.totalCount;
 
       const chief = agents.find(a => a.role_id === "chief_director");
       const chiefNodeId = chief ? asStr(chief.agent_id) : "NODE_CHIEF_IDLE";
@@ -208,6 +221,22 @@
         addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: 294, ctx: 0 });
         addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", !STATE.global_frozen);
       }
+
+      addNode({
+        id: "NODE_EXTERNAL_CODEX",
+        kind: "external_expert",
+        role_id: "external_expert",
+        title: extCnt ? `外援·Codex(${extCnt}次)` : "外援·Codex",
+        effort: "max",
+        subtag: "gpt-6.3-astra",
+        extGate,
+        r: 25,
+        baseX: cx + 272,
+        baseY: 294,
+        ctx: 0,
+        dimmedTone: false
+      });
+      addEdge(chiefNodeId, "NODE_EXTERNAL_CODEX", extGate.edgeKind, extGate.edgeLabel, !extGate.approved);
 
       const roleCmdLabel = {
         survey_synthesizer: "阶段1·综述",
@@ -417,14 +446,16 @@
         command: { stroke: "#14b8a6", opacity: 0.72, width: 1.8, dash: "", marker: "arrow-teal" },
         audit:   { stroke: "#22d3ee", opacity: 0.76, width: 1.7, dash: "", marker: "arrow-cyan" },
         paper:   { stroke: "#34d399", opacity: 0.85, width: 1.8, dash: "", marker: "arrow-emerald" },
-        external:{ stroke: "#fbbf24", opacity: 0.78, width: 1.7, dash: "5 3", marker: "arrow-amber" },
+        external:{ stroke: "#3b82f6", opacity: 0.92, width: 2.0, dash: "", marker: "arrow-blue" },
+        external_pending:{ stroke: "#60a5fa", opacity: 0.84, width: 1.8, dash: "5 3", marker: "arrow-blue" },
+        external_blocked:{ stroke: "#3b82f6", opacity: 0.92, width: 2.0, dash: "4 3", marker: "arrow-blue" },
         peer:    { stroke: "#38bdf8", opacity: 0.44, width: 1.4, dash: "4 4", marker: "" },
         archive: { stroke: "#34d399", opacity: 0.56, width: 1.5, dash: "4 3", marker: "arrow-emerald" },
         feedback:{ stroke: "#34d399", opacity: 0.5,  width: 1.4, dash: "5 4", marker: "arrow-emerald" },
         killed:  { stroke: "#64748b", opacity: 0.48, width: 1.3, dash: "3 4", marker: "" }
       };
       const edgeTextW = (s) => Math.ceil([...String(s || "")].reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 12.4 : 7.2), 0) + 18);
-      const visEdges = ui.netOnlyAlerts ? g.edges.filter(e => ["command", "audit"].includes(e.kind)) : g.edges;
+      const visEdges = ui.netOnlyAlerts ? g.edges.filter(e => ["command", "audit", "external", "external_pending", "external_blocked"].includes(e.kind)) : g.edges;
       const edgeMarkup = visEdges.map(e => {
         const a = g.byId[e.from], b = g.byId[e.to], st = hasOwn(styles, e.kind) ? styles[e.kind] : styles.command;
         if (!a || !b) return "";
@@ -447,32 +478,38 @@
         const isRun = n.kind === "agent" && n.live_state === "running";
         const isChief = n.role_id === "chief_director";
         const isExt = n.kind === "external_expert";
-        const ringCol = isDimmedKilled ? "#64748b" : isDanger ? "#fb7185" : (isWarn || isExt) ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
-        const subCol = isDimmedKilled ? "#94a3b8" : isDanger ? "#fda4af" : (isWarn || isExt) ? "#fde68a" : "#67e8f9";
+        const extMeta = isExt ? (n.extGate || getExternalGateMeta()) : null;
+        const ringCol = isDimmedKilled ? "#64748b" : isExt ? "#3b82f6" : isDanger ? "#fb7185" : isWarn ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : n.kind === "papers" ? "#34d399" : n.kind === "user" ? "#67e8f9" : "#2dd4bf";
+        const subCol = isDimmedKilled ? "#94a3b8" : isExt ? "#93c5fd" : isDanger ? "#fda4af" : isWarn ? "#fde68a" : "#67e8f9";
         const ctxPct = Math.max(0, Math.min(100, safeNum(n.ctx, 0)));
         const circ = 2 * Math.PI * (n.r + 4), dashOff = circ * (1 - ctxPct / 100);
         const a70 = (-90 + 252) * Math.PI / 180;
         const m1x = Math.cos(a70) * (n.r + 1), m1y = Math.sin(a70) * (n.r + 1), m2x = Math.cos(a70) * (n.r + 8), m2y = Math.sin(a70) * (n.r + 8);
         const sc = (n.r * 1.48) / 64;
-        const effBg = n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : (n.effort === "max" && !isDimmedKilled ? "rgba(251,191,36,0.18)" : "rgba(45,212,191,0.12)");
-        const effCol = n.effort === "xhigh" ? "#67e8f9" : (n.effort === "max" && !isDimmedKilled ? "#fde68a" : "#5eead4");
+        const effBg = isExt ? "rgba(59,130,246,0.24)" : n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
+        const effCol = isExt ? "#93c5fd" : n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
         const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && agSt === "PAUSED_BY_USER" ? "⏸ 已挂起" : (n.kind === "agent" && isHandoffLock ? "⚠ 待70%换代" : (n.subtag || ""))));
         const isAgentCtx = n.kind === "agent";
-        const tokLabel = isAgentCtx ? `${fmtTok(n.ctx_used)} / ${fmtTok(n.ctx_limit || 512000)} tok` : "";
-        const cardH = isAgentCtx ? 59 : (n.effort ? 44 : 38);
+        const tokLabel = isAgentCtx ? `${fmtTok(n.ctx_used)} / ${fmtTok(n.ctx_limit || 512000)} tok` : (isExt ? extMeta.subLine : "");
+        const cardH = (isAgentCtx || isExt) ? 59 : (n.effort ? 44 : 38);
+        const cardStroke = isDimmedKilled ? "rgba(148,163,184,0.3)" : isExt ? "rgba(59,130,246,0.62)" : (isChief || isRun) ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)";
+        const badgeHtml = isAgentCtx
+          ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>`
+          : (isExt ? `<rect x="${n.r - 16}" y="${-n.r - 8}" width="48" height="17" rx="8.5" fill="#040a0f" stroke="${extMeta.badgeStroke}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${extMeta.badgeColor}" font-size="11" font-weight="700">${esc(extMeta.badgeText)}</text>` : "");
+        const line3Color = isExt ? (extMeta.approved ? "#6ee7b7" : extMeta.status === "BLOCKED" || extMeta.status === "ERROR" ? "#fda4af" : extMeta.status === "NEEDS_REVISION" ? "#fde68a" : "#60a5fa") : ringCol;
         return `
           <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})" ${isDimmedKilled ? 'opacity="0.62"' : ""}>
-            ${(isChief || isRun) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : "0.1"}"/>` : ""}
-            <circle r="${n.r + 4}" fill="none" stroke="rgba(127,160,173,0.2)" stroke-width="3.2" ${isDimmedKilled ? 'stroke-dasharray="4 3"' : ""}/>
+            ${(isChief || isRun || isExt) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : isExt ? "0.14" : "0.1"}"/>` : ""}
+            <circle r="${n.r + 4}" fill="none" stroke="${isExt ? "rgba(96,165,250,0.42)" : "rgba(127,160,173,0.2)"}" stroke-width="3.2" ${isDimmedKilled || (isExt && !extMeta.approved) ? 'stroke-dasharray="4 3"' : ""}/>
             ${isAgentCtx ? `<circle r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
-            <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun ? 2.2 : 1.5}" ${isDimmedKilled ? 'stroke-dasharray="3 3"' : ""}/>
+            <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun || isExt ? 2.2 : 1.5}" ${isDimmedKilled ? 'stroke-dasharray="3 3"' : ""}/>
             <g transform="translate(${(-32 * sc).toFixed(1)}, ${(-32 * sc).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(n.role_id, ringCol, subCol)}</g>
             ${isRun ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
-            ${isAgentCtx ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>` : ""}
-            <rect x="-88" y="${n.r + 9}" width="176" height="${cardH}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${isDimmedKilled ? "rgba(148,163,184,0.3)" : (isChief || isRun ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)")}" stroke-width="1"/>
-            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 22))}</text>
-            ${n.effort ? `<rect x="-82" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-61" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="22" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 15))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 23))}</text>`}
-            ${isAgentCtx ? `<text x="0" y="${n.r + 61}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="600">${esc(tokLabel)}</text>` : ""}
+            ${badgeHtml}
+            <rect x="-88" y="${n.r + 9}" width="176" height="${cardH}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${cardStroke}" stroke-width="1"/>
+            <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : isExt ? "#dbeafe" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 22))}</text>
+            ${n.effort ? `<rect x="-82" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-61" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="22" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : isExt ? "#93c5fd" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 15))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 23))}</text>`}
+            ${(isAgentCtx || isExt) ? `<text x="0" y="${n.r + 61}" text-anchor="middle" fill="${line3Color}" font-size="12" font-family="ui-monospace,monospace" font-weight="600">${esc(tokLabel)}</text>` : ""}
           </g>`;
       }).join("");
 
@@ -483,6 +520,7 @@
             <marker id="arrow-teal" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#14b8a6"/></marker>
             <marker id="arrow-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#22d3ee"/></marker>
             <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34d399"/></marker>
+            <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3b82f6"/></marker>
             <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fbbf24"/></marker>
           </defs>
           ${g.clusters.map(c => {

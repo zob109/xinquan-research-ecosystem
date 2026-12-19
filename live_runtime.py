@@ -192,6 +192,8 @@ STAGE_AUDITOR_ROLES: dict[str, tuple[str, ...]] = {
     "VERIFY_CONCLUDE": ("result_verifier",),
 }
 VALID_AUDIT_VERDICTS = {"PASS", "VETO_BLOCKER", "REJECT"}
+EXTERNAL_EXPERT_LIFECYCLE_EXEMPT = True
+EXTERNAL_GATE_REVIEW_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
 
 # 五阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
@@ -605,7 +607,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.18_strict_stage_isolated_codex_expert",
+        "version": "v12.19_blue_codex_gate_lifecycle_exempt",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -724,6 +726,7 @@ def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SN
             "experiments": len(state["experiments"]),
             "papers": len(state["papers"]),
             "audits": len(state["audits"]),
+            "external_consults": len(state.get("external_consults", [])),
             "handoffs": len(state["handoffs"]),
             "archived": len(state["archived_agents"]),
             "killed_ideas": len(state.get("killed_ideas", [])),
@@ -1258,7 +1261,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.18_strict_stage_isolated_codex_expert"
+    state["version"] = "v12.19_blue_codex_gate_lifecycle_exempt"
     if archived_ids:
         append_log(
             state,
@@ -1349,7 +1352,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.18_strict_stage_isolated_codex_expert"
+    state["version"] = "v12.19_blue_codex_gate_lifecycle_exempt"
 
     append_log(
         state,
@@ -1764,6 +1767,79 @@ def register_audit(
     return rec
 
 
+def get_external_expert_gate_status(
+    state: dict[str, Any],
+    stage: Optional[str] = None,
+    *,
+    iteration: Optional[int] = None,
+) -> dict[str, Any]:
+    """
+    判定外援专家 Codex 在指定 (stage, iteration) 的强制放行闸门状态（按 newest-first 时间序）：
+    - 仅计入绑定该 stage 与 iteration 的门禁相关会诊单：
+      kind 属于 PLAN_REVIEW / CODE_REVIEW / CONFIG_REVIEW，或显式给出 ADVISORY_PASS / ADVISORY_CONCERNS / ADVISORY_BLOCKER 裁定；
+    - 最新一条门禁裁定为 ADVISORY_PASS 且 status=='COMPLETED' 时解锁（APPROVED）；
+    - 最新一条为 ADVISORY_BLOCKER（BLOCKED）、ADVISORY_CONCERNS（NEEDS_REVISION）或失败（ERROR）时重新锁定，
+      即便先前曾 PASS 也必须按最新意见整改并重审至新一轮 ADVISORY_PASS；
+    - 纯自由讨论（IDEA_DISCUSSION/CUSTOM 且 verdict=='DISCUSSION_NOTE'）既不放行也不破坏既有认可；
+    - 外援专家常驻免生命周期迭代（不参与 70% 换代、退场归档与阶段回退回收）。
+    """
+    target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
+    target_iter = int(state.get("research_iteration") or 1) if iteration is None else int(iteration)
+    stage_recs = [
+        c for c in state.get("external_consults", [])
+        if isinstance(c, dict)
+        and str(c.get("stage") or "").strip() == target_stage
+        and int(c.get("iteration") or 1) == target_iter
+    ]
+    gate_recs = [
+        c for c in stage_recs
+        if str(c.get("verdict") or "").strip().upper() in ("ADVISORY_PASS", "ADVISORY_CONCERNS", "ADVISORY_BLOCKER")
+        or str(c.get("kind") or "").strip().upper() in EXTERNAL_GATE_REVIEW_KINDS
+    ]
+    if not gate_recs:
+        return {
+            "stage": target_stage,
+            "iteration": target_iter,
+            "status": "PENDING",
+            "approved": False,
+            "latest_consult_id": "",
+            "latest_verdict": "",
+            "latest_kind": "",
+            "latest_title": "",
+            "latest_created_at": "",
+            "stage_consult_count": len(stage_recs),
+            "lifecycle_exempt": EXTERNAL_EXPERT_LIFECYCLE_EXEMPT,
+        }
+    latest = gate_recs[0]
+    lv = str(latest.get("verdict") or "").strip().upper()
+    lst = str(latest.get("status") or "").strip().upper()
+    if lv == "ADVISORY_PASS" and lst == "COMPLETED":
+        g_status = "APPROVED"
+        approved = True
+    elif lv == "ADVISORY_BLOCKER":
+        g_status = "BLOCKED"
+        approved = False
+    elif lv == "ADVISORY_CONCERNS":
+        g_status = "NEEDS_REVISION"
+        approved = False
+    else:
+        g_status = "ERROR"
+        approved = False
+    return {
+        "stage": target_stage,
+        "iteration": target_iter,
+        "status": g_status,
+        "approved": approved,
+        "latest_consult_id": str(latest.get("consult_id") or ""),
+        "latest_verdict": lv,
+        "latest_kind": str(latest.get("kind") or ""),
+        "latest_title": str(latest.get("title") or ""),
+        "latest_created_at": str(latest.get("created_at") or ""),
+        "stage_consult_count": len(stage_recs),
+        "lifecycle_exempt": EXTERNAL_EXPERT_LIFECYCLE_EXEMPT,
+    }
+
+
 def advance_stage(
     state: dict[str, Any],
     next_stage: str,
@@ -1772,15 +1848,17 @@ def advance_stage(
     summary: str = "",
     archive_previous_stage_agents: bool = True,
     require_stage_audit_pass: bool = True,
+    require_external_expert_approval: bool = True,
     supreme_override_reason: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
     """
     严格按序推进科研阶段（IDLE→SURVEY→IDEA_DESIGN→EXP_PLAN→EXP_EXECUTION→VERIFY_CONCLUDE）：
     1. 全局冻结时严禁推进；禁止跳级跨阶段；
-    2. 校验当前阶段出口严审闸门（同阶段未闭环 VETO_BLOCKER 必须先清零，且须有本阶段独立审核 PASS；
+    2. 校验当前阶段出口严审闸门（同阶段未闭环 VETO_BLOCKER 必须先清零，须有本阶段独立审核 PASS，
+       且默认须同时取得常驻外援专家 Codex 的 ADVISORY_PASS 认可；未获认可须按意见整改重审，
        仅当最高权限用户显式填写 supreme_override_reason 时方可特批放行并记入审计日志）；
     3. 自动将上一阶段已完结的专职子会话无损封存入沉淀库，并返回待守护层 manage_subagents(kill) 回收的旧会话列表
-       （100% 保护唯一科研主管与全局治理角色存活！），从代码层杜绝跨阶段角色混用；
+       （100% 保护唯一科研主管、全局治理角色与免生命周期换代的蓝色外援节点！），从代码层杜绝跨阶段角色混用；
     4. 自动原子落盘检查点快照。
     """
     if state.get("global_frozen"):
@@ -1848,6 +1926,15 @@ def advance_stage(
                         raise RuntimeError(
                             f"STAGE4_EXPERIMENT_AUDIT_INCOMPLETE: 阶段 4 活跃实验组 {eid} 缺少 {missing_exp_roles} 的 PASS 放行单，严禁带未审实验进入阶段 5！"
                         )
+        if require_external_expert_approval and not (supreme_override_reason or "").strip():
+            ext_gate = get_external_expert_gate_status(state, curr_stage, iteration=curr_iter)
+            if not ext_gate["approved"]:
+                cid_note = f" · {ext_gate['latest_consult_id']}" if ext_gate["latest_consult_id"] else ""
+                raise RuntimeError(
+                    f"STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 {curr_stage}（迭代 #{curr_iter}）"
+                    f"尚未取得外援专家 Codex (gpt-6.3-astra / max) 认可（当前={ext_gate['status']}{cid_note}），"
+                    f"未获 ADVISORY_PASS 前须按外援意见整改并重审，严禁推进至 {next_stage}！"
+                )
         if (supreme_override_reason or "").strip():
             append_log(
                 state,
@@ -1924,14 +2011,15 @@ def conclude_research(
     approved_by: str = "最高权限用户（你）",
     summary: str = "",
     final_deliverables: Optional[list[str]] = None,
+    require_external_expert_approval: bool = True,
     supreme_override_reason: str = "",
 ) -> dict[str, Any]:
     """
-    阶段 5 终审结题闸门（严格落实 xq_result_verifier 前后双闸）：
+    阶段 5 终审结题闸门（严格落实 xq_result_verifier 前后双闸 + 常驻外援专家 Codex 认可）：
     1. 必须处于阶段 5 (VERIFY_CONCLUDE) 且全局未冻结；
     2. 本迭代阶段 5 未闭环 VETO_BLOCKER 必须清零；
-    3. 必须同时具备 xq_result_verifier 签发的第一闸（RESULT_VERIFICATION PASS）与第二闸（FINAL_MANUSCRIPT_AUDIT PASS），
-       除非最高权限用户显式填写 supreme_override_reason 特批；
+    3. 必须同时具备 xq_result_verifier 签发的第一闸（RESULT_VERIFICATION PASS）、第二闸（FINAL_MANUSCRIPT_AUDIT PASS）
+       以及外援专家 Codex 在本轮迭代阶段 5 的最新 ADVISORY_PASS 认可，除非最高权限用户显式填写 supreme_override_reason 特批；
     4. 标记 stage_gate.status='CONCLUDED'、记日志并原子落盘最终检查点。
     """
     if state.get("global_frozen"):
@@ -1968,6 +2056,14 @@ def conclude_research(
             raise RuntimeError(
                 "STAGE5_STALE_MANUSCRIPT_AUDIT: 检测到最新的第一闸 RESULT_VERIFICATION PASS 晚于第二闸 FINAL_MANUSCRIPT_AUDIT PASS，原始验真数据更新后必须重新完成终稿一致性二审方可结题！"
             )
+        if require_external_expert_approval:
+            ext_gate = get_external_expert_gate_status(state, "VERIFY_CONCLUDE", iteration=curr_iter)
+            if not ext_gate["approved"]:
+                cid_note = f" · {ext_gate['latest_consult_id']}" if ext_gate["latest_consult_id"] else ""
+                raise RuntimeError(
+                    f"STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 5 结题尚未取得外援专家 Codex "
+                    f"(gpt-6.3-astra / max) 认可（当前={ext_gate['status']}{cid_note}），未获 ADVISORY_PASS 前须整改重审，严禁结题！"
+                )
     else:
         append_log(
             state,
@@ -3298,11 +3394,11 @@ def consult_external_expert(
     runner: Any = None,
 ) -> dict[str, Any]:
     """
-    调用本机 Codex CLI 外援专家（默认 gpt-6.3-astra / max 思考强度，严格只读沙箱）
-    协助审核实验方案、代码、实验参数配置或讨论 Idea：
+    调用本机 Codex CLI 蓝色常驻外援专家（默认 gpt-6.3-astra / max 思考强度，严格只读沙箱，免生命周期换代）：
     1. 全局急停冻结态硬拦截（ECOSYSTEM_FROZEN）；
-    2. 结果仅记入 state['external_consults'] 与 deliverables/external_consults/（advisory_only=True），
-       绝不篡改 state['audits'] 或绕过内部五阶段 15 角色一票否决硬锁；
+    2. 结果记入 state['external_consults'] 与 deliverables/external_consults/，
+       与内部 15 角色独立审查官并列构成**强制双审放行闸门**：最新门禁裁定须为 ADVISORY_PASS 方可推进阶段/结题，
+       若为 ADVISORY_CONCERNS / ADVISORY_BLOCKER / ERROR 则阻断推进直至整改重审通过；
     3. 自动写入 EXTERNAL_EXPERT 审计日志并原子落盘 state.json。
     """
     ensure_dirs()
@@ -3333,9 +3429,18 @@ def consult_external_expert(
     )
     rec["stage"] = state.get("research_stage", "IDLE")
     rec["iteration"] = int(state.get("research_iteration") or 1)
+    rec["advisory_only"] = False
+    rec["gate_enforced"] = True
+    rec["lifecycle_exempt"] = EXTERNAL_EXPERT_LIFECYCLE_EXEMPT
+    rec["approved"] = bool(rec.get("status") == "COMPLETED" and rec.get("verdict") == "ADVISORY_PASS")
     if not isinstance(state.get("external_consults"), list):
         state["external_consults"] = []
     state["external_consults"].insert(0, rec)
+    gate_note = (
+        "【外援闸门已解锁·准予推进】"
+        if rec["approved"]
+        else ("【阻断推进·须整改并重新送审外援】" if rec["verdict"] in ("ADVISORY_CONCERNS", "ADVISORY_BLOCKER", "ERROR") else "【自由讨论备忘·不单独解锁闸门】")
+    )
     append_log(
         state,
         category="EXTERNAL_EXPERT",
@@ -3343,7 +3448,7 @@ def consult_external_expert(
         actor_label=rec["expert_label"],
         target_label=f"[{rec['kind']}] {rec['title']}",
         action=f"EXTERNAL_CODEX_{rec['verdict']}",
-        detail=f"[{rec['consult_id']}] ({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}",
+        detail=f"{gate_note} [{rec['consult_id']}] ({rec['model']}/{rec['effort']}, {rec['duration_sec']}s, stage={rec['stage']}, iter=#{rec['iteration']}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}",
         verdict=rec["verdict"],
         evidence_refs=[x for x in [rec["consult_id"], rec.get("report_md_path", ""), rec.get("session_id", "")] if x],
     )

@@ -1,6 +1,7 @@
     function renderExternalExpertDrawer() {
       const items = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
-      const extCls = (v) => v === "ADVISORY_PASS" ? "pill-emerald" : v === "ADVISORY_CONCERNS" ? "pill-amber" : ["ADVISORY_BLOCKER", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-slate";
+      const extGate = getExternalGateMeta();
+      const extCls = (v) => v === "ADVISORY_PASS" ? "pill-emerald" : v === "ADVISORY_CONCERNS" ? "pill-amber" : ["ADVISORY_BLOCKER", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-blue";
       const quickKinds = [
         ["PLAN_REVIEW", "审实验方案"],
         ["CODE_REVIEW", "审代码"],
@@ -10,46 +11,51 @@
       return `
         <div class="drawer-mask" data-close-drawer="1">
           <div class="drawer-sheet" onclick="event.stopPropagation()">
-            <div class="p-3.5 border-b border-amber-500/25 space-y-2.5 text-xs">
+            <div class="p-3.5 border-b border-blue-500/30 space-y-2.5 text-xs">
               <div class="flex items-start justify-between gap-2">
                 <div class="flex items-center gap-3 min-w-0">
-                  ${renderRoleSVG("external_expert", 46, "amber")}
+                  ${renderRoleSVG("external_expert", 46, "blue")}
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="text-sm font-semibold">外援专家 · Codex</span>
-                      <span class="pill pill-xhigh mono">max</span>
-                      <span class="pill pill-amber mono">gpt-6.3-astra</span>
+                      <span class="text-sm font-semibold xq-blue">外援专家 · Codex</span>
+                      <span class="pill pill-blue mono">max</span>
+                      <span class="pill pill-blue mono">gpt-6.3-astra</span>
                       <span class="pill pill-slate">只读沙箱</span>
+                      <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
                     </div>
-                    <div class="xq-muted">本地 Codex CLI 独立复核顾问（不替代内部 15 角色一票否决硬锁，已记录 ${items.length} 次会诊）</div>
+                    <div class="xq-muted">蓝色常驻审稿闸门（免 70% 生命周期换代与阶段回收；须获 ADVISORY_PASS 认可方可推进阶段，未获认可须整改重审，已记录 ${items.length} 次）</div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
               </div>
+              <div class="xq-sub p-2 flex flex-wrap items-center justify-between gap-2 border border-blue-500/25">
+                <span><strong class="xq-blue">当前闸门（${esc(extGate.stage)} / 迭代 #${extGate.iteration}）：</strong>${extGate.approved ? "已取得外援认可（ADVISORY_PASS），允许与内部审查官一同放行" : extGate.status === "BLOCKED" ? "致命打回（ADVISORY_BLOCKER），须整改重审通过后方可推进" : extGate.status === "NEEDS_REVISION" ? "存在问题（ADVISORY_CONCERNS），须修改重审至 ADVISORY_PASS" : extGate.status === "ERROR" ? "最近审核异常（ERROR），请重新送审" : "尚未取得本阶段外援认可（待审），推进下一阶段前必过此关"}</span>
+                <span class="pill pill-blue mono">免换代·常驻</span>
+              </div>
               <div class="flex flex-wrap gap-1.5">
-                ${quickKinds.map(([k, lbl]) => `<button class="btn btn-amber-soft py-1 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, kind=${k}) 只读${lbl}，并将报告落盘且刷新大屏">📋 ${lbl}</button>`).join("")}
+                ${quickKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-1 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, kind=${k}) 只读${lbl}并给出放行裁定 VERDICT，落盘且刷新大屏">📋 ${lbl}</button>`).join("")}
               </div>
             </div>
             <div class="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs">
               ${items.length ? items.map((c, idx) => `
-                <div class="io-card p-3 space-y-2">
-                  <div class="flex flex-wrap justify-between gap-2 border-b border-amber-500/20 pb-1.5">
-                    <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-amber">#${items.length - idx}</span><span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span><span class="pill pill-slate mono">${esc(c.kind)}</span><span class="font-semibold">${esc(c.title)}</span></div>
+                <div class="io-card p-3 space-y-2 border border-blue-500/25">
+                  <div class="flex flex-wrap justify-between gap-2 border-b border-blue-500/20 pb-1.5">
+                    <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-blue">#${items.length - idx}</span><span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span><span class="pill pill-slate mono">${esc(c.kind)}</span>${c.stage ? `<span class="pill pill-slate mono">${esc(c.stage)}/#${safeNum(c.iteration, 1)}</span>` : ""}<span class="font-semibold">${esc(c.title)}</span></div>
                     <span class="mono xq-muted">${esc(c.created_at || "")} · ${safeNum(c.duration_sec, 0)}s</span>
                   </div>
                   <div class="io-in-box p-2.5 space-y-1">
                     <div class="font-semibold xq-cyan">📥 会诊提问（发起方：${esc(c.requested_by || "唯一科研主管")}）</div>
                     <pre class="io-pre">${esc(c.prompt || "")}</pre>
                   </div>
-                  <div class="${["ADVISORY_BLOCKER", "ERROR"].includes(c.verdict) ? "io-out-box-rose" : "io-out-box"} p-2.5 space-y-1">
-                    <div class="font-semibold xq-amber">📤 Codex (${esc(c.model || "gpt-6.3-astra")} / ${esc(c.effort || "max")}) 只读回复</div>
+                  <div class="${["ADVISORY_BLOCKER", "ERROR"].includes(c.verdict) ? "io-out-box-rose" : "io-out-box-blue"} p-2.5 space-y-1">
+                    <div class="font-semibold xq-blue">📤 Codex (${esc(c.model || "gpt-6.3-astra")} / ${esc(c.effort || "max")}) 只读裁定与回复</div>
                     <pre class="io-pre">${esc(c.response_body || c.error || c.summary || "")}</pre>
                     <div class="flex flex-wrap gap-1 pt-1">
-                      ${c.session_id ? `<button class="btn py-0 px-1.5" data-copy-cmd="继续追问外援专家 Codex (resume=${esc(c.session_id)}): ">🔄 复制续聊指令</button>` : ""}
-                      ${c.report_md_path ? `<span class="pill pill-teal mono">${esc(c.report_md_path)}</span>` : ""}
+                      ${c.session_id ? `<button class="btn btn-blue-soft py-0 px-1.5" data-copy-cmd="继续追问外援专家 Codex (resume=${esc(c.session_id)}): ">🔄 复制续聊指令</button>` : ""}
+                      ${c.report_md_path ? `<span class="pill pill-blue mono">${esc(c.report_md_path)}</span>` : ""}
                     </div>
                   </div>
-                </div>`).join("") : `<div class="xq-sub p-4 xq-muted text-center">暂无会诊记录。点击上方任意快捷按钮复制指令发往主聊天框即可呼请本地 Codex（gpt-6.3-astra / max，只读模式）协同把关。</div>`}
+                </div>`).join("") : `<div class="xq-sub p-4 xq-muted text-center">暂无审核记录。点击上方任意快捷按钮复制指令发往主聊天框即可送审本地 Codex（gpt-6.3-astra / max，蓝色常驻节点，免 70% 生命周期换代，未获 ADVISORY_PASS 认可阻断阶段推进）。</div>`}
             </div>
           </div>
         </div>`;

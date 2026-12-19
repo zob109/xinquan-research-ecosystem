@@ -1,7 +1,7 @@
 {
   "architecture": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
-  "version": "v12.18_strict_stage_isolated_codex_expert",
-  "notes": "v12.18 五阶段严格专职隔离 + 本地 Codex 外援专家会诊版：共 15 个内部 Antigravity 角色（3 个跨阶段治理角色 + 12 个严格单阶段专属角色）+ 可选只读外援专家 `external_expert.py`（默认调用本机 Codex CLI `gpt-6.3-astra` / `max` 思考强度协助审核实验方案、代码、参数配置与讨论 Idea，结果仅入 `state['external_consults']`，绝不替代内部一票否决硬锁）。内部角色调用 invoke_subagent 时 Model 固定传 'inherit'。",
+  "version": "v12.19_blue_codex_gate_lifecycle_exempt",
+  "notes": "v12.19 五阶段严格专职隔离 + 蓝色常驻免生命周期换代外援专家闸门版：共 15 个内部 Antigravity 角色（3 个跨阶段治理角色 + 12 个严格单阶段专属角色）+ 常驻蓝色只读外援专家 `external_expert.py`（默认调用本机 Codex CLI `gpt-6.3-astra` / `max`，免参与 70% 换代/归档/阶段回收，但与内部审查官并列构成强制双审放行闸门：未获 `ADVISORY_PASS` 认可前阻断阶段推进与结题，须整改重审！）。内部角色调用 invoke_subagent 时 Model 固定传 'inherit'。",
   "stage_role_isolation_matrix": {
     "ALL_STAGES_GOVERNANCE": ["xq_chief_session", "xq_handoff_auditor", "xq_archivist_scribe"],
     "STAGE_1_SURVEY": ["xq_literature_scout", "xq_survey_synthesizer", "xq_baseline_inspector"],
