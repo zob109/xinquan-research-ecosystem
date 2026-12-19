@@ -75,14 +75,14 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33526 | `f8f8f9ace6ec` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33569 | `2ba4b04bdf19` |
 | `models.py` | `models.py` | 15362 | `0c1dd053c406` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 51614 | `33f7489695f5` |
-| `live_runtime.py` | `live_runtime.py` | 219721 | `f4fa5200b5c4` |
+| `live_runtime.py` | `live_runtime.py` | 219759 | `fdeb533ee7da` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 56096 | `87e6f4eb3ced` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 56110 | `93aea5353c71` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 36055 | `30e7d2544f4e` |
 | `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32085 | `5fa23255361b` |
 

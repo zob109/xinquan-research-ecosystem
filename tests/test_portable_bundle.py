@@ -3587,6 +3587,21 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertTrue(any(a["agent_id"] == "ENG-A" for a in st_rot["agents"]))
             self.assertEqual(len(st_rot["archived_agents"]), 0)
 
+            # Pass-6: subagent_specs.json prompts contain zero stale v12 / stage-5 VERIFY_CONCLUDE / stage 2-5 strings
+            specs_txt = (REPO_ROOT / "references" / "subagent_specs.json").read_text(encoding="utf-8")
+            for stale_tok in ("v12.1", "v12.3", "【心泉科研生态系统 v12】", "阶段 5 (VERIFY_CONCLUDE)", "阶段 2–5"):
+                self.assertNotIn(stale_tok, specs_txt, f"stale token in subagent_specs.json: {stale_tok}")
+
+            # Pass-6: Track-scoped SUPREME_OVERRIDE must NOT swallow an untracked VETO_BLOCKER
+            st_ov = lr.create_empty_state(router_conversation_id="router-ov", artifact_dir=str(base))
+            st_ov["research_stage"] = "CODE_IMPL"
+            st_ov["audits"] = [
+                {"audit_id": "AUD-OV", "stage": "CODE_IMPL", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "track_B", "verdict": "SUPREME_OVERRIDE"},
+                {"audit_id": "AUD-VT", "stage": "CODE_IMPL", "iteration": 1, "experiment_id": "EXP-1", "audit_track": "", "verdict": "VETO_BLOCKER", "findings": [{"resolved": False}]},
+            ]
+            unres = lr.get_unresolved_stage_vetoes(st_ov, "CODE_IMPL", iteration=1)
+            self.assertEqual([a["audit_id"] for a in unres], ["AUD-VT"])
+
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf
             self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/2501.00001v2"), "2501.00001v2")

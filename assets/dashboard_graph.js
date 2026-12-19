@@ -284,7 +284,7 @@
       const maxAudRow = exps.reduce((mx, exp) => {
         const expId = asStr(exp.exp_id).trim();
         if (!expId) return mx;
-        const mems = agents.filter(a => asStr(a.experiment_id) === expId);
+        const mems = agents.filter(a => asStr(a.experiment_id).trim() === expId);
         const audCnt = mems.filter(a => ["code_auditor", "perf_equiv_auditor", "experiment_auditor"].includes(a.role_id)).length;
         const engCnt = mems.filter(a => ["research_engineer", "perf_kernel_engineer", "exp_runner"].includes(a.role_id)).length;
         const verCnt = mems.filter(a => a.role_id === "result_verifier").length;
@@ -410,7 +410,7 @@
         exps.forEach((exp, ei) => {
           const ex = startX + ei * colW;
           const expId = asStr(exp.exp_id).trim();
-          const mems = expId ? agents.filter(a => asStr(a.experiment_id) === expId) : [];
+          const mems = expId ? agents.filter(a => asStr(a.experiment_id).trim() === expId) : [];
           const engs = mems.filter(a => ["research_engineer", "perf_kernel_engineer", "exp_runner"].includes(a.role_id));
           const cAuds = mems.filter(a => a.role_id === "code_auditor" || a.role_id === "perf_equiv_auditor");
           const eAuds = mems.filter(a => a.role_id === "experiment_auditor");

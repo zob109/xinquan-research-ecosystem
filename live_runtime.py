@@ -872,7 +872,7 @@ def rollback_checkpoint(
     if auto_sanitize:
         _, extra_kills = sanitize_stage_agents(
             restored,
-            reason=f"回溯快照 {checkpoint_id} 后自动按 v12.2 隔离规则清理旧阶段遗留与失效节点",
+            reason=f"回溯快照 {checkpoint_id} 后自动按 v13.0 隔离规则清理旧阶段遗留与失效节点",
             save=False,
         )
         cids_to_kill = sorted(set(cids_to_kill) | set(extra_kills))
@@ -1172,7 +1172,8 @@ def get_unresolved_stage_vetoes(
         if v == "SUPREME_OVERRIDE":
             if trk:
                 seen_newer_override_keys.add((trk, exp_id))
-            seen_newer_override_exps.add(exp_id)
+            else:
+                seen_newer_override_exps.add(exp_id)
             continue
         if v == "PASS":
             if trk:
@@ -1795,7 +1796,7 @@ def register_audit(
         if (
             _infer_audit_stage(old_target) != curr_stage
             or (max(1, _safe_nonneg_int(old_target.get("iteration"), 1) or 1)) != curr_iter
-            or str(old_target.get("experiment_id") or "") != eff_exp_id
+            or str(old_target.get("experiment_id") or "").strip() != eff_exp_id
             or (_infer_auditor_role_id(old_target) and _infer_auditor_role_id(old_target) != aud_ag["role_id"])
         ):
             raise PermissionError(
@@ -1835,7 +1836,7 @@ def register_audit(
             and _infer_audit_stage(old) == curr_stage
             and (max(1, _safe_nonneg_int(old.get("iteration"), 1) or 1)) == curr_iter
             and (old.get("audit_track") or "") == track
-            and str(old.get("experiment_id") or "") == eff_exp_id
+            and str(old.get("experiment_id") or "").strip() == eff_exp_id
             and (not _infer_auditor_role_id(old) or _infer_auditor_role_id(old) == aud_ag["role_id"])
             and not old.get("superseded_by")
         ):
