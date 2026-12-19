@@ -31,7 +31,7 @@ from models import (
     Verdict,
 )
 
-# 严禁在交接文档中出现的模糊/粉饰/含糊表达
+# 严禁在交接文档中出现的模糊/粉饰/含糊表达及禁用旧术语
 VAGUE_TERMS_BLACKLIST: tuple[str, ...] = (
     "效果不错",
     "大致对齐",
@@ -47,12 +47,19 @@ VAGUE_TERMS_BLACKLIST: tuple[str, ...] = (
     "待定再说",
     "表现良好",
     "大概率没问题",
+    "looks good",
+    "probably fine",
+    "roughly similar",
+    "\u7a20\u5bc6",  # 禁用非 MoE 旧称谓，统一用“常规全参模型”或“非 MoE 主干”
 )
 
-# 精确溯源模式（文件路径/行号/checkpoint/log/json/pdf/arXiv/seed/id）
+# 精确溯源模式（支持中英文/Windows反斜杠路径、文件后缀、行号、checkpoint/log/audit/kill/rewind/exp/idea/sha256/arXiv）
 PROVENANCE_PATTERN = re.compile(
-    r"([A-Za-z0-9_\-./]+\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt)"
-    r"|#?L\d+|line\s*\d+|opt\d+|seed=\d+|avg@\d+|AUD-[A-Z0-9-]+|LOG-\d+|HO-[A-Z0-9-]+|TASK-[A-Z0-9-]+|PAPER-[A-Z0-9-]+|CP-\d+|arXiv:\d{4}\.\d{4,5})",
+    r"([^\s\"'<>|*?]+\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt|csv)"
+    r"|#?L\d+|line\s*\d+|opt\d+|seed=\d+|avg@\d+"
+    r"|AUD-[A-Z0-9-]+|LOG-\d+|HO-[A-Z0-9-]+|TASK-[A-Z0-9-]+|PAPER-[A-Z0-9-]+"
+    r"|CP-\d+|KILL-[A-Z0-9-]+|REWIND-[A-Z0-9-]+|EXP-[A-Z0-9-]+|IDEA-\d+"
+    r"|POSTMORTEM_[A-Za-z0-9_-]+|sha256[:=][0-9a-f]{8,}|arXiv:\d{4}\.\d{4,5})",
     re.IGNORECASE,
 )
 
@@ -92,7 +99,8 @@ def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
         + list(pkg.life_summary.advice_to_successor)
     )
     full_text = "\n".join(blob_parts)
-    return [term for term in VAGUE_TERMS_BLACKLIST if term in full_text]
+    full_lower = full_text.lower()
+    return [term for term in VAGUE_TERMS_BLACKLIST if term.lower() in full_lower]
 
 
 def audit_handoff_package(

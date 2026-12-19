@@ -4,6 +4,7 @@
       const iterNo = STATE.research_iteration || 1;
       const killedCnt = (STATE.killed_ideas || []).length;
       const rewindCnt = (STATE.stage_rewinds || []).length;
+      const killedExpCnt = (STATE.experiments || []).filter(e => ["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"].includes(e.status)).length;
       const quickCmds = currStage === "SURVEY"
         ? [
             "再派一个专项文献调研员专门深挖 MoE 低比特路由与训推对齐",
@@ -35,12 +36,14 @@
                 <span class="mono xq-muted">${(STATE.agents || []).length} 真实会话 · ${(STATE.papers || []).length} 实盘论文 · ${(STATE.audits || []).length} 严审 · ${(STATE.archived_agents || []).length} 沉淀</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
+                ${killedExpCnt ? `<button class="btn py-0.5 px-2" data-act="toggle-killed-exps">${ui.showKilledExps ? "🪦 收起已斩杀分支" : "🪦 展开已斩杀探索"} (${killedExpCnt})</button>` : ""}
                 <button class="btn btn-amber-soft py-0.5 px-2" data-act="open-timeline">⏳ 时间节点 (${(STATE.checkpoints || []).length})</button>
                 <button class="btn py-0.5 px-2" data-act="zoom-out">−</button>
                 <button class="btn py-0.5 px-2" data-act="zoom-in">+</button>
                 <button class="btn py-0.5 px-2" data-act="zoom-reset">重置</button>
               </div>
             </div>
+            ${STATE.global_frozen ? `<div class="px-3 py-1.5 bg-rose-950/50 border-b border-rose-500/35 text-xs flex flex-wrap items-center justify-between gap-2"><span class="xq-rose font-semibold">⛔ 全局急停冻结中：${esc(STATE.freeze_reason || "等待最高权限用户解冻")}</span><button class="btn btn-emerald-soft py-0.5 px-2" data-copy-cmd="解冻科研生态系统并恢复推进">▶ 复制解冻指令</button></div>` : ""}
             <div class="net-scroll" style="max-height: 54vh;">${buildNetworkSVG()}</div>
           </div>
 
@@ -59,6 +62,7 @@
               <span class="pill pill-cyan mono">迭代 #${iterNo}</span>
               ${killedCnt ? `<span class="pill pill-rose font-semibold">🪦 已斩杀 Idea ${killedCnt} 项</span>` : ""}
               ${rewindCnt ? `<span class="pill pill-amber mono">↩ 回退 ${rewindCnt} 次</span>` : ""}
+              ${STATE.stage_gate?.circuit_breaker_alert ? `<span class="pill pill-rose font-semibold">⚠️ 防死循环熔断预警</span>` : ""}
               ${STATE.stage_gate ? `<span class="pill pill-amber">${esc(STATE.stage_gate.title || "")}</span>` : ""}
             </div>
           </div>
@@ -235,6 +239,28 @@
               ${k.vault_file ? `<div class="mono xq-muted">尸检落盘：${esc(k.vault_file)}</div>` : ""}
             </div>`).join("")}
         </div>` : "";
+      const rewindsMarkup = rewinds.length ? `
+        <div class="xq-panel p-3.5 space-y-2 border border-amber-500/25">
+          <div class="flex flex-wrap items-center justify-between gap-2 border-b border-amber-500/20 pb-2">
+            <span class="text-sm font-semibold xq-amber">↩ 科学阶段回退时间线（共 ${rewinds.length} 次 · 保留全部实证资产）</span>
+          </div>
+          ${rewinds.map(rw => `
+            <div class="xq-sub p-2.5 space-y-1">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="pill pill-amber mono font-semibold">${esc(rw.rewind_id)}</span>
+                  <span class="pill pill-slate mono">${esc(rw.rewind_kind || "STAGE_REWIND")}</span>
+                  <span class="font-semibold mono">${esc(rw.from_stage)} ↩ ${esc(rw.to_stage)}</span>
+                  <span class="pill pill-cyan mono">迭代 #${rw.iteration_after || 1}</span>
+                  ${rw.kill_id ? `<span class="pill pill-rose mono">${esc(rw.kill_id)}</span>` : ""}
+                  ${rw.consecutive_rewind_warning ? `<span class="pill pill-rose font-semibold">⚠️ 熔断预警</span>` : ""}
+                </div>
+                <span class="mono xq-muted">${esc(rw.timestamp || "")} · ${esc(rw.checkpoint_id || "")}</span>
+              </div>
+              <div>${esc(rw.reason || "")}</div>
+              <div class="mono xq-muted">触发者：${esc(rw.triggered_by || "")} · 回收节点：${(rw.archived_agent_ids || []).length} 位</div>
+            </div>`).join("")}
+        </div>` : "";
       const archMarkup = arch.map(a => {
         const ls = a.life_summary || {};
         return `
@@ -251,7 +277,7 @@
           ${(a.life_trajectory || []).length ? `<div class="space-y-1"><div class="font-semibold xq-teal">生前人生轨迹（${a.life_trajectory.length} 条）</div>${a.life_trajectory.map(e => `<div class="xq-sub p-2 flex justify-between gap-2"><span><strong>[${esc(e.phase)}]</strong> ${esc(e.summary)} — <span class="xq-muted">${esc(e.detail)}</span></span><span class="mono xq-muted">${e.context_pct}%</span></div>`).join("")}</div>` : ""}
         </div>`;
       }).join("");
-      return `<div class="space-y-3 text-xs">${killedMarkup}${archMarkup}</div>`;
+      return `<div class="space-y-3 text-xs">${killedMarkup}${rewindsMarkup}${archMarkup}</div>`;
     }
 
     function renderLogsTab() {

@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 实验失败斩杀安全阶段回退机制」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检沉淀档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动自举。
+description: 运行「心泉科研生态系统 v12.1」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 70%/急停/跨阶段/单例/防失忆五道代码硬锁 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动自举。
 ---
-# 心泉科研生态系统 v12（Antigravity 原生 · 五阶段严格专职隔离 + 斩杀回退版）
+# 心泉科研生态系统 v12.1（Antigravity 原生 · 五阶段严格专职隔离 + 硬锁加固 + 斩杀回退版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -10,10 +10,11 @@ description: 运行「心泉科研生态系统 v12」（自包含跨会话同步
 > 3. **官方大屏必须完整保留**以下全部特征：
 >    - 纯黑底 `#030609` + 蓝绿主题 + 顶部 6 页签导航（`🕸 真实多会话生态` / `📚 论文实证库` / `🛡 严审台账` / `🔄 70%交接监管` / `🏛 沉淀库` / `📜 清晰日志`）；
 >    - 紧凑自上而下生态网络图 + **15 角色独立圆形纯代码 SVG 简笔画人物形象**（含 70% 红色刻度环、右上角百分比胶囊、`xhigh`/`high` 思考强度徽章、运行中节点左上角呼吸青灯与「● 正在干活」标识）；
->    - 拓扑结构严格为：`最高权限用户（你）` → `极简守护与换代外壳` → `独立科研主管 Gen-N (xhigh)` → 当前阶段专属子会话群 & `论文实证库` & `沉淀库（含斩杀尸检档案）`；
->    - **点击任意子 Agent 圆形节点**，右侧即刻滑出固定高度抽屉，顶部直接展示 **「● 正在干活 / ✓ 已交付」实况状态栏（`state_detail`）+ 单节点查岗按钮**，主体展示该子会话的完整输入 Prompt、本步执行工具动作、完整输出正文、交付件路径与人生轨迹；
+>    - 拓扑结构严格为：`最高权限用户（你）` → `极简守护与换代外壳` → `独立科研主管 Gen-N (xhigh)` → 当前阶段专属子会话群 & `论文实证库` & `沉淀库（含斩杀尸检档案与灰阶可折叠已探索斩杀分支）`；
+>    - **已斩杀实验分支灰阶折叠保留探索脉络**：被阶段回退（`KILLED_BY_REWIND`）或局部止损（`KILLED_BRANCH`）斩杀的实验绝不抹除，默认收起为沉淀库旁低饱和度灰阶节点 `🪦 已探索斩杀(N)`，工具栏可一键切换展开为灰阶虚线实验框，点击直达沉淀库尸检档案；
+>    - **点击任意子 Agent 圆形节点**，右侧即刻滑出固定高度抽屉，顶部直接展示 **「● 正在干活 / ✓ 已交付」实况状态栏（`state_detail`）+ 单节点查岗按钮**与原生精确 API Token 水位（含平台隐式压缩掉崖预警），主体展示该子会话的完整输入 Prompt、本步执行工具动作、完整输出正文、交付件路径与人生轨迹；
 >    - **`📚 论文实证库` 页签**顶部汇总展示 `✓ 已接收 X 篇` / `⏳ 在审 Y 篇` / `⚠️ 仅预印本/未接收 Z 篇`，每张论文卡片醒目渲染接收状态颜色徽章与 `接收状态核验依据`；
->    - **`🏛 沉淀库` 页签**同步展示退役智能体人生总结与 **「🪦 已斩杀 Idea 尸检档案」**。
+>    - **`🏛 沉淀库` 页签**同步展示 **「🪦 已斩杀 Idea 尸检档案」**、**「↩ 科学阶段回退时间线」**与退役智能体人生总结。
 
 > **⛔ 最高优先级铁律 2 — 子 Agent 透明干活铁律（严禁黑箱静默跑 Subagent！）**
 > 1. **派活即刻上节点并亮灯（Dispatch-Before-Wait）**：每次调用 `invoke_subagent` 或 `send_message` 派发任务给任何子 Agent 后，必须**立刻**调用 `live_runtime.upsert_agent()` + `live_runtime.record_dispatch_started()` + `live_runtime.render_dashboard(state)` 让该节点立刻出现在网络图上并点亮 `● 正在干活 (running)`，确保用户**点击该节点马上能看到它此刻正在执行哪条 Prompt**；同时在主聊天回复中附上可点击的 `[角色名](conversation://<conversationId>)` 直达链接。
@@ -31,18 +32,23 @@ description: 运行「心泉科研生态系统 v12」（自包含跨会话同步
 >    - **第二阶段（防漏报交叉复核）**：由于 arXiv 元数据常滞后于实际录用，对关键基线与核心结论论文必须进一步核验 PDF 首页页眉/页脚顶会声明、官方会议录（PMLR / NeurIPS / ICLR / ICML / ACL / OpenReview）或官方仓库录用公告，并在 `acceptance_evidence` 写明精确溯源；若两阶段均无明确录用证据，则严格定性为 `PREPRINT_UNREVIEWED`。
 > 3. **一票否决（`VETO_BLOCKER`）**：阶段 1 `xq_baseline_inspector` 必须对漏标接收状态、或把未接收 arXiv 预印本与已接收顶会论文混为一谈的调研报告/基线表直接签发 **`VETO_BLOCKER`**；程序层通过 `paper_fetcher.verify_paper_grounding(..., require_acceptance_verified=True)` 强制卡口。
 
-> **⛔ 最高优先级铁律 4 — 五阶段严格专职角色隔离红线（严禁跨阶段混用子 Agent！）**
-> 1. **15 角色严格单阶段解耦**：全生态分为 **3 个跨阶段治理角色**（仅主管、交接审、沉淀归档，绝不兼干业务）与 **12 个单阶段专属角色**——**每个专业角色仅归属唯一阶段**，严禁再拿理论架构师写实验方案或拿文献基线纠察员审实验公平性！
-> 2. **代码层强隔离硬拦截**：`live_runtime.upsert_agent()` 依据 `STAGE_ALLOWED_ROLES` 强制校验——若在阶段 $k$ 试图拉起归属其他阶段的角色，引擎直接抛出 `STAGE_ROLE_ISOLATION_VIOLATION` / `STAGE_GATE_BLOCKED` 异常拒绝执行！
-> 3. **阶段顺序推进自动清场**：每次获用户批准进入下一阶段时，必须调用 **`live_runtime.advance_stage(state, next_stage)`**，引擎自动将上一阶段已完结的专职子会话无损封存入 `runtime_state/vault/` 并返回 `cids_to_kill` 供守护层 `manage_subagents(kill)` 回收（100% 保护唯一科研主管与治理角色存活）。
+> **⛔ 最高优先级铁律 4 — 五阶段严格专职角色隔离与五道运行时硬锁红线（严禁跨阶段混用与带病派活！）**
+> 1. **15 角色严格单阶段解耦**：全生态分为 **3 个跨阶段治理角色**（仅主管、交接审、按需唤醒的沉淀尸检编纂员，绝不兼干业务）与 **12 个单阶段专属角色**——**每个专业角色仅归属唯一阶段**，严禁跨阶段混用！
+> 2. **五道代码级硬拦截**：`live_runtime.upsert_agent()` 与 `record_dispatch_started()` 在代码层硬锁：
+>    - `ECOSYSTEM_FROZEN`：全局急停冻结态严禁建节点、派活、注册实验或推进阶段；
+>    - `SINGLETON_ROLE_VIOLATION`：唯一独立科研主管全局严禁并存两个活跃实例；
+>    - `STAGE_ROLE_ISOLATION_VIOLATION` / `STAGE_GATE_BLOCKED`：跨阶段建节点或向残留旧阶段节点派活一律硬拦截；
+>    - `CONTEXT_70PCT_HARD_LOCK`：任意节点达 `>= 70%`（由真实 `PLANNER_RESPONSE` 精确 API Token 测算）后，严禁继续派发科研业务任务（仅允许 `is_handoff_draft_task=True` 起草 10 闸交接包）；
+>    - `POSTMORTEM_INJECTION_REQUIRED`：存在历史《斩杀尸检报告》时，回退后向阶段 2/3 专职节点派活必须显式注入尸检避坑引用（可用 `get_active_postmortem_refs(state)`）。
+> 3. **阶段顺序推进多轮严审门控与自动清场**：每次获用户批准进入下一阶段时，必须调用 **`live_runtime.advance_stage(state, next_stage)`**，引擎先核验本阶段所有未闭环 `VETO_BLOCKER` 已清零且存在独立审核官 `PASS` 终裁（兼容 `R1 VETO → R2 PASS` 多轮覆写链），再自动封存上一阶段专职节点并返回 `cids_to_kill` 供守护层回收（100% 保护唯一科研主管与治理角色存活）。
 
-> **⛔ 最高优先级铁律 5 — 实验失败斩杀与科学阶段回退红线（严禁带病硬拗，也严禁失忆重踩旧坑！）**
-> 1. 当阶段 3 预审证实硬件物理不可行，或阶段 4/5 实测效果太差触发 `Kill Criteria` 时，**严禁强行粉饰或假阳性结题**！科研主管必须立刻呈报《斩杀与科学回退建议》提请最高权限用户批复。
-> 2. 获批后必须调用 **`live_runtime.rewind_stage(state, target_stage, reason=..., killed_idea={...})`** 执行**非破坏性科学阶段回退**：
->    - 永久生成并落盘《斩杀尸检报告》（`runtime_state/vault/POSTMORTEM_<IDEA>_<KILL_ID>.json` + `state["killed_ideas"]`），记录触发的 Kill 判据、实测败因、根因分析与「禁止重踩清单」；
->    - **100% 保留全部已拉取验真论文、失败实验日志与审计单**，将相关实验标为 `KILLED_BY_REWIND`；
->    - 自动封存并返回需 `kill` 回收的后续阶段专职子会话列表（**保护唯一科研主管存活主持转向**），递增 `research_iteration` 并切换至 `EXP_PLAN`（仅改实验方案）、`IDEA_DESIGN`（斩杀当前 Idea 换/重设计 Idea）或 `SURVEY`（方向级重置补调研）；
->    - 新一轮回退阶段拉起的专职子 Agent **必须先读取全部 `POSTMORTEM_*.json` 尸检报告**，杜绝失忆重蹈覆辙！
+> **⛔ 最高优先级铁律 5 — 实验失败斩杀、局部止损与科学阶段回退红线（严禁带病硬拗，也严禁无尸检弃坑或失忆重踩旧坑！）**
+> 1. **阶段 4 单分支局部止损**：若阶段 4 并行运行多个里程碑实验组、仅某一条分支触发 Kill 线，调用 **`live_runtime.kill_experiment(state, exp_id, reason=..., postmortem={...})`** 仅斩杀并置灰折叠该分支（回收该组专属 3 位子会话），其余并行实验与阶段 4 进度 100% 保留。
+> 2. **整路证伪与强制尸检科学回退**：当阶段 3 硬件预审或阶段 4/5 实测证伪当前 Idea 时，获最高权限用户批复后调用 **`live_runtime.rewind_stage(state, target_stage, reason=..., killed_idea={...})`** 执行非破坏性科学回退：
+>    - **强制尸检闸门**：凡从阶段 3/4/5 跨阶段退回 `IDEA_DESIGN` / `SURVEY`（非 `rewind_kind='SCOPE_RESET'`），代码硬性要求传入完整 `killed_idea`（`idea_id` / 失败指标 / `root_cause_analysis` / `do_not_repeat_lessons`），永久原子落盘 `runtime_state/vault/POSTMORTEM_<IDEA>_<KILL_ID>.json`；
+>    - **100% 保留资产 + 灰阶保留探索轨迹**：保留全部已核验论文、审计单与科研主管存活；挂起实验标为 `KILLED_BY_REWIND` 并在大屏自动置灰折叠（不抹除探索痕迹）；先写 `stage_rewinds` 再原子落盘检查点 `CP-XXX`；
+>    - **防死循环熔断预警**：累计斩杀 `>= 2` 项或回退 `>= 3` 次自动拉响 `REWIND_CIRCUIT_BREAKER_ALERT`，提醒升级回退阶段 1 或人工战略复盘；
+>    - **强制防失忆继承**：回退后新一轮阶段 2/3 派活受 `POSTMORTEM_INJECTION_REQUIRED` 硬门禁保护，杜绝失忆重蹈覆辙！
 
 ---
 
@@ -65,15 +71,15 @@ description: 运行「心泉科研生态系统 v12」（自包含跨会话同步
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 26454 | `00c1ca35145c` |
-| `models.py` | `models.py` | 14428 | `5aeb4cff2263` |
-| `paper_fetcher.py` | `paper_fetcher.py` | 16970 | `7d1e1a6eba69` |
-| `handoff_auditor.py` | `handoff_auditor.py` | 16716 | `eef2cd9daaeb` |
-| `live_runtime.py` | `live_runtime.py` | 62557 | `318b82a9bc83` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 28284 | `cf2816da8ed4` |
+| `models.py` | `models.py` | 15089 | `ed5ff7a68fbc` |
+| `paper_fetcher.py` | `paper_fetcher.py` | 18352 | `b0431ae40941` |
+| `handoff_auditor.py` | `handoff_auditor.py` | 17140 | `06f38264d669` |
+| `live_runtime.py` | `live_runtime.py` | 101845 | `9506798d16bd` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8020 | `9c157d486036` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 29443 | `4b2c5ffe3c6e` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 24050 | `53a0160a63cb` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 16224 | `c9db7ae64619` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 34057 | `a3d756c1cdf4` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 26691 | `b2f976db111d` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 16989 | `9dddcef18365` |
 
 冷启动步骤：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 9 个核心文件并校验 SHA-256；
@@ -92,12 +98,12 @@ description: 运行「心泉科研生态系统 v12」（自包含跨会话同步
 
 | 阶段 | 阶段代号 | 阶段专职执行/设计角色 | 阶段专职红队/审核角色（`VETO_BLOCKER`） | 本阶段严禁事项 |
 | :--- | :--- | :--- | :--- | :--- |
-| **全局治理** | `ALL_STAGES` | `xq_chief_session`（科研主管 `xhigh`）<br>`xq_archivist_scribe`（学术档案与沉淀编纂员） | `xq_handoff_auditor`（工作交接审核员 · 10 闸 6 红线） | 不越权兼任具体阶段调研/设计/写代码 |
-| **阶段 1** | `SURVEY` | `xq_literature_scout`（专项文献调研员，可多路并行）<br>`xq_survey_synthesizer`（前沿综述综合员） | `xq_baseline_inspector`（文献与基线纠察员 · SHA-256 + 接收状态两阶段严审） | 严禁越界写阶段 2 形式化 Idea 或阶段 3 方案 |
-| **阶段 2** | `IDEA_DESIGN` | `xq_theory_architect`（理论与 Idea 架构师 · 须继承全部斩杀尸检避坑清单） | `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 独立数值反例/撞车/Kill Gate 攻防） | 严禁兼职阶段 1 综述或阶段 3 实验排期/源码 |
+| **全局治理** | `ALL_STAGES` | `xq_chief_session`（科研主管 `xhigh` · 全局唯一单例锁）<br>`xq_archivist_scribe`（学术档案与沉淀编纂员 · **按需唤醒**：仅深度尸检与跨代总纲） | `xq_handoff_auditor`（工作交接审核员 · 10 闸 6 红线，自身满 70% 时由对等新代或主管代审破除死锁） | 不越权兼任具体阶段调研/设计/写代码 |
+| **阶段 1** | `SURVEY` | `xq_literature_scout`（专项文献调研员，可多路并行）<br>`xq_survey_synthesizer`（前沿综述综合员） | `xq_baseline_inspector`（文献与基线纠察员 · `%PDF` 魔数 + SHA-256 + 接收状态两阶段严审） | 严禁越界写阶段 2 形式化 Idea 或阶段 3 方案 |
+| **阶段 2** | `IDEA_DESIGN` | `xq_theory_architect`（理论与 Idea 架构师 · 强制继承全部斩杀尸检避坑清单） | `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 独立数值反例/撞车查重，**授权调用 `paper_fetcher.py` 落盘撞车反证论文**） | 严禁兼职阶段 1 全景综述或阶段 3 实验排期/源码 |
 | **阶段 3** | `EXP_PLAN` | `xq_experiment_designer`（实验方案设计师 · 真实硬件/VRAM/卡时/Fast-Track/统计功效） | `xq_plan_fairness_auditor`（实验方案公平性预审官 · 独立 Python 复算/反稻草人/防偏袒） | **严禁输出可运行阶段 4 源码或占卡跑实验** |
-| **阶段 4** | `EXP_EXECUTION` | `xq_research_engineer`（算法实现工程师 · 强制绑定 `experiment_id`） | `xq_code_auditor`（代码审核员 · 1 组 1 名）<br>`xq_experiment_auditor`（执行公平审核员 · 1 组 1 名，实时监测 Kill Criteria） | 须用户书面批准进入阶段 4；未获双审 PASS 严禁长训 |
-| **阶段 5** | `VERIFY_CONCLUDE` | `xq_paper_writer`（顶会论文与实验报告编纂员） | `xq_result_verifier`（统计与结果验真员 · 原始日志重算，终判 Kill Criteria 拦截假阳性） | 验真未 PASS 严禁成文宣称成功 |
+| **阶段 4** | `EXP_EXECUTION` | `xq_research_engineer`（算法实现工程师 · 强制按**里程碑实验组**绑定 `experiment_id`，禁按单 seed 拆组，单写者/分目录隔离） | `xq_code_auditor`（代码审核员 · 1 组 1 名）<br>`xq_experiment_auditor`（执行公平审核员 · 1 组 1 名，监测 Kill Criteria，支持 `kill_experiment()` 局部止损） | 须用户书面批准进入阶段 4；未获双审 PASS 严禁长训 |
+| **阶段 5** | `VERIFY_CONCLUDE` | `xq_paper_writer`（顶会论文与实验报告编纂员 · 初稿必送二审） | `xq_result_verifier`（统计与结果验真员 · **前后双闸**：第一闸原始日志统计验真，第二闸 `FINAL_MANUSCRIPT_AUDIT` 终稿数据-宣称一致性复核） | 第一闸未 PASS 严禁宣称成功；第二闸未 PASS 严禁结题 |
 
 ---
 
@@ -145,6 +151,6 @@ description: 运行「心泉科研生态系统 v12」（自包含跨会话同步
 
 ## 四、最高权限即时打断 / 全局急停 / 磁盘快照硬回溯
 
-- **打断 / 全局急停**：用户发令即由守护层调用 `manage_subagents(kill / kill_all)` 终止真实会话，将 `state["global_frozen"] = True`、落盘检查点并立即刷新大屏。
-- **时间节点快照硬回溯**（用于流程误操作硬撤回，区别于保留知识资产的 `rewind_stage`）：调用 `live_runtime.rollback_checkpoint(state, "CP-XXX")` 还原磁盘快照，对返回的 `cids_to_kill` 调用 `manage_subagents(kill)`，随后重渲染大屏。
+- **打断 / 全局急停 / 恢复**：用户发令即调用 `live_runtime.emergency_stop(state, reason=...)` 原子冻结全部状态、将全池节点标为 `FROZEN_KILLED` 并返回 `cids_to_kill` 供 `manage_subagents(kill_all / kill)` 清理；获批恢复时调用 `live_runtime.resume_ecosystem(state)`（必要时辅以 `live_runtime.sanitize_stage_agents(state)` 清理历史遗留僵尸节点）。
+- **时间节点快照硬回溯**（用于流程误操作硬撤回，支持跨 OS 相对回退路径，区别于保留知识资产的 `rewind_stage`）：调用 `live_runtime.rollback_checkpoint(state, "CP-XXX")` 还原磁盘快照，对返回的 `cids_to_kill` 调用 `manage_subagents(kill)`，随后重渲染大屏。
 - **术语规范**：常规非 MoE 模型一律称「常规全参模型」或「非 MoE 主干」。

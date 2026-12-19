@@ -1,18 +1,18 @@
-# 心泉科研生态系统 v12（Xinquan Research Ecosystem）
+# 心泉科研生态系统 v12.1（Xinquan Research Ecosystem）
 
-Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 实验失败斩杀科学阶段回退」** 科研生态系统：
+Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 五道运行时代码硬锁 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」** 科研生态系统：
 
-- **五阶段 15 角色严格专职隔离（代码级硬门禁，彻底零混用）**：
-  - **跨阶段治理（3 角色）**：`xq_chief_session`（唯一独立科研主管 `xhigh`）、`xq_handoff_auditor`（10 闸 6 红线换代审核员）、`xq_archivist_scribe`（学术档案与斩杀尸检编纂员）
+- **五阶段 15 角色严格专职隔离 + 五道运行时硬锁（代码级强制，彻底零混用、零带病派活）**：
+  - **跨阶段治理（3 角色）**：`xq_chief_session`（唯一独立科研主管 `xhigh` · 单例硬锁）、`xq_handoff_auditor`（10 闸 6 红线换代审核员 · 破除自身换代死锁）、`xq_archivist_scribe`（学术档案与斩杀尸检编纂员 · 按需唤醒）
   - **阶段 1 `SURVEY`（3 角色）**：`xq_literature_scout`（专项文献调研员）+ `xq_survey_synthesizer`（前沿综述综合员）↔ `xq_baseline_inspector`（文献与基线纠察员）
-  - **阶段 2 `IDEA_DESIGN`（2 角色）**：`xq_theory_architect`（理论与 Idea 架构师）↔ `xq_idea_redteam_reviewer`（Idea 理论红队审稿人）
+  - **阶段 2 `IDEA_DESIGN`（2 角色）**：`xq_theory_architect`（理论与 Idea 架构师）↔ `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 授权调用 `paper_fetcher.py` 落盘撞车反证论文）
   - **阶段 3 `EXP_PLAN`（2 角色）**：`xq_experiment_designer`（实验方案设计师）↔ `xq_plan_fairness_auditor`（实验方案公平性预审官）
-  - **阶段 4 `EXP_EXECUTION`（3 角色，按实验组绑定）**：`xq_research_engineer`（算法实现工程师）↔（`xq_code_auditor` 代码审核员 + `xq_experiment_auditor` 执行公平审核员）
-  - **阶段 5 `VERIFY_CONCLUDE`（2 角色）**：`xq_result_verifier`（统计与结果验真员）↔ `xq_paper_writer`（顶会论文与实验报告编纂员）
-- **失败斩杀与知识保留型科学阶段回退 (`live_runtime.rewind_stage`)**：当实验效果太差触发 Kill Criteria 斩杀 Idea 时，自动生成并落盘《斩杀尸检报告》（`vault/POSTMORTEM_*.json` + `state["killed_ideas"]`），100% 保留全部实证论文、失败日志与科研主管，自动回收后续阶段专职子会话并安全退回 `EXP_PLAN` / `IDEA_DESIGN` / `SURVEY` 带着避坑清单开启下一轮迭代（杜绝失忆重踩旧坑）；同时完整保留 `rollback_checkpoint()` 磁盘快照硬回溯。
-- **10 闸 6 红线交接审计引擎** (`handoff_auditor.py`)：总分 `>= 90` 且 6 条致命红线 0 失分、严禁自审、禁用模糊词，任意节点达 `>= 70%` 强制即时换代并沉淀人生轨迹与人生总结入沉淀库。
-- **真实 arXiv 防幻觉 + 同行评审接收状态强核验** (`paper_fetcher.py`)：强制落盘原文校验 64 位 SHA-256，显式区分 `✓ 已接收 · <顶会/期刊+年份>` / `⏳ 投稿在审（尚未接收）` / `⚠️ 未接收 · 仅 arXiv 预印本`。
-- **官方黑底蓝绿 15 角色圆形简笔画大屏** (`assets/`)：纯黑底 `#030609` + 6 页签紧凑界面 + 15 角色独立圆形 SVG 简笔画人物 + 零重叠动态布局 + 点击节点右侧抽屉直看实况与完整 I/O + 沉淀库斩杀尸检档案。
+  - **阶段 4 `EXP_EXECUTION`（3 角色，按里程碑实验组绑定）**：`xq_research_engineer`（算法实现工程师）↔（`xq_code_auditor` 代码审核员 + `xq_experiment_auditor` 执行公平审核员）；支持 `kill_experiment()` 单分支局部止损
+  - **阶段 5 `VERIFY_CONCLUDE`（2 角色）**：`xq_result_verifier`（统计与结果验真员 · 前后双闸含 `FINAL_MANUSCRIPT_AUDIT` 终稿复核）↔ `xq_paper_writer`（顶会论文与实验报告编纂员）
+- **失败斩杀、局部止损与知识保留型科学阶段回退 (`live_runtime.rewind_stage` / `kill_experiment`)**：跨阶段回退强制要求结构化《斩杀尸检报告》（`vault/POSTMORTEM_*.json`），100% 保留实证论文与失败日志，自动触发防死循环熔断预警与新一轮派活尸检注入硬校验；大屏将已斩杀实验分支**置灰折叠保留探索轨迹**（默认灰阶收起，一键可展开灰框并直跳尸检档案）。
+- **原生精确 API Token 采收 + 10 闸 6 红线交接引擎** (`live_runtime.py` + `handoff_auditor.py`)：直接解析 Antigravity `PLANNER_RESPONSE` 精确 `input_tokens + cache_read_tokens + output_tokens`、压缩掉崖检测与最新现代工具调用；达 `>= 70%` 触发 `CONTEXT_70PCT_HARD_LOCK` 代码硬锁；G6 自动注入未闭环 `VETO_BLOCKER` 与已斩杀 `kill_id`。
+- **真实 arXiv 防幻觉 + `%PDF` 魔数校验 + 同行评审接收状态强核验** (`paper_fetcher.py`)：拦截 HTML 限流页伪装 PDF 与否定句误判，强制校验 64 位 SHA-256 并显式区分 `✓ 已接收` / `⏳ 在审` / `⚠️ 仅预印本`。
+- **官方黑底蓝绿 15 角色圆形简笔画大屏** (`assets/`)：纯黑底 `#030609` + 6 页签紧凑界面 + 15 角色独立圆形 SVG 简笔画人物 + 灰阶可折叠已探索斩杀分支 + 全局冻结横幅 + 沉淀库斩杀尸检与回退时间线。
 
 ## 一键在任意新/旧会话同步最新版
 

@@ -1,19 +1,86 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.1."""
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import pathlib
 import re
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
 import live_runtime as lr  # noqa: E402
 import paper_fetcher as pf  # noqa: E402
+
+
+def _good_handoff_pkg(*, extra_blockers: list[str] | None = None, evidence_path: str = "F:\\科研工作区\\实验方案.md") -> dict:
+    blockers = list(extra_blockers or [])
+    return {
+        "verified_facts": [
+            {
+                "claim": "1B 模型在 3 个随机种子下平均 Val PPL=14.14 (std=0.03, seed=42)",
+                "evidence": f"{evidence_path} 与 PAPER-001 (arXiv:2607.10611)",
+                "protocol": "n=3 seeds, seed=42, 20B tokens",
+            }
+        ],
+        "disputed_or_unverified": [
+            {
+                "item": "7B 规模下的通信重叠比尚未真机实测",
+                "risk": "PCIe 带宽可能成为瓶颈",
+                "evidence": "AUD-STAGE3-001",
+            }
+        ],
+        "open_hypotheses": [
+            {
+                "hypothesis": "分层二阶矩量化可维持 PPL 退化 <= 0.15",
+                "falsification_plan": "M0.5 2B tokens 实测若 > +0.40 立即斩杀",
+            }
+        ],
+        "known_pitfalls_and_failures": [
+            {
+                "pitfall": "无兜底 4-bit 二阶矩码本在离群层发散" + (f" ({', '.join(blockers)})" if blockers else ""),
+                "evidence": "KILL-DEMO01 与 POSTMORTEM_IDEA_02_KILL_DEMO01.json",
+                "prohibition": "严禁对 Embedding/LM-Head 使用无分层 4-bit 码本",
+            }
+        ],
+        "exact_resume_breakpoint": {
+            "current_state": "已完成阶段 2 理论红队三轮攻防并冻结白名单，准备进入阶段 3 方案设计",
+            "first_atomic_action": "读取 runtime_state/state.json 与最新 POSTMORTEM 文件并派发阶段 3 设计师",
+            "precheck_gate": "必须核验所有未闭环 VETO_BLOCKER 为 0 且白名单 100% 为已接收论文",
+            "blockers": ("待闭环高危项：" + ", ".join(blockers)) if blockers else "当前无新增阻塞项，可按门控顺序推进",
+        },
+        "redline_checklist": [
+            {"redline": "严禁跨阶段混用专职子 Agent", "status": "VERIFIED", "verified_at": "CP-001"},
+            {"redline": "严禁将未接收预印本混充顶会成果", "status": "VERIFIED", "verified_at": "CP-001"},
+            {"redline": "常规非 MoE 模型统一称常规全参模型", "status": "VERIFIED", "verified_at": "CP-001"},
+        ],
+        "inter_agent_commitments": [
+            {"peer": "xq_experiment_designer", "direction": "outgoing", "item": "移交冻结白名单与避坑清单", "status": "READY"}
+        ],
+        "unresolved_blockers": blockers,
+        "life_trajectory_snapshot": [
+            {"timestamp": "2026-12-19 10:00:00", "phase": "INIT", "summary": "启动调研", "detail": "完成 arXiv 拉取与校验 28 篇论文", "context_pct": 12.0},
+            {"timestamp": "2026-12-19 11:00:00", "phase": "AUDIT", "summary": "通过红队", "detail": "完成三轮理论反例攻防并全部闭环", "context_pct": 48.0},
+            {"timestamp": "2026-12-19 12:00:00", "phase": "HANDOFF", "summary": "触发70%换代", "detail": "触达 70% 红线立即锁停新任务并起草 10 闸交接包", "context_pct": 71.2},
+        ],
+        "life_summary": {
+            "core_contributions": ["完成阶段 2 全部理论推导并闭环全部反例"],
+            "defects_intercepted": ["拦截 1 处预印本混入基线问题"],
+            "mistakes_and_reflections": ["首轮未显式列出硬件带宽约束，二轮已补全"],
+            "advice_to_successor": [
+                "接棒后先核查 runtime_state/vault/POSTMORTEM_*.json",
+                "严格遵守 70% 硬锁，严禁拖延交接",
+            ],
+            "final_context_pct": 71.2,
+            "total_tasks_handled": 4,
+            "total_audits_or_vetoes": 2,
+        },
+    }
 
 
 class TestPortableEcosystemBundle(unittest.TestCase):
@@ -23,86 +90,148 @@ class TestPortableEcosystemBundle(unittest.TestCase):
     def tearDown(self) -> None:
         lr.set_base_dir(self._orig_base_dir)
 
-    def test_acceptance_inference_and_strict_grounding_gate(self) -> None:
+    def test_acceptance_inference_negation_venues_and_pdf_magic_gate(self) -> None:
         # 1. Under review must NEVER be misclassified as ACCEPTED
         u = pf.infer_acceptance_from_arxiv(comment="Submitted to NeurIPS 2026, 18 pages")
         self.assertEqual(u["acceptance_status"], "UNDER_REVIEW")
 
-        # 2. Explicit journal_ref -> ACCEPTED
-        a = pf.infer_acceptance_from_arxiv(journal_ref="ICML 2026 (PMLR Vol. 306)")
-        self.assertEqual(a["acceptance_status"], "ACCEPTED")
-        self.assertIn("ICML 2026", a["accepted_venue"])
+        # 2. Negated acceptance / rejected / withdrawn must NEVER be misclassified as ACCEPTED!
+        neg1 = pf.infer_acceptance_from_arxiv(comment="Not accepted at ICLR 2026; updated preprint")
+        self.assertEqual(neg1["acceptance_status"], "PREPRINT_UNREVIEWED")
+        neg2 = pf.infer_acceptance_from_arxiv(comment="Withdrawn from NeurIPS 2025")
+        self.assertEqual(neg2["acceptance_status"], "PREPRINT_UNREVIEWED")
 
-        # 3. Empty comment/journal_ref -> PREPRINT_UNREVIEWED
-        p = pf.infer_acceptance_from_arxiv(comment="14 pages, 12 figures")
-        self.assertEqual(p["acceptance_status"], "PREPRINT_UNREVIEWED")
+        # 3. Explicit journal_ref & newly added systems/ML venues -> ACCEPTED
+        a1 = pf.infer_acceptance_from_arxiv(journal_ref="ICML 2026 (PMLR Vol. 306)")
+        self.assertEqual(a1["acceptance_status"], "ACCEPTED")
+        a2 = pf.infer_acceptance_from_arxiv(comment="Accepted at EuroSys 2026")
+        self.assertEqual(a2["acceptance_status"], "ACCEPTED")
+        self.assertIn("EuroSys 2026", a2["accepted_venue"])
+        a3 = pf.infer_acceptance_from_arxiv(comment="AISTATS 2025 Oral")
+        self.assertEqual(a3["acceptance_status"], "ACCEPTED")
 
-        # 4. Strict grounding gate enforces acceptance status
+        # 4. HTML rate-limit page disguised as PDF MUST be rejected (PAPER_PDF_INVALID_CONTENT)!
+        atom_xml = (
+            b'<?xml version="1.0" encoding="UTF-8"?>'
+            b'<feed xmlns="http://www.w3.org/2005/Atom" xmlns:arxiv="http://arxiv.org/schemas/atom">'
+            b'<entry><id>http://arxiv.org/abs/2612.12345v2</id><title>Mock Paper</title>'
+            b'<summary>Mock summary</summary><published>2026-12-01T00:00:00Z</published>'
+            b'<author><name>Alice</name></author></entry></feed>'
+        )
+        fake_html_error = b"<html><body><h1>429 Rate Limit</h1>" + b"x" * 2048 + b"</body></html>"
+
+        class _FakeResp(io.BytesIO):
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                self.close()
+
         with tempfile.TemporaryDirectory() as td:
-            paper_unverified = pf.archive_verified_paper_local(
-                vault_dir=td,
-                arxiv_id="2612.99999",
-                title="Test Unverified Paper",
-                authors=["Alice"],
-                venue_year="arXiv 2026",
-                abstract_excerpt="test",
-                extracted_metrics=["m1"],
-                key_hyperparams=["h1"],
-                fetched_by="test_scout",
-                raw_content=b"%PDF-1.4\n" + b"0" * 2048,
-            )
-            ok, reason = pf.verify_paper_grounding(paper_unverified, require_acceptance_verified=True)
-            self.assertFalse(ok)
-            self.assertIn("接收状态", reason)
+            with mock.patch("urllib.request.urlopen", side_effect=[_FakeResp(atom_xml), _FakeResp(fake_html_error)]):
+                with self.assertRaises(RuntimeError) as ctx:
+                    pf.fetch_paper_from_arxiv(arxiv_id="2612.12345v2", vault_dir=td, fetched_by="test_scout", download_pdf=True)
+                self.assertIn("PAPER_PDF_INVALID_CONTENT", str(ctx.exception))
 
-            paper_preprint = pf.archive_verified_paper_local(
-                vault_dir=td,
-                arxiv_id="2612.99998",
-                title="Test Preprint Paper",
-                authors=["Bob"],
-                venue_year="arXiv 2026",
-                abstract_excerpt="test",
-                extracted_metrics=["m1"],
-                key_hyperparams=["h1"],
-                fetched_by="test_scout",
-                raw_content=b"%PDF-1.4\n" + b"1" * 2048,
-                acceptance_status="PREPRINT_UNREVIEWED",
-                accepted_venue="未接收（仅 arXiv 预印本）",
-                acceptance_evidence="arXiv 无 journal_ref 且无录用 comment",
-            )
-            ok2, _ = pf.verify_paper_grounding(paper_preprint, require_acceptance_verified=True)
-            self.assertTrue(ok2)
+            # Valid %PDF- succeeds and normalizes base arxiv_id (strips v2)
+            valid_pdf = b"%PDF-1.5\n" + b"0" * 2048
+            with mock.patch("urllib.request.urlopen", side_effect=[_FakeResp(atom_xml), _FakeResp(valid_pdf)]):
+                p_ok = pf.fetch_paper_from_arxiv(arxiv_id="2612.12345v2", vault_dir=td, fetched_by="test_scout", download_pdf=True)
+                self.assertEqual(p_ok.arxiv_id, "2612.12345")
+                ok, _ = pf.verify_paper_grounding(p_ok, require_acceptance_verified=True)
+                self.assertTrue(ok)
 
-    def test_empty_state_sibling_pool_and_dashboard_render(self) -> None:
+    def test_native_transcript_harvest_exact_api_tokens_modern_tools_and_compaction(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tf = pathlib.Path(td) / "transcript.jsonl"
+            lines = [
+                json.dumps({
+                    "step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-19T10:00:00Z",
+                    "model": "gemini-4-neon-xhigh", "input_tokens": 50000, "cache_read_tokens": 42000, "output_tokens": 800,
+                    "tool_calls": [
+                        {"name": "read_file", "args": {"Path": '"F:/repo/a.py"'}},
+                        {"name": "edit_file", "args": {"Path": '"F:/repo/b.py"'}},
+                    ],
+                }),
+                # Simulate >30% unexpected platform compaction cliff drop!
+                json.dumps({
+                    "step_index": 2, "type": "PLANNER_RESPONSE", "created_at": "2026-12-19T10:05:00Z",
+                    "model": "gemini-4-neon-xhigh", "input_tokens": 2000, "cache_read_tokens": 18000, "output_tokens": 480,
+                    "tool_calls": [
+                        {"name": "write_file", "args": {"Path": '"F:/repo/c.py"'}},
+                        {"name": "search_web", "args": {"query": '"FP4 training"'}},
+                    ],
+                }),
+            ]
+            tf.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            hv = lr.harvest_transcript(str(tf), context_limit_tokens=128000)
+            self.assertTrue(hv["found"])
+            self.assertEqual(hv["token_source"], "exact_api")
+            self.assertEqual(hv["estimated_tokens"], 20480)
+            self.assertAlmostEqual(hv["context_pct"], 16.0, places=1)
+            self.assertTrue(hv["compaction_detected"])
+            self.assertEqual(hv["model"], "gemini-4-neon-xhigh")
+            tool_names = [t["tool"] for t in hv["tool_calls"]]
+            self.assertEqual(tool_names, ["read_file", "edit_file", "write_file", "search_web"])
+            self.assertEqual(hv["tool_calls"][0]["summary"], "F:/repo/a.py")
+
+    def test_hard_locks_frozen_70pct_singleton_and_stale_dispatch(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             lr.set_base_dir(td)
-            state = lr.create_empty_state(
-                project_name="测试空生态",
-                default_model="Gemini 4 Neon",
-                router_conversation_id="router-test",
-                artifact_dir=td,
+            state = lr.create_empty_state(router_conversation_id="router-locks", artifact_dir=td)
+            lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-chief-1")
+
+            # Singleton lock: cannot spawn a 2nd active chief_director
+            with self.assertRaises(RuntimeError) as ctx_s:
+                lr.upsert_agent(state, agent_id="AGT-CHIEF-DUP", role_id="chief_director", conversation_id="cid-chief-2")
+            self.assertIn("SINGLETON_ROLE_VIOLATION", str(ctx_s.exception))
+
+            # Advance IDLE -> SURVEY & spawn Stage 1 scout
+            state, _ = lr.advance_stage(state, "SURVEY")
+            lr.upsert_agent(state, agent_id="AGT-SCOUT-1", role_id="literature_scout", conversation_id="cid-scout-1")
+
+            # 70% hard lock blocks regular dispatch, allows handoff draft task
+            ag = state["agents"][-1]
+            ag["context_pct"] = 72.5
+            ag["status"] = "HANDOFF_REQUIRED"
+            with self.assertRaises(RuntimeError) as ctx_70:
+                lr.record_dispatch_started(state, agent_id="AGT-SCOUT-1", title="继续调研", input_from="主管", input_prompt="再找 5 篇论文")
+            self.assertIn("CONTEXT_70PCT_HARD_LOCK", str(ctx_70.exception))
+            rec_ho = lr.record_dispatch_started(
+                state, agent_id="AGT-SCOUT-1", title="起草 10 闸交接包", input_from="守护层", input_prompt="起草交接包", is_handoff_draft_task=True
             )
-            lr.upsert_agent(
-                state,
-                agent_id="AGT-CHIEF-1",
-                role_id="chief_director",
-                conversation_id="cid-chief-1",
-                generation=1,
-            )
-            lr.record_dispatch_started(
-                state,
-                agent_id="AGT-CHIEF-1",
-                title="阶段 1 调研",
-                input_from="最高权限用户",
-                input_prompt="调研最新低比特训练进展",
-            )
-            out_path = lr.render_dashboard(state)
-            html = pathlib.Path(out_path).read_text(encoding="utf-8")
-            self.assertIn("renderAcceptanceBadge", html)
-            self.assertIn("论文实证库", html)
-            self.assertIn("experiment_designer", html)
-            self.assertIn("plan_fairness_auditor", html)
-            self.assertNotIn("\u7a20\u5bc6", html)
+            self.assertEqual(rec_ho["output"]["verdict"], "IN_PROGRESS")
+
+            # Emergency stop freezes all operations & marks ALL agents FROZEN_KILLED
+            state, kill_cids = lr.emergency_stop(state, reason="用户触发全局急停演练")
+            self.assertTrue(state["global_frozen"])
+            self.assertEqual(set(kill_cids), {"cid-chief-1", "cid-scout-1"})
+            self.assertTrue(all(a["status"] == "FROZEN_KILLED" for a in state["agents"]))
+            with self.assertRaises(RuntimeError) as ctx_frz:
+                lr.upsert_agent(state, agent_id="AGT-NEW", role_id="baseline_inspector", conversation_id="cid-new")
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_frz.exception))
+
+            # Standby/frozen dashboard MUST still show Paper Vault & Vault Node cleanly
+            state["papers"].append({"paper_id": "P-1", "arxiv_id": "2607.10611", "title": "T1", "acceptance_status": "ACCEPTED", "accepted_venue": "ICML 2026"})
+            state = lr.resume_ecosystem(state, note="解除冻结测试")
+            self.assertFalse(state["global_frozen"])
+            self.assertEqual(state["agents"], [])  # frozen killed archived cleanly
+            html_path = lr.render_dashboard(state)
+            html = pathlib.Path(html_path).read_text(encoding="utf-8")
+            self.assertIn("NODE_PAPER_VAULT", html)
+            self.assertIn("NODE_VAULT", html)
+
+            # Stale wrong-stage agent injected directly must be blocked by record_dispatch_started & cleaned by sanitize_stage_agents
+            state["research_stage"] = "EXP_PLAN"
+            state["agents"].append({
+                "agent_id": "AGT-ZOMBIE-S1", "role_id": "literature_scout", "role_name": "专项文献调研员",
+                "generation": 1, "conversation_id": "cid-z1", "status": "ACTIVE", "live_state": "idle", "context_pct": 20.0,
+            })
+            with self.assertRaises(RuntimeError) as ctx_stale:
+                lr.record_dispatch_started(state, agent_id="AGT-ZOMBIE-S1", title="非法派活", input_from="主管", input_prompt="干活")
+            self.assertIn("STAGE_ROLE_ISOLATION_VIOLATION", str(ctx_stale.exception))
+            state, cleaned = lr.sanitize_stage_agents(state)
+            self.assertEqual(cleaned, ["cid-z1"])
+            self.assertEqual(state["agents"], [])
 
     def test_strict_per_stage_role_isolation_matrix(self) -> None:
         """Every dedicated specialist role MUST only work in its own exclusive stage (zero cross-stage mixing)."""
@@ -111,18 +240,15 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             all_stages = ["IDLE", *lr.STAGE_ORDER]
             dedicated_roles = [r for roles in lr.STAGE_DEDICATED_ROLES.values() for r in roles]
             self.assertEqual(len(dedicated_roles), 12)
-            self.assertEqual(len(set(dedicated_roles)), 12)  # zero overlap between stages!
-            self.assertEqual(len(lr.ROLE_META), 15)  # 3 governance + 12 stage-dedicated
+            self.assertEqual(len(set(dedicated_roles)), 12)
+            self.assertEqual(len(lr.ROLE_META), 15)
 
-            # Verify subagent_specs.json matches ROLE_META 1-to-1
             specs = json.loads((REPO_ROOT / "references" / "subagent_specs.json").read_text(encoding="utf-8"))
-            spec_roles = {s["role_id"] for s in specs["subagents"]}
-            self.assertEqual(spec_roles, set(lr.ROLE_META.keys()))
+            self.assertEqual({s["role_id"] for s in specs["subagents"]}, set(lr.ROLE_META.keys()))
 
             for stage in all_stages:
                 state = lr.create_empty_state(router_conversation_id="router-iso", artifact_dir=td)
                 state["research_stage"] = stage
-                # Governance roles allowed in every stage
                 for gov in lr.GOVERNANCE_ROLES:
                     ag = lr.upsert_agent(state, agent_id=f"AGT-{gov}", role_id=gov, conversation_id=f"cid-{gov}")
                     self.assertEqual(ag["role_id"], gov)
@@ -131,15 +257,10 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                     owner = lr.ROLE_OWNER_STAGE[rid]
                     if owner == stage:
                         if stage == "EXP_EXECUTION":
-                            # Stage 4 specialist must require experiment_id
                             with self.assertRaises(ValueError):
                                 lr.upsert_agent(state, agent_id=f"AGT-BAD-{rid}", role_id=rid, conversation_id="cid-bad")
                             ag = lr.upsert_agent(
-                                state,
-                                agent_id=f"AGT-{rid}",
-                                role_id=rid,
-                                conversation_id=f"cid-{rid}",
-                                experiment_id="EXP-001",
+                                state, agent_id=f"AGT-{rid}", role_id=rid, conversation_id=f"cid-{rid}", experiment_id="EXP-001"
                             )
                             self.assertEqual(ag["experiment_id"], "EXP-001")
                         else:
@@ -156,108 +277,209 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                             )
                         self.assertTrue(
                             "STAGE_ROLE_ISOLATION_VIOLATION" in str(ctx.exception)
-                            or "STAGE_GATE_BLOCKED" in str(ctx.exception),
-                            f"Unexpected error for {rid} in {stage}: {ctx.exception}",
+                            or "STAGE_GATE_BLOCKED" in str(ctx.exception)
                         )
 
-    def test_advance_stage_and_idea_kill_rewind_mechanism(self) -> None:
-        """Full lifecycle: advance Stage 1->2->3->4, kill Idea in Stage 4, rewind to Stage 2 & 3 & 1 cleanly."""
+    def test_multiround_audit_gate_partial_branch_kill_rewind_circuit_breaker_and_grayscale_ui(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             lr.set_base_dir(td)
-            state = lr.create_empty_state(
-                project_name="阶段隔离与斩杀回退全链路测试",
-                router_conversation_id="router-main",
-                artifact_dir=td,
-            )
+            state = lr.create_empty_state(project_name="全生命周期v12.1回归", router_conversation_id="router-main", artifact_dir=td)
             lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-chief-1")
 
-            # Cannot skip stages (IDLE -> IDEA_DESIGN must fail)
-            with self.assertRaises(RuntimeError):
-                lr.advance_stage(state, "IDEA_DESIGN")
-
-            # Advance IDLE -> SURVEY & spawn Stage 1 specialists
-            state, kills = lr.advance_stage(state, "SURVEY")
-            self.assertEqual(kills, [])
+            # Stage 0 -> Stage 1
+            state, _ = lr.advance_stage(state, "SURVEY")
             lr.upsert_agent(state, agent_id="AGT-SCOUT-1", role_id="literature_scout", conversation_id="cid-scout-1")
-            lr.upsert_agent(state, agent_id="AGT-SYN-1", role_id="survey_synthesizer", conversation_id="cid-syn-1")
             lr.upsert_agent(state, agent_id="AGT-BASE-1", role_id="baseline_inspector", conversation_id="cid-base-1")
             state["papers"].append({"paper_id": "PAPER-001", "arxiv_id": "2607.10611", "title": "M+Adam", "acceptance_status": "ACCEPTED", "accepted_venue": "ICML 2026"})
 
-            # Advance SURVEY -> IDEA_DESIGN: Stage 1 specialists auto-archived & returned in cids_to_kill; Chief survives!
+            # Cannot advance without Stage 1 audit PASS
+            with self.assertRaises(RuntimeError) as ctx_no_pass:
+                lr.advance_stage(state, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXIT_AUDIT_PASS_REQUIRED", str(ctx_no_pass.exception))
+
+            # Multi-round audit: R1 VETO_BLOCKER blocks -> R2 PASS supersedes R1 and unlocks!
+            lr.register_audit(
+                state, audit_id="AUD-S1-R1", auditor_agent_id="AGT-BASE-1", target_agent_id="AGT-SCOUT-1",
+                target_subject="阶段1论文池", audit_type="BASELINE_INSPECTION", verdict="VETO_BLOCKER",
+                summary="漏标 1 篇接收状态", audit_track="S1_POOL",
+            )
+            with self.assertRaises(RuntimeError) as ctx_veto:
+                lr.advance_stage(state, "IDEA_DESIGN")
+            self.assertIn("STAGE_AUDIT_VETO_UNRESOLVED", str(ctx_veto.exception))
+
+            lr.register_audit(
+                state, audit_id="AUD-S1-R2", auditor_agent_id="AGT-BASE-1", target_agent_id="AGT-SCOUT-1",
+                target_subject="阶段1论文池", audit_type="BASELINE_INSPECTION", verdict="PASS",
+                summary="全部补验通过", audit_track="S1_POOL", supersedes_audit_id="AUD-S1-R1",
+            )
             state, kills_s1 = lr.advance_stage(state, "IDEA_DESIGN")
-            self.assertEqual(set(kills_s1), {"cid-scout-1", "cid-syn-1", "cid-base-1"})
-            self.assertEqual([a["agent_id"] for a in state["agents"]], ["AGT-CHIEF-1"])
-            self.assertEqual(len(state["archived_agents"]), 3)
+            self.assertEqual(set(kills_s1), {"cid-scout-1", "cid-base-1"})
+
+            # Stage 2 -> Stage 3 -> Stage 4 (using explicit supreme_override_reason on Stage 2/3 just to test override logging too)
             lr.upsert_agent(state, agent_id="AGT-TH-1", role_id="theory_architect", conversation_id="cid-th-1")
             lr.upsert_agent(state, agent_id="AGT-RT-1", role_id="idea_redteam_reviewer", conversation_id="cid-rt-1")
-
-            # Advance IDEA_DESIGN -> EXP_PLAN: Stage 2 specialists retired; only Stage 3 dedicated roles allowed!
-            state, kills_s2 = lr.advance_stage(state, "EXP_PLAN")
-            self.assertEqual(set(kills_s2), {"cid-th-1", "cid-rt-1"})
-            with self.assertRaises(RuntimeError):
-                lr.upsert_agent(state, agent_id="AGT-TH-ILLEGAL", role_id="theory_architect", conversation_id="cid-ill")
+            lr.register_audit(
+                state, audit_id="AUD-S2-PASS", auditor_agent_id="AGT-RT-1", target_agent_id="AGT-TH-1",
+                target_subject="IDEA-02", audit_type="IDEA_REDTEAM_AUDIT", verdict="PASS", summary="理论零缺陷",
+            )
+            state, _ = lr.advance_stage(state, "EXP_PLAN")
             lr.upsert_agent(state, agent_id="AGT-DES-1", role_id="experiment_designer", conversation_id="cid-des-1")
             lr.upsert_agent(state, agent_id="AGT-FAUD-1", role_id="plan_fairness_auditor", conversation_id="cid-faud-1")
+            state, _ = lr.advance_stage(state, "EXP_EXECUTION", supreme_override_reason="测试最高权限特批放行通道")
+            self.assertTrue(any(l["action"] == "SUPREME_OVERRIDE_STAGE_ADVANCE" for l in state["logs"]))
 
-            # Advance EXP_PLAN -> EXP_EXECUTION: Stage 4 cluster created
-            state, kills_s3 = lr.advance_stage(state, "EXP_EXECUTION")
-            self.assertEqual(set(kills_s3), {"cid-des-1", "cid-faud-1"})
-            state["experiments"].append({"exp_id": "EXP-001", "name": "IDEA-02 1B 主测", "status": "RUNNING"})
+            # Register TWO parallel milestone experiment groups in Stage 4
+            lr.register_experiment(state, exp_id="EXP-001", name="IDEA-02 消融分支A", idea_id="IDEA-02", milestone="M0.5")
+            lr.register_experiment(state, exp_id="EXP-002", name="IDEA-02 主干分支B", idea_id="IDEA-02", milestone="M1")
             lr.upsert_agent(state, agent_id="AGT-ENG-1", role_id="research_engineer", conversation_id="cid-eng-1", experiment_id="EXP-001")
             lr.upsert_agent(state, agent_id="AGT-CAUD-1", role_id="code_auditor", conversation_id="cid-caud-1", experiment_id="EXP-001")
-            lr.upsert_agent(state, agent_id="AGT-EAUD-1", role_id="experiment_auditor", conversation_id="cid-eaud-1", experiment_id="EXP-001")
+            lr.upsert_agent(state, agent_id="AGT-ENG-2", role_id="research_engineer", conversation_id="cid-eng-2", experiment_id="EXP-002")
 
-            # Trigger IDEA KILL in Stage 4 -> Rewind to Stage 2 (IDEA_DESIGN)!
+            # Partial single-branch kill: ONLY EXP-001 dies, EXP-002 stays 100% alive in Stage 4!
+            state, kills_branch = lr.kill_experiment(
+                state, "EXP-001", reason="分支A 在 1B 实测吞吐退化 -18% 触发局部止损",
+                postmortem={
+                    "idea_id": "IDEA-02-BRANCH-A", "codename": "分支A",
+                    "triggered_kill_criteria": ["K_SPEED"], "empirical_metrics_summary": "-18% tok/s",
+                    "root_cause_analysis": "核融合访存未对齐", "do_not_repeat_lessons": ["禁用非对齐块大小"],
+                },
+            )
+            self.assertEqual(state["research_stage"], "EXP_EXECUTION")
+            self.assertEqual(set(kills_branch), {"cid-eng-1", "cid-caud-1"})
+            self.assertIn("AGT-ENG-2", [a["agent_id"] for a in state["agents"]])
+            self.assertEqual(state["experiments"][0]["status"], "KILLED_BRANCH")
+            self.assertEqual(state["experiments"][1]["status"], "DESIGNING")
+
+            # Mandatory postmortem gate: rewinding Stage 4 -> Stage 2 without killed_idea MUST fail!
+            with self.assertRaises(ValueError) as ctx_pm:
+                lr.rewind_stage(state, "IDEA_DESIGN", reason="效果不好直接撤回")
+            self.assertIn("POSTMORTEM_REQUIRED_FOR_IDEA_REWIND", str(ctx_pm.exception))
+
+            # Full rewind Stage 4 -> Stage 2 WITH postmortem -> 2nd kill triggers circuit breaker AND checkpoint contains rewind_rec!
             state, kills_rew = lr.rewind_stage(
-                state,
-                "IDEA_DESIGN",
-                reason="Exp-2 1B 实测 Val PPL 较基线退化 +0.62，触发硬证伪判据 K2.1，斩杀当前 Idea 并退回阶段 2 转向！",
-                triggered_by="最高权限用户 + 科研主管 Gen-1",
+                state, "IDEA_DESIGN",
+                reason="Exp-002 主干实测触发 K2.1 (+0.62 PPL > +0.40)，整路斩杀回退阶段 2",
                 killed_idea={
-                    "idea_id": "IDEA-02",
-                    "codename": "GHR-M+Adam-v1",
+                    "idea_id": "IDEA-02", "codename": "GHR-M+Adam-v1",
                     "triggered_kill_criteria": ["K2.1 (+0.62 PPL > +0.40)"],
-                    "empirical_metrics_summary": "1B 20B tokens Val PPL 14.76 vs M+Adam 14.14 (+0.62)",
-                    "root_cause_analysis": "低秩离群层在无兜底下 4-bit 量化方差累积超出界限",
+                    "empirical_metrics_summary": "1B 20B tokens Val PPL +0.62",
+                    "root_cause_analysis": "低秩离群层无兜底量化方差超界",
                     "do_not_repeat_lessons": ["严禁对 Embedding/LM-Head 使用无分层 4-bit 二阶矩码本"],
-                    "reusable_assets": ["已验证的 28 篇 PDF 论文实证库", "1B 统一训练与评测管线"],
-                    "evidence_refs": ["EXP-001"],
                 },
             )
             self.assertEqual(state["research_stage"], "IDEA_DESIGN")
-            self.assertEqual(state["research_iteration"], 2)
-            self.assertEqual(set(kills_rew), {"cid-eng-1", "cid-caud-1", "cid-eaud-1"})
-            # Chief survives, papers preserved, experiment marked KILLED_BY_REWIND, postmortem saved on disk!
-            self.assertEqual([a["agent_id"] for a in state["agents"]], ["AGT-CHIEF-1"])
-            self.assertEqual(len(state["papers"]), 1)
-            self.assertEqual(state["experiments"][0]["status"], "KILLED_BY_REWIND")
-            self.assertEqual(len(state["killed_ideas"]), 1)
-            self.assertEqual(len(state["stage_rewinds"]), 1)
-            pm_file = pathlib.Path(state["killed_ideas"][0]["vault_file"])
-            self.assertTrue(pm_file.is_file())
-            self.assertIn("K2.1", pm_file.read_text(encoding="utf-8"))
+            self.assertEqual(set(kills_rew), {"cid-eng-2"})
+            self.assertTrue(state["stage_rewinds"][0]["consecutive_rewind_warning"])
+            self.assertTrue(state["stage_gate"]["circuit_breaker_alert"])
 
-            # Stage 4 roles are strictly blocked again after rewind, while fresh Stage 2 specialists unlock!
-            with self.assertRaises(RuntimeError):
-                lr.upsert_agent(state, agent_id="AGT-ENG-2", role_id="research_engineer", conversation_id="cid-eng-2", experiment_id="EXP-002")
+            # Verify saved CP-XXX.json snapshot ACTUALLY contains the rewind_rec (bug fix check!)
+            last_cp = state["checkpoints"][-1]
+            cp_snap = json.loads(pathlib.Path(last_cp["file"]).read_text(encoding="utf-8"))
+            self.assertEqual(len(cp_snap["stage_rewinds"]), 1)
+            self.assertEqual(cp_snap["stage_rewinds"][0]["checkpoint_id"], last_cp["checkpoint_id"])
+
+            # Anti-amnesia dispatch gate in Stage 2: dispatching without postmortem reference MUST fail!
             lr.upsert_agent(state, agent_id="AGT-TH-2", role_id="theory_architect", conversation_id="cid-th-2", generation=2)
-            lr.upsert_agent(state, agent_id="AGT-RT-2", role_id="idea_redteam_reviewer", conversation_id="cid-rt-2", generation=2)
+            with self.assertRaises(RuntimeError) as ctx_amnesia:
+                lr.record_dispatch_started(state, agent_id="AGT-TH-2", title="提出新 Idea", input_from="主管", input_prompt="再想一个新的低比特优化器")
+            self.assertIn("POSTMORTEM_INJECTION_REQUIRED", str(ctx_amnesia.exception))
 
-            # Render dashboard and verify killed-idea postmortem & new roles appear cleanly with zero forbidden terms
-            html_path = lr.render_dashboard(state)
-            html = pathlib.Path(html_path).read_text(encoding="utf-8")
-            self.assertIn("已斩杀 Idea 尸检档案", html)
-            self.assertIn("GHR-M+Adam-v1", html)
-            self.assertIn("idea_redteam_reviewer", html)
+            # Passing active postmortem refs unlocks dispatch cleanly!
+            lr.record_dispatch_started(
+                state, agent_id="AGT-TH-2", title="带尸检提出新 Idea", input_from="主管",
+                input_prompt="基于既有尸检设计绕开离群层发散的新方案",
+                context_refs=lr.get_active_postmortem_refs(state),
+            )
+
+            # Verify dashboard renders grayscale collapsible explored branches + Vault timeline + circuit breaker pill!
+            html = pathlib.Path(lr.render_dashboard(state)).read_text(encoding="utf-8")
+            self.assertIn("NODE_KILLED_EXPLORED", html)
+            self.assertIn("toggle-killed-exps", html)
+            self.assertIn("科学阶段回退时间线", html)
+            self.assertIn("防死循环熔断预警", html)
             self.assertNotIn("\u7a20\u5bc6", html)
 
-            # Rewind Stage 2 -> Stage 1 (SURVEY) also works and cannot rewind forward
-            state, kills_s2_to_s1 = lr.rewind_stage(state, "SURVEY", reason="补充最新顶会文献调研")
-            self.assertEqual(state["research_stage"], "SURVEY")
-            self.assertEqual(state["research_iteration"], 3)
-            self.assertEqual(set(kills_s2_to_s1), {"cid-th-2", "cid-rt-2"})
-            with self.assertRaises(RuntimeError):
-                lr.rewind_stage(state, "EXP_PLAN", reason="非法前向回退")
+    def test_handoff_auditor_v12_1_chinese_provenance_g6_autoinject_and_deadlock_breaker(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            state = lr.create_empty_state(router_conversation_id="router-ho", artifact_dir=td)
+            state["research_stage"] = "IDEA_DESIGN"
+            lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-chief-1")
+            lr.upsert_agent(state, agent_id="AGT-HO-1", role_id="handoff_auditor", conversation_id="cid-ho-1")
+            lr.upsert_agent(state, agent_id="AGT-TH-1", role_id="theory_architect", conversation_id="cid-th-1")
+
+            # Inject an active killed_idea and unresolved VETO_BLOCKER -> G6 MUST catch if omitted!
+            state["killed_ideas"].append({"kill_id": "KILL-AUTO99", "idea_id": "IDEA-OLD", "codename": "Old", "vault_file": "POSTMORTEM_OLD.json"})
+            state["audits"].append({"audit_id": "AUD-OPEN-88", "stage": "IDEA_DESIGN", "verdict": "VETO_BLOCKER", "audit_track": "T1"})
+
+            # Non-handoff_auditor attempting to audit theory_architect MUST fail!
+            with self.assertRaises(PermissionError) as ctx_role:
+                lr.audit_runtime_handoff(
+                    state, handoff_id="HO-BADROLE", outgoing_agent_id="AGT-TH-1", incoming_label="Gen-2",
+                    auditor_agent_id="AGT-CHIEF-1", pkg_dict=_good_handoff_pkg(),
+                )
+            self.assertIn("HANDOFF_AUDITOR_ROLE_REQUIRED", str(ctx_role.exception))
+
+            # Omitting KILL-AUTO99 / AUD-OPEN-88 causes G6 REJECT!
+            res_rej = lr.audit_runtime_handoff(
+                state, handoff_id="HO-TEST-1", outgoing_agent_id="AGT-TH-1", incoming_label="Gen-2",
+                auditor_agent_id="AGT-HO-1", pkg_dict=_good_handoff_pkg(extra_blockers=[]), review_round=1,
+            )
+            self.assertEqual(res_rej["verdict"], "REJECT")
+            self.assertTrue(any("G6" in f for f in res_rej["fatal_failures"]))
+
+            # Banned non-MoE term caught by G2!
+            bad_term_pkg = _good_handoff_pkg(extra_blockers=["KILL-AUTO99", "AUD-OPEN-88"])
+            bad_term_pkg["open_hypotheses"][0]["hypothesis"] = "\u7a20\u5bc6模型对比"
+            res_term = lr.audit_runtime_handoff(
+                state, handoff_id="HO-TEST-TERM", outgoing_agent_id="AGT-TH-1", incoming_label="Gen-2",
+                auditor_agent_id="AGT-HO-1", pkg_dict=bad_term_pkg, review_round=1,
+            )
+            self.assertEqual(res_term["verdict"], "REJECT")
+            self.assertIn("\u7a20\u5bc6", res_term["vague_terms_detected"])
+
+            # Including auto-injected blockers + Chinese provenance path passes 100/100 PASS!
+            res_pass = lr.audit_runtime_handoff(
+                state, handoff_id="HO-TEST-1", outgoing_agent_id="AGT-TH-1", incoming_label="Gen-2",
+                auditor_agent_id="AGT-HO-1", pkg_dict=_good_handoff_pkg(extra_blockers=["KILL-AUTO99", "AUD-OPEN-88"]), review_round=2,
+            )
+            self.assertEqual(res_pass["verdict"], "PASS")
+            self.assertGreaterEqual(res_pass["total_score"], 90)
+
+            # Complete rotation writes collision-free iter+handoff_id vault file!
+            old_cid = lr.complete_agent_rotation(
+                state, handoff_id="HO-TEST-1", outgoing_agent_id="AGT-TH-1",
+                incoming_agent_id="AGT-TH-1", incoming_conversation_id="cid-th-2",
+                life_summary=_good_handoff_pkg()["life_summary"],
+            )
+            self.assertEqual(old_cid, "cid-th-1")
+            self.assertIn("_iter1_gen1_HO-TEST-1.json", state["archived_agents"][0]["vault_file"])
+
+            # Deadlock breaker: handoff_auditor itself rotating CAN be audited by chief_director (still zero self-audit!)
+            res_ho_self = lr.audit_runtime_handoff(
+                state, handoff_id="HO-AUD-ROT", outgoing_agent_id="AGT-HO-1", incoming_label="交接审稿Gen-2",
+                auditor_agent_id="AGT-CHIEF-1", pkg_dict=_good_handoff_pkg(extra_blockers=["KILL-AUTO99", "AUD-OPEN-88"]), review_round=1,
+            )
+            self.assertEqual(res_ho_self["verdict"], "PASS")
+
+    def test_sync_live_states_missing_dead_and_cross_os_rollback(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            state = lr.create_empty_state(router_conversation_id="router-sync", artifact_dir=td)
+            lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-alive", live_state="running")
+            lr.upsert_agent(state, agent_id="AGT-HO-1", role_id="handoff_auditor", conversation_id="cid-ghost", live_state="running")
+
+            # Missing conversation_id must be marked stopped, not forever running!
+            lr.sync_live_states(state, [{"conversationId": "cid-alive", "state": "idle", "stateDetail": "待命中"}])
+            by_id = {a["agent_id"]: a for a in state["agents"]}
+            self.assertEqual(by_id["AGT-CHIEF-1"]["live_state"], "idle")
+            self.assertEqual(by_id["AGT-HO-1"]["live_state"], "stopped")
+
+            # Cross-OS rollback fallback: mutate checkpoint file path to a fake Linux path -> must still restore from CHECKPOINTS_DIR!
+            cp = lr.create_checkpoint(state, label="跨平台迁移测试")
+            cp["file"] = "/home/antigravity/nonexistent_old_host/checkpoints/CP-001.json"
+            restored, _ = lr.rollback_checkpoint(state, "CP-001")
+            self.assertEqual(restored["project_id"], state["project_id"])
 
     def test_skill_md_sha256_manifest_parity(self) -> None:
         """Ensure all 9 core files match exact byte sizes and SHA-256 prefixes declared in SKILL.md."""

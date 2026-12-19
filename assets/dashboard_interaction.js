@@ -77,7 +77,7 @@
                 <button class="btn py-0.5 px-2 shrink-0" data-copy-cmd="查岗：检查 ${esc(displayName(ag))} (${esc(ag.conversation_id || ag.agent_id)}) 此刻正在调用什么工具并刷新大屏">🔍 查岗</button>
               </div>
               <div class="space-y-1">
-                <div class="flex justify-between"><span class="xq-muted">真实 Transcript 上下文水位（70% 强制触发 10 闸换代）</span><span class="mono font-semibold xq-teal">${p.toFixed(1)}% (~${(ag.context_used_tokens || 0).toLocaleString()} / ${(ag.context_limit_tokens || 128000).toLocaleString()} tok)</span></div>
+                <div class="flex justify-between"><span class="xq-muted">真实 Transcript 上下文水位（70% 强制硬锁换代${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">${p.toFixed(1)}% (~${(ag.context_used_tokens || 0).toLocaleString()} / ${(ag.context_limit_tokens || 128000).toLocaleString()} tok)</span></div>
                 <div class="ctx-track"><div class="ctx-fill" style="width:${Math.min(100, p)}%;background:${fill};"></div><div class="ctx-mark70"></div></div>
               </div>
               <div class="flex flex-wrap gap-1.5">
@@ -130,6 +130,7 @@
               <span class="pill pill-emerald">⚡ Antigravity 原生真会话</span>
               <span class="pill pill-cyan">🛡 守护壳↔独立主管Gen-${STATE.chief_generation || 1}（70%可换代）</span>
               <span class="pill pill-teal">${esc(STATE.project_name || "心泉科研空间")}</span>
+              ${STATE.global_frozen ? `<span class="pill pill-rose font-semibold">⛔ 已急停冻结</span>` : ""}
             </div>
             <div class="flex flex-wrap items-center gap-1.5 text-xs">
               <span class="pill pill-xhigh mono">${esc(STATE.default_model || "Gemini 4 Neon")}</span>
@@ -160,6 +161,7 @@
       root.querySelectorAll("[data-act]").forEach(el => el.addEventListener("click", () => {
         const a = el.dataset.act;
         if (a === "open-timeline") { ui.modal = "timeline"; renderFull(); }
+        else if (a === "toggle-killed-exps") { ui.showKilledExps = !ui.showKilledExps; renderFull(); }
         else if (a === "zoom-in") { ui.netZoom = Math.min(1.4, Number((ui.netZoom + 0.12).toFixed(2))); renderFull(); }
         else if (a === "zoom-out") { ui.netZoom = Math.max(0.55, Number((ui.netZoom - 0.12).toFixed(2))); renderFull(); }
         else if (a === "zoom-reset") { ui.netZoom = 0.94; ui.nodeOffsets = {}; renderFull(); }
@@ -182,6 +184,8 @@
             if (kind === "agent") { ui.selectedAgentId = nid; ui.drawerTab = "io"; renderFull(); }
             else if (kind === "papers") { ui.tab = "papers"; renderFull(); }
             else if (kind === "vault") { ui.tab = "vault"; renderFull(); }
+            else if (kind === "killed_exp_group") { ui.showKilledExps = true; renderFull(); showToast("已展开灰阶历史探索分支，点击任意已斩杀分支可直达沉淀库尸检档案"); }
+            else if (kind === "killed_exp") { ui.tab = "vault"; renderFull(); showToast("已跳转沉淀库查看该斩杀分支的完整《斩杀尸检报告》"); }
           });
         });
       }

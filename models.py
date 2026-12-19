@@ -32,9 +32,11 @@ class AgentStatus(str, Enum):
     ACTIVE = "ACTIVE"                        # 正常运行中
     PAUSED_BY_USER = "PAUSED_BY_USER"        # 被用户最高权限打断/挂起
     HANDOFF_PREPARING = "HANDOFF_PREPARING"  # 上下文 >=70%，锁定新任务并起草交接包
+    HANDOFF_REQUIRED = "HANDOFF_REQUIRED"    # 运行时达到 70% 红线，硬锁非交接派活
     HANDOFF_AUDITING = "HANDOFF_AUDITING"    # 交接包已提交给工作交接审核员审查
     HANDOFF_REVISION = "HANDOFF_REVISION"    # 交接审核未通过，强制打回重写
     STANDBY_RECEIVING = "STANDBY_RECEIVING"  # 新孵化同型继任者，待审完后接管
+    FROZEN_KILLED = "FROZEN_KILLED"          # 全局急停终止待命
     ARCHIVED = "ARCHIVED"                    # 已完成交接，沉积入沉淀库
 
 
@@ -150,7 +152,12 @@ class ExperimentGroup:
     eval_protocol: str
     code_auditor_id: str
     experiment_auditor_id: str
-    status: str = "DESIGNING"  # DESIGNING | AUDITING | RUNNING | VERIFIED | BLOCKED
+    status: str = "DESIGNING"  # DESIGNING | AUDITING | RUNNING | VERIFIED | BLOCKED | KILLED_BRANCH | KILLED_BY_REWIND | TERMINATED | ARCHIVED
+    idea_id: str = ""
+    milestone: str = ""
+    iteration: int = 1
+    kill_reason: str = ""
+    kill_id: Optional[str] = None
     created_at: str = field(default_factory=utc_now_iso)
 
 
@@ -232,11 +239,14 @@ class ResearchAuditReport:
     auditor_role: str
     target_agent_id: str
     target_subject: str
-    audit_type: str  # BASELINE_INSPECTION | CODE_AUDIT | EXPERIMENT_AUDIT | RESULT_VERIFICATION
+    audit_type: str  # BASELINE_INSPECTION | IDEA_REDTEAM_AUDIT | PLAN_FAIRNESS_AUDIT | CODE_AUDIT | EXPERIMENT_AUDIT | RESULT_VERIFICATION | FINAL_MANUSCRIPT_AUDIT
     verdict: Verdict
     findings: list[AuditFinding]
     summary: str
     cited_paper_ids: list[str] = field(default_factory=list)
+    stage: str = ""
+    audit_track: str = ""
+    supersedes_audit_id: Optional[str] = None
     created_at: str = field(default_factory=utc_now_iso)
     supreme_override_note: Optional[str] = None
 
@@ -409,7 +419,9 @@ class StageRewindRecord:
     iteration_after: int
     reason: str
     triggered_by: str
+    rewind_kind: str = "IDEA_KILL"  # IDEA_KILL | PLAN_REVISION | SCOPE_RESET | VERIFY_SUPPLEMENT
     kill_id: Optional[str] = None
+    consecutive_rewind_warning: bool = False
     archived_agent_ids: list[str] = field(default_factory=list)
     killed_conversation_ids: list[str] = field(default_factory=list)
     checkpoint_id: str = ""

@@ -46,6 +46,34 @@ def set_base_dir(base_dir: Path | str) -> Path:
     return BASE_DIR
 
 
+def _atomic_write_text(path: Path, text: str) -> None:
+    """原子落盘写入：先写同目录临时文件再 os.replace，杜绝急停/中断导致 JSON 或大屏 HTML 半截损坏。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except Exception:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except Exception:
+                pass
+        raise
+
+
+def resolve_transcript_path(conversation_id: str) -> str:
+    """根据真实 Antigravity Subagent conversationId 自动定位本机 transcript.jsonl（兼容 antigravity 与 legacy jetski 目录）。"""
+    cid = str(conversation_id or "").strip()
+    if not cid:
+        return ""
+    for root_name in ("antigravity", "jetski"):
+        candidate = Path.home() / ".gemini" / root_name / "brain" / cid / ".system_generated" / "logs" / "transcript.jsonl"
+        if candidate.is_file():
+            return str(candidate)
+    return ""
+
+
 def resolve_artifact_html_path(
     state: Optional[dict[str, Any]] = None,
     artifact_html_path: Optional[Path | str] = None,
@@ -65,9 +93,10 @@ def resolve_artifact_html_path(
             return Path(st_dir) / "xinquan_research_ecosystem.html"
         conv_id = str(state.get("router_conversation_id") or state.get("chief_conversation_id") or "").strip()
         if conv_id:
-            candidate_dir = Path.home() / ".gemini" / "jetski" / "brain" / conv_id
-            if candidate_dir.is_dir():
-                return candidate_dir / "xinquan_research_ecosystem.html"
+            for root_name in ("antigravity", "jetski"):
+                candidate_dir = Path.home() / ".gemini" / root_name / "brain" / conv_id
+                if candidate_dir.is_dir():
+                    return candidate_dir / "xinquan_research_ecosystem.html"
     return WORKSPACE_MIRROR_HTML
 
 
@@ -86,6 +115,17 @@ PRE_EXECUTION_STAGES = {"IDLE", "SURVEY", "IDEA_DESIGN", "EXP_PLAN"}
 
 # 跨阶段全局治理角色（仅指挥、交接审核、档案沉淀；绝不越权承担具体阶段的科研执行任务）
 GOVERNANCE_ROLES = {"chief_director", "handoff_auditor", "archivist_scribe"}
+SINGLETON_ROLES = {"chief_director"}
+KILLED_EXPERIMENT_STATUSES = {"KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"}
+
+# 各阶段出口独立审核官（用于多轮严审状态核验）
+STAGE_AUDITOR_ROLES: dict[str, tuple[str, ...]] = {
+    "SURVEY": ("baseline_inspector",),
+    "IDEA_DESIGN": ("idea_redteam_reviewer",),
+    "EXP_PLAN": ("plan_fairness_auditor",),
+    "EXP_EXECUTION": ("code_auditor", "experiment_auditor"),
+    "VERIFY_CONCLUDE": ("result_verifier",),
+}
 
 # 五阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
@@ -278,12 +318,31 @@ def normalize_path(uri_or_path: str) -> Optional[Path]:
     return p if p.exists() else None
 
 
+def _summarize_tool_args(args: Any) -> str:
+    """从 Antigravity 原生 tool_calls.args 中提取简明可读摘要。"""
+    if not isinstance(args, dict):
+        return str(args or "")[:80]
+    for k in ("toolSummary", "focus", "Path", "query", "Role", "TypeName", "Action", "CommandLine", "Description"):
+        v = args.get(k)
+        if v is not None and str(v).strip():
+            s = str(v).strip()
+            if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
+                try:
+                    s = str(json.loads(s))
+                except Exception:
+                    s = s.strip('"')
+            return s.replace("\n", " ")[:90]
+    return ""
+
+
 def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) -> dict[str, Any]:
     """
-    真实解析 Antigravity 后台子会话的 transcript.jsonl，提取：
-    - 实际文件字节数、估算 token 消耗与 70% 上下文水位；
-    - 真实调用过的工具列表与摘要；
-    - 关键文本摘录（便于大屏检查真实工作轨迹）。
+    真实解析 Antigravity 后台子会话的 transcript.jsonl，优先读取原生精确数据：
+    1. 精确 API Token：直接读取最新 PLANNER_RESPONSE 的 input_tokens + cache_read_tokens + output_tokens
+       （并监测是否存在 >30% 的平台意外有损压缩掉崖 compaction_detected）；无原生字段时回退字符保守估算；
+    2. 原生结构化工具调用：直接解析 PLANNER_RESPONSE.tool_calls 数组（完整覆盖 read_file/write_file/edit_file/
+       run_command/search_web/call_mcp_tool 等全部现代工具），并保留最新 25 条（而非最早 25 条）；
+    3. 关键文本摘录（便于大屏检查真实工作轨迹）。
     """
     p = normalize_path(transcript_uri)
     if p is None or not p.is_file():
@@ -293,6 +352,9 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
             "bytes": 0,
             "lines": 0,
             "estimated_tokens": 0,
+            "token_source": "none",
+            "model": "",
+            "compaction_detected": False,
             "context_pct": 0.0,
             "tool_calls": [],
             "excerpt_lines": [],
@@ -303,6 +365,19 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
     total_chars = 0
     tool_calls: list[dict[str, str]] = []
     excerpt_lines: list[str] = []
+    latest_api_tokens = 0
+    prev_api_tokens = 0
+    compaction_detected = False
+    latest_model = ""
+
+    known_tools = {
+        "run_command", "read_file", "write_file", "edit_file", "search_web",
+        "call_mcp_tool", "list_resources", "read_resource",
+        "invoke_subagent", "send_message", "manage_subagents", "define_subagent",
+        "manage_task", "schedule", "run_workflow",
+        "view_file", "write_to_file", "replace_file_content",
+        "google_search", "google:browse", "find_by_name", "grep_search",
+    }
 
     try:
         with p.open("r", encoding="utf-8", errors="replace") as f:
@@ -317,29 +392,54 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
                 except Exception:
                     continue
 
-                # 兼容 Antigravity transcript.jsonl 常见结构
                 ts = str(obj.get("timestamp") or obj.get("created_at") or "")[:19]
-                blob = json.dumps(obj, ensure_ascii=False)
 
-                # 提取工具调用名与摘要
-                for key in ("tool_name", "toolName", "name", "function_name"):
-                    val = obj.get(key)
-                    if isinstance(val, str) and val and val not in ("user", "model", "assistant", "system"):
-                        summary = str(obj.get("toolSummary") or obj.get("toolAction") or obj.get("summary") or "")[:100]
-                        tool_calls.append({"tool": val, "summary": summary, "timestamp": ts})
-                        break
+                # 1. 原生 PLANNER_RESPONSE：精确 API Token + 结构化 tool_calls 数组
+                if obj.get("type") == "PLANNER_RESPONSE" or any(
+                    k in obj for k in ("input_tokens", "cache_read_tokens", "output_tokens")
+                ):
+                    if obj.get("model"):
+                        latest_model = str(obj["model"])
+                    step_tok = (
+                        int(obj.get("input_tokens") or 0)
+                        + int(obj.get("cache_read_tokens") or 0)
+                        + int(obj.get("output_tokens") or 0)
+                    )
+                    if step_tok > 0:
+                        if prev_api_tokens >= 15000 and step_tok < prev_api_tokens * 0.7:
+                            compaction_detected = True
+                        prev_api_tokens = step_tok
+                        latest_api_tokens = step_tok
+
+                raw_tcs = obj.get("tool_calls")
+                if isinstance(raw_tcs, list) and raw_tcs:
+                    for tc in raw_tcs:
+                        if isinstance(tc, dict):
+                            tname = str(tc.get("name") or tc.get("tool_name") or tc.get("toolName") or "").strip()
+                            if tname:
+                                tool_calls.append({
+                                    "tool": tname,
+                                    "summary": _summarize_tool_args(tc.get("args") or tc.get("arguments")),
+                                    "timestamp": ts,
+                                })
+                        elif isinstance(tc, str) and tc.strip():
+                            tool_calls.append({"tool": tc.strip()[:40], "summary": "", "timestamp": ts})
                 else:
-                    # 递归查 nested tool call
-                    for m in re.finditer(r'"(?:tool_name|toolName|functionCall|name)"\s*:\s*"([a-zA-Z0-9_:-]{3,40})"', blob):
-                        tname = m.group(1)
-                        if tname in (
-                            "run_command", "view_file", "write_to_file", "replace_file_content",
-                            "google_search", "google:browse", "invoke_subagent", "send_message",
-                            "manage_subagents", "define_subagent", "find_by_name", "grep_search",
-                        ):
-                            tool_calls.append({"tool": tname, "summary": "", "timestamp": ts})
-                            if len(tool_calls) >= 40:
-                                break
+                    # 兼容旧版单事件工具格式
+                    matched_top = False
+                    for key in ("tool_name", "toolName", "name", "function_name"):
+                        val = obj.get(key)
+                        if isinstance(val, str) and val and val not in ("user", "model", "assistant", "system"):
+                            summary = str(obj.get("toolSummary") or obj.get("toolAction") or obj.get("summary") or "")[:100]
+                            tool_calls.append({"tool": val, "summary": summary, "timestamp": ts})
+                            matched_top = True
+                            break
+                    if not matched_top:
+                        blob = json.dumps(obj, ensure_ascii=False)
+                        for m in re.finditer(r'"(?:tool_name|toolName|functionCall|name)"\s*:\s*"([a-zA-Z0-9_:-]{3,40})"', blob):
+                            tname = m.group(1)
+                            if tname in known_tools:
+                                tool_calls.append({"tool": tname, "summary": "", "timestamp": ts})
 
                 # 收集简洁可读行摘录
                 role = obj.get("role") or obj.get("type") or obj.get("kind") or ""
@@ -347,20 +447,20 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
                 if isinstance(text, str) and text.strip():
                     excerpt_lines.append(f"[{role or 'event'}] {text.strip()[:220]}")
                 elif len(excerpt_lines) < 12:
-                    excerpt_lines.append(blob[:220])
+                    excerpt_lines.append(json.dumps(obj, ensure_ascii=False)[:220])
     except Exception:
         pass
 
-    # 估算上下文 token（中文/JSON 混合按约 3.2 字符 ≈ 1 token 保守估算，避免低估 70% 红线）
-    est_tokens = max(600, int(total_chars / 3.2))
-    pct = round(min(100.0, (est_tokens / max(1, context_limit_tokens)) * 100.0), 1)
+    if latest_api_tokens > 0:
+        est_tokens = latest_api_tokens
+        token_source = "exact_api"
+    else:
+        # 无原生 token 字段时按约 3.2 字符 ≈ 1 token 保守估算
+        est_tokens = max(600, int(total_chars / 3.2))
+        token_source = "char_estimate_fallback"
 
-    # 去重连续相同工具名保留最多 25 条
-    dedup_tools: list[dict[str, str]] = []
-    for tc in tool_calls:
-        if len(dedup_tools) >= 25:
-            break
-        dedup_tools.append(tc)
+    pct = round(min(100.0, (est_tokens / max(1, context_limit_tokens)) * 100.0), 1)
+    recent_tools = tool_calls[-25:]
 
     return {
         "found": True,
@@ -368,8 +468,11 @@ def harvest_transcript(transcript_uri: str, context_limit_tokens: int = 128000) 
         "bytes": total_bytes,
         "lines": lines_count,
         "estimated_tokens": est_tokens,
+        "token_source": token_source,
+        "model": latest_model,
+        "compaction_detected": compaction_detected,
         "context_pct": pct,
-        "tool_calls": dedup_tools,
+        "tool_calls": recent_tools,
         "excerpt_lines": excerpt_lines[-14:],
     }
 
@@ -383,7 +486,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12_strict_stage_isolated_with_rewind",
+        "version": "v12.1_strict_stage_isolated_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -432,7 +535,7 @@ def load_state() -> dict[str, Any]:
 def save_state(state: dict[str, Any]) -> None:
     ensure_dirs()
     state["updated_at"] = now_ts()
-    STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(STATE_FILE, json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def append_log(
@@ -473,7 +576,7 @@ def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SN
     cp_id = f"CP-{seq:03d}"
     snap = copy.deepcopy({k: v for k, v in state.items() if k != "checkpoints"})
     cp_file = CHECKPOINTS_DIR / f"{cp_id}.json"
-    cp_file.write_text(json.dumps(snap, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(cp_file, json.dumps(snap, ensure_ascii=False, indent=2))
     meta = {
         "checkpoint_id": cp_id,
         "seq": seq,
@@ -507,7 +610,11 @@ def rollback_checkpoint(state: dict[str, Any], checkpoint_id: str) -> tuple[dict
         raise ValueError(f"CHECKPOINT_NOT_FOUND: {checkpoint_id}")
     cp_file = Path(target["file"])
     if not cp_file.is_file():
-        raise FileNotFoundError(f"CHECKPOINT_FILE_MISSING: {cp_file}")
+        fallback = CHECKPOINTS_DIR / f"{checkpoint_id}.json"
+        if fallback.is_file():
+            cp_file = fallback
+        else:
+            raise FileNotFoundError(f"CHECKPOINT_FILE_MISSING: {cp_file} (fallback {fallback} also missing)")
 
     old_cids = {a.get("conversation_id") for a in state.get("agents", []) if a.get("conversation_id")}
     restored = json.loads(cp_file.read_text(encoding="utf-8"))
@@ -560,12 +667,443 @@ def _archive_agent_to_vault(
             "total_audits_or_vetoes": 0,
         },
     )
-    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ag['agent_id']}_gen{ag.get('generation', 1)}_{handoff_id}")
+    iter_no = int(state.get("research_iteration", 1))
+    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ag['agent_id']}_iter{iter_no}_gen{ag.get('generation', 1)}_{handoff_id}")
     vf = VAULT_DIR / f"{safe_tag}.json"
-    vf.write_text(json.dumps(archived, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_text(vf, json.dumps(archived, ensure_ascii=False, indent=2))
     archived["vault_file"] = str(vf)
     state.setdefault("archived_agents", []).insert(0, archived)
     return str(ag.get("conversation_id") or "")
+
+
+def get_active_postmortem_refs(state: dict[str, Any]) -> list[str]:
+    """返回全部已沉淀《斩杀尸检报告》的关键溯源标识（kill_id 与 vault_file），用于强制防失忆注入。"""
+    refs: list[str] = []
+    for pm in state.get("killed_ideas", []):
+        kid = str(pm.get("kill_id") or "").strip()
+        vf = str(pm.get("vault_file") or "").strip()
+        if kid:
+            refs.append(kid)
+        if vf:
+            refs.append(vf)
+    return refs
+
+
+def get_active_postmortem_brief(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """返回供回退后新阶段专职 Agent 必读的《斩杀尸检》结构化避坑摘要。"""
+    return [
+        {
+            "kill_id": pm.get("kill_id", ""),
+            "idea_id": pm.get("idea_id", ""),
+            "codename": pm.get("codename", ""),
+            "killed_from_stage": pm.get("killed_from_stage", ""),
+            "triggered_kill_criteria": list(pm.get("triggered_kill_criteria") or []),
+            "root_cause_analysis": pm.get("root_cause_analysis", ""),
+            "do_not_repeat_lessons": list(pm.get("do_not_repeat_lessons") or []),
+            "vault_file": pm.get("vault_file", ""),
+        }
+        for pm in state.get("killed_ideas", [])
+    ]
+
+
+def _infer_audit_stage(audit: dict[str, Any]) -> str:
+    st = str(audit.get("stage") or "").strip()
+    if st in STAGE_INDEX:
+        return st
+    blob = f"{audit.get('audit_id', '')} {audit.get('audit_type', '')} {audit.get('auditor_role', '')}".upper()
+    if "STAGE5" in blob or "RESULT_VERIF" in blob or "FINAL_MANUSCRIPT" in blob:
+        return "VERIFY_CONCLUDE"
+    if "STAGE4" in blob or "CODE_AUDIT" in blob or "EXPERIMENT_AUDIT" in blob:
+        return "EXP_EXECUTION"
+    if "STAGE3" in blob or "EXP_PLAN" in blob or "PLAN_FAIRNESS" in blob:
+        return "EXP_PLAN"
+    if "STAGE2" in blob or "IDEA_REDTEAM" in blob or "REDTEAM_KILLGATE" in blob or "ACCEPTED_POOL" in blob:
+        return "IDEA_DESIGN"
+    if "STAGE1" in blob or "BASELINE_INSPECTION" in blob:
+        return "SURVEY"
+    return ""
+
+
+def get_unresolved_stage_vetoes(state: dict[str, Any], stage: Optional[str] = None) -> list[dict[str, Any]]:
+    """
+    识别指定阶段中仍未闭环的 VETO_BLOCKER 严审单（兼容多轮审查 R1 VETO → R2 VETO → R3 PASS）：
+    凡已被后续 PASS 覆写（superseded_by 非空，或同阶段同轨道已有更新的 PASS，或全部 findings 已 resolved）均不视为阻塞。
+    """
+    target_stage = stage or state.get("research_stage", "IDLE")
+    audits = list(state.get("audits", []))
+    # state["audits"] 按最新在前存储（insert(0, ...)），先收集同阶段已 PASS 的轨道
+    passed_tracks: set[str] = set()
+    stage_audits: list[dict[str, Any]] = []
+    for a in audits:
+        if _infer_audit_stage(a) == target_stage:
+            stage_audits.append(a)
+            if a.get("verdict") == "PASS":
+                trk = str(a.get("audit_track") or "").strip()
+                if trk:
+                    passed_tracks.add(trk)
+
+    unresolved: list[dict[str, Any]] = []
+    seen_pass_after = False
+    for a in stage_audits:
+        v = str(a.get("verdict") or "")
+        if v == "PASS":
+            seen_pass_after = True
+            continue
+        if v != "VETO_BLOCKER":
+            continue
+        if a.get("superseded_by"):
+            continue
+        trk = str(a.get("audit_track") or "").strip()
+        if trk and trk in passed_tracks:
+            continue
+        # 兼容无 audit_track 的旧单：若全部 findings 明确已 resolved 或同阶段更新记录已签发 PASS，视为已闭环
+        findings = a.get("findings") or []
+        if findings and all(bool(f.get("resolved")) for f in findings):
+            continue
+        if not trk and seen_pass_after:
+            continue
+        unresolved.append(a)
+    return unresolved
+
+
+def emergency_stop(
+    state: dict[str, Any],
+    *,
+    reason: str,
+    triggered_by: str = "最高权限用户（你）",
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    全局急停：强制冻结生态、将全部在岗真实子会话统一标记为 FROZEN_KILLED（杜绝残留绿灯僵尸节点），
+    返回待 manage_subagents(kill_all/kill) 清理的 conversation_id 列表并原子落盘快照。
+    """
+    ensure_dirs()
+    if not (reason or "").strip():
+        raise ValueError("FREEZE_REASON_REQUIRED: 全局急停必须注明原因")
+    router_cid = str(state.get("router_conversation_id") or "")
+    cids_to_kill: list[str] = []
+    for ag in state.get("agents", []):
+        cid = str(ag.get("conversation_id") or "")
+        if cid and cid != router_cid:
+            cids_to_kill.append(cid)
+        ag["status"] = "FROZEN_KILLED"
+        ag["live_state"] = "killed"
+        ag["state_detail"] = f"全局急停冻结：{reason[:60]}"
+    state["global_frozen"] = True
+    state["freeze_reason"] = reason
+    append_log(
+        state,
+        category="EMERGENCY_STOP",
+        severity="BLOCKER",
+        actor_label=triggered_by,
+        target_label="全生态全部子会话",
+        action="GLOBAL_EMERGENCY_STOP",
+        detail=f"执行全局急停：{reason}；共冻结标记 {len(state.get('agents', []))} 个节点，待终止子会话 {len(set(cids_to_kill))} 个。",
+        verdict="FROZEN",
+        evidence_refs=sorted(set(cids_to_kill)),
+    )
+    create_checkpoint(state, label=f"全局急停冻结：{reason[:36]}", trigger="EMERGENCY_STOP")
+    save_state(state)
+    return state, sorted(set(cids_to_kill))
+
+
+def resume_ecosystem(
+    state: dict[str, Any],
+    *,
+    approved_by: str = "最高权限用户（你）",
+    note: str = "",
+    archive_frozen_agents: bool = True,
+) -> dict[str, Any]:
+    """解冻全局急停状态，并默认将已终止的 FROZEN_KILLED 旧节点归档入沉淀库，恢复干净活跃池。"""
+    ensure_dirs()
+    state["global_frozen"] = False
+    state["freeze_reason"] = ""
+    archived_ids: list[str] = []
+    if archive_frozen_agents:
+        kept: list[dict[str, Any]] = []
+        for ag in state.get("agents", []):
+            if ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed":
+                _archive_agent_to_vault(
+                    state,
+                    ag,
+                    reason=f"解冻重启清理历史急停节点：{note or '恢复运行'}",
+                    handoff_id=mk_id("RESUME"),
+                )
+                archived_ids.append(ag["agent_id"])
+            else:
+                kept.append(ag)
+        state["agents"] = kept
+    append_log(
+        state,
+        category="EMERGENCY_STOP",
+        severity="MAJOR",
+        actor_label=approved_by,
+        target_label=state.get("research_stage", "IDLE"),
+        action="ECOSYSTEM_RESUMED",
+        detail=f"解除全局急停冻结；清理归档冻结旧节点 {len(archived_ids)} 位。{note}",
+        verdict="RESUMED",
+        evidence_refs=archived_ids,
+    )
+    create_checkpoint(state, label=f"解冻恢复运行（清理旧冻结节点 {len(archived_ids)} 位）", trigger="RESUME")
+    save_state(state)
+    return state
+
+
+def sanitize_stage_agents(
+    state: dict[str, Any],
+    *,
+    reason: str = "按 v12.1 五阶段严格隔离清理历史跨阶段残留节点",
+) -> tuple[dict[str, Any], list[str]]:
+    """清理 state['agents'] 中不属于当前阶段专职隔离表或已处于 FROZEN_KILLED 的僵尸遗留节点（保护在岗治理角色）。"""
+    ensure_dirs()
+    curr_stage = state.get("research_stage", "IDLE")
+    allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
+    protected_cids = {
+        str(state.get("router_conversation_id") or ""),
+        str(state.get("active_chief_conversation_id") or ""),
+    }
+    kept: list[dict[str, Any]] = []
+    archived_ids: list[str] = []
+    cids_to_kill: list[str] = []
+    tag = mk_id("SANITIZE")
+    for ag in state.get("agents", []):
+        rid = ag.get("role_id", "")
+        is_dead = ag.get("status") == "FROZEN_KILLED" or ag.get("live_state") == "killed"
+        if rid in allowed and not is_dead:
+            kept.append(ag)
+            continue
+        cid = _archive_agent_to_vault(state, ag, reason=reason, handoff_id=tag)
+        archived_ids.append(ag["agent_id"])
+        if cid and cid not in protected_cids:
+            cids_to_kill.append(cid)
+    state["agents"] = kept
+    if archived_ids:
+        append_log(
+            state,
+            category="STAGE_GATE",
+            severity="MAJOR",
+            actor_label="极简守护层（v12.1 隔离巡检）",
+            target_label=curr_stage,
+            action="STALE_STAGE_AGENTS_SANITIZED",
+            detail=f"在阶段 {curr_stage} 清理归档跨阶段/失效僵尸节点 {len(archived_ids)} 位：{', '.join(archived_ids)}。",
+            verdict="SANITIZED",
+            evidence_refs=archived_ids,
+        )
+        save_state(state)
+    return state, sorted(set(cids_to_kill))
+
+
+def register_experiment(
+    state: dict[str, Any],
+    *,
+    exp_id: str,
+    name: str,
+    idea_id: str = "",
+    milestone: str = "",
+    purpose: str = "",
+    hypothesis: str = "",
+    eval_protocol: str = "",
+) -> dict[str, Any]:
+    """在阶段 4 注册受控里程碑实验组（1 experiment_id = 1 个里程碑实验组，严禁按单 seed 爆炸拆组）。"""
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁注册新实验组！")
+    if state.get("research_stage") != "EXP_EXECUTION":
+        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 4 (EXP_EXECUTION) 注册实验组！")
+    if any(e.get("exp_id") == exp_id for e in state.get("experiments", [])):
+        raise ValueError(f"DUPLICATE_EXPERIMENT_ID: 实验组 {exp_id} 已存在！")
+    exp = {
+        "exp_id": exp_id,
+        "name": name,
+        "idea_id": idea_id,
+        "milestone": milestone,
+        "iteration": int(state.get("research_iteration", 1)),
+        "purpose": purpose,
+        "hypothesis": hypothesis,
+        "eval_protocol": eval_protocol,
+        "status": "DESIGNING",
+        "created_at": now_ts(),
+    }
+    state.setdefault("experiments", []).append(exp)
+    append_log(
+        state,
+        category="STAGE_GATE",
+        severity="INFO",
+        actor_label="唯一科研主管",
+        target_label=exp_id,
+        action="EXPERIMENT_GROUP_REGISTERED",
+        detail=f"注册阶段 4 里程碑实验组 [{exp_id}]《{name}》（Idea={idea_id or 'N/A'}，迭代 #{exp['iteration']}）。",
+        verdict="REGISTERED",
+        evidence_refs=[exp_id],
+    )
+    return exp
+
+
+def kill_experiment(
+    state: dict[str, Any],
+    exp_id: str,
+    *,
+    reason: str,
+    triggered_by: str = "唯一科研主管 + 最高权限用户",
+    postmortem: Optional[dict[str, Any]] = None,
+) -> tuple[dict[str, Any], list[str]]:
+    """
+    阶段 4 单实验分支局部斩杀（Partial Branch Kill）：
+    当阶段 4 并行跑多组实验、仅某一条分支触发止损时，保留其余并行实验与阶段 4 进度，
+    仅将该分支标为 KILLED_BRANCH（大屏自动置灰折叠保留探索轨迹），回收该组专属 3 位子会话并落盘尸检！
+    """
+    ensure_dirs()
+    if not (reason or "").strip():
+        raise ValueError("KILL_REASON_REQUIRED: 局部斩杀实验分支必须提供实证原因！")
+    exp = next((e for e in state.get("experiments", []) if e.get("exp_id") == exp_id), None)
+    if not exp:
+        raise ValueError(f"EXPERIMENT_NOT_FOUND: {exp_id}")
+
+    kill_id = str((postmortem or {}).get("kill_id") or mk_id("KILL"))
+    pm_file_str = ""
+    if postmortem:
+        idea_id = str(postmortem.get("idea_id") or exp.get("idea_id") or exp_id)
+        pm = {
+            "kill_id": kill_id,
+            "rewind_id": f"BRANCH-{exp_id}",
+            "idea_id": idea_id,
+            "codename": str(postmortem.get("codename") or exp.get("name") or exp_id),
+            "killed_from_stage": state.get("research_stage", "EXP_EXECUTION"),
+            "rewound_to_stage": state.get("research_stage", "EXP_EXECUTION"),
+            "triggered_kill_criteria": list(postmortem.get("triggered_kill_criteria") or []),
+            "empirical_metrics_summary": str(postmortem.get("empirical_metrics_summary") or reason),
+            "root_cause_analysis": str(postmortem.get("root_cause_analysis") or reason),
+            "do_not_repeat_lessons": list(postmortem.get("do_not_repeat_lessons") or [reason]),
+            "reusable_assets": list(postmortem.get("reusable_assets") or []),
+            "evidence_refs": list(postmortem.get("evidence_refs") or [exp_id]),
+            "authorized_by": triggered_by,
+            "killed_at": now_ts(),
+        }
+        safe_pm_name = re.sub(r"[^A-Za-z0-9_-]", "_", f"POSTMORTEM_{idea_id}_{kill_id}")
+        pm_file = VAULT_DIR / f"{safe_pm_name}.json"
+        pm["vault_file"] = str(pm_file)
+        _atomic_write_text(pm_file, json.dumps(pm, ensure_ascii=False, indent=2))
+        pm_file_str = str(pm_file)
+        state.setdefault("killed_ideas", []).insert(0, pm)
+
+    exp["status"] = "KILLED_BRANCH"
+    exp["kill_id"] = kill_id
+    exp["kill_reason"] = reason
+    exp["killed_at"] = now_ts()
+
+    protected_cids = {
+        str(state.get("router_conversation_id") or ""),
+        str(state.get("active_chief_conversation_id") or ""),
+    }
+    kept: list[dict[str, Any]] = []
+    archived_ids: list[str] = []
+    cids_to_kill: list[str] = []
+    for ag in state.get("agents", []):
+        if ag.get("experiment_id") == exp_id and ag.get("role_id") not in GOVERNANCE_ROLES:
+            cid = _archive_agent_to_vault(
+                state,
+                ag,
+                reason=f"实验分支 {exp_id} 局部斩杀止损（{kill_id}）：{reason}",
+                handoff_id=kill_id,
+            )
+            archived_ids.append(ag["agent_id"])
+            if cid and cid not in protected_cids:
+                cids_to_kill.append(cid)
+        else:
+            kept.append(ag)
+    state["agents"] = kept
+
+    append_log(
+        state,
+        category="IDEA_KILL",
+        severity="MAJOR",
+        actor_label=triggered_by,
+        target_label=f"{exp_id} ({exp.get('name', '')})",
+        action="EXPERIMENT_BRANCH_KILLED",
+        detail=f"阶段 4 局部斩杀实验分支 {exp_id}（其余并行分支不受影响）：{reason}；封存该分支专属子会话 {len(archived_ids)} 位。",
+        verdict="KILLED_BRANCH",
+        evidence_refs=[x for x in [exp_id, kill_id, pm_file_str, *archived_ids] if x],
+    )
+    create_checkpoint(state, label=f"阶段 4 局部斩杀实验分支：{exp_id} ({kill_id})", trigger="EXPERIMENT_BRANCH_KILL")
+    save_state(state)
+    return state, sorted(set(cids_to_kill))
+
+
+def register_audit(
+    state: dict[str, Any],
+    *,
+    audit_id: str,
+    auditor_agent_id: str,
+    target_subject: str,
+    audit_type: str,
+    verdict: str,
+    summary: str,
+    target_agent_id: str = "",
+    target_label: str = "",
+    findings: Optional[list[dict[str, Any]]] = None,
+    audit_track: str = "",
+    supersedes_audit_id: str = "",
+    cited_paper_ids: Optional[list[str]] = None,
+) -> dict[str, Any]:
+    """注册结构化阶段严审单（严禁自审、强制匹配当前阶段、自动维护多轮审查 supersedes 链）。"""
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁签发新审计单！")
+    aud_ag = next((a for a in state.get("agents", []) if a["agent_id"] == auditor_agent_id), None)
+    if not aud_ag:
+        raise ValueError(f"AUDITOR_AGENT_NOT_FOUND: {auditor_agent_id}")
+    if target_agent_id and target_agent_id == auditor_agent_id:
+        raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一智能体自审！")
+    curr_stage = state.get("research_stage", "IDLE")
+    if aud_ag["role_id"] not in STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES):
+        raise RuntimeError(
+            f"STAGE_ROLE_ISOLATION_VIOLATION: 审核员 {aud_ag['role_id']} 不属于当前阶段 {curr_stage}！"
+        )
+
+    track = audit_track or audit_type or aud_ag["role_id"]
+    rec = {
+        "audit_id": audit_id,
+        "stage": curr_stage,
+        "audit_track": track,
+        "auditor_id": aud_ag["agent_id"],
+        "auditor_role": display_name(aud_ag),
+        "auditor_role_id": aud_ag["role_id"],
+        "target_agent_id": target_agent_id,
+        "target_label": target_label or target_agent_id or target_subject,
+        "target_subject": target_subject,
+        "audit_type": audit_type,
+        "verdict": verdict,
+        "summary": summary,
+        "findings": list(findings or []),
+        "cited_paper_ids": list(cited_paper_ids or []),
+        "supersedes_audit_id": supersedes_audit_id or None,
+        "created_at": now_ts(),
+    }
+
+    # 多轮严审覆写链：显式 supersedes_audit_id 或同阶段同轨道签发 PASS 自动闭环旧 VETO_BLOCKER
+    for old in state.get("audits", []):
+        if supersedes_audit_id and old.get("audit_id") == supersedes_audit_id:
+            old["superseded_by"] = audit_id
+        elif (
+            verdict == "PASS"
+            and old.get("verdict") == "VETO_BLOCKER"
+            and _infer_audit_stage(old) == curr_stage
+            and (old.get("audit_track") or "") == track
+            and not old.get("superseded_by")
+        ):
+            old["superseded_by"] = audit_id
+
+    state.setdefault("audits", []).insert(0, rec)
+    append_log(
+        state,
+        category="AUDIT",
+        severity="BLOCKER" if verdict in ("VETO_BLOCKER", "REJECT") else "INFO",
+        actor_label=display_name(aud_ag),
+        target_label=rec["target_label"],
+        action=f"AUDIT_{verdict}",
+        actor_context_pct=float(aud_ag.get("context_pct", 0.0)),
+        detail=f"[{audit_id}] ({curr_stage}/{audit_type}) 裁定 {verdict}：{summary[:180]}",
+        verdict=verdict,
+        evidence_refs=[audit_id, *([supersedes_audit_id] if supersedes_audit_id else [])],
+    )
+    return rec
 
 
 def advance_stage(
@@ -575,14 +1113,20 @@ def advance_stage(
     approved_by: str = "最高权限用户（你）",
     summary: str = "",
     archive_previous_stage_agents: bool = True,
+    require_stage_audit_pass: bool = True,
+    supreme_override_reason: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
     """
     严格按序推进科研阶段（IDLE→SURVEY→IDEA_DESIGN→EXP_PLAN→EXP_EXECUTION→VERIFY_CONCLUDE）：
-    1. 禁止跳级跨阶段；
-    2. 自动将上一阶段已完结的专职子会话无损封存入沉淀库，并返回待守护层 manage_subagents(kill) 回收的旧会话列表
+    1. 全局冻结时严禁推进；禁止跳级跨阶段；
+    2. 校验当前阶段出口严审闸门（同阶段未闭环 VETO_BLOCKER 必须先清零，且须有本阶段独立审核 PASS；
+       仅当最高权限用户显式填写 supreme_override_reason 时方可特批放行并记入审计日志）；
+    3. 自动将上一阶段已完结的专职子会话无损封存入沉淀库，并返回待守护层 manage_subagents(kill) 回收的旧会话列表
        （100% 保护唯一科研主管与全局治理角色存活！），从代码层杜绝跨阶段角色混用；
-    3. 自动落盘检查点快照。
+    4. 自动原子落盘检查点快照。
     """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先解冻再推进阶段！")
     curr_stage = state.get("research_stage", "IDLE")
     if next_stage not in STAGE_ORDER:
         raise ValueError(f"INVALID_NEXT_STAGE: {next_stage} 不在合法五阶段 {STAGE_ORDER} 中")
@@ -592,6 +1136,37 @@ def advance_stage(
         raise RuntimeError(
             f"STAGE_ORDER_VIOLATION: 当前处于 {curr_stage} (idx={curr_idx})，仅允许顺序推进至下一阶段，严禁跳级进入 {next_stage}！"
         )
+
+    # 当前阶段出口严审闸门（IDLE -> SURVEY 除外）
+    if curr_stage in STAGE_ORDER:
+        unresolved_vetoes = get_unresolved_stage_vetoes(state, curr_stage)
+        if unresolved_vetoes and not (supreme_override_reason or "").strip():
+            ids = [a.get("audit_id", "UNKNOWN") for a in unresolved_vetoes]
+            raise RuntimeError(
+                f"STAGE_AUDIT_VETO_UNRESOLVED: 阶段 {curr_stage} 仍存在未闭环的 VETO_BLOCKER 严审单 {ids}，未整改重审 PASS 前严禁推进至 {next_stage}！"
+            )
+        if require_stage_audit_pass and not (supreme_override_reason or "").strip():
+            stage_passes = [
+                a for a in state.get("audits", [])
+                if _infer_audit_stage(a) == curr_stage and a.get("verdict") == "PASS"
+            ]
+            if not stage_passes:
+                expected_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
+                raise RuntimeError(
+                    f"STAGE_EXIT_AUDIT_PASS_REQUIRED: 阶段 {curr_stage} 尚未取得本阶段独立审核官 {list(expected_auditors)} 的 PASS 放行单，严禁推进至 {next_stage}！"
+                )
+        if (supreme_override_reason or "").strip():
+            append_log(
+                state,
+                category="STAGE_GATE",
+                severity="BLOCKER",
+                actor_label=approved_by,
+                target_label=f"{curr_stage} → {next_stage}",
+                action="SUPREME_OVERRIDE_STAGE_ADVANCE",
+                detail=f"最高权限用户显式特批越闸推进 {curr_stage} → {next_stage}：{supreme_override_reason}",
+                verdict="SUPREME_OVERRIDE",
+                evidence_refs=[curr_stage, next_stage],
+            )
 
     protected_cids = {
         str(state.get("router_conversation_id") or ""),
@@ -654,6 +1229,7 @@ def rewind_stage(
     reason: str,
     triggered_by: str = "唯一科研主管 + 最高权限用户",
     killed_idea: Optional[dict[str, Any]] = None,
+    rewind_kind: str = "",
     archive_rewound_agents: bool = True,
     unfreeze: bool = False,
 ) -> tuple[dict[str, Any], list[str]]:
@@ -661,12 +1237,13 @@ def rewind_stage(
     非破坏性「失败斩杀与科学阶段回退」（Idea Kill & Stage Rewind）：
     当阶段 3 预审/阶段 4 实验/阶段 5 验真触发 Kill Criteria 证实 Idea 不可行或效果太差时，
     绝不丢失任何已拉取论文、失败实验证据与审计教训，而是：
-    1. 若传入 killed_idea，永久生成并落盘《斩杀尸检报告》（runtime_state/vault/POSTMORTEM_*.json + state['killed_ideas']），
-       强制供回退后新一轮的理论架构师/实验设计师作为避坑铁律，彻底杜绝「失忆重踩旧坑」；
-    2. 将处于回退目标阶段及之后阶段的专职子会话自动无损封存入沉淀库并返回 cids_to_kill（供守护层 manage_subagents(kill) 回收），
-       同时 100% 保护唯一科研主管（chief_director）与治理角色存活主持转向；
-    3. 若回退至 EXP_EXECUTION 之前，将相关进行中实验标记为 KILLED_BY_REWIND（保留历史记录而非抹除）；
-    4. 切换 research_stage = target_stage、递增 research_iteration、记录 stage_rewinds 与检查点 CP-XXX。
+    1. 强制尸检闸门：凡从阶段 3/4/5 回退至 IDEA_DESIGN 或 SURVEY（除非显式声明 rewind_kind='SCOPE_RESET'），
+       必须提供结构化 killed_idea（含 idea_id、失败指标/Kill 判据、root_cause_analysis、do_not_repeat_lessons），
+       永久原子落盘《斩杀尸检报告》（runtime_state/vault/POSTMORTEM_*.json + state['killed_ideas']），杜绝无尸检静默弃坑；
+    2. 防死循环熔断预警：若累计连续斩杀/回退达到 >= 2 次，自动拉响 circuit_breaker_alert 建议升级回退至 SURVEY 或人工战略复盘；
+    3. 将处于回退目标阶段及之后阶段的专职子会话自动无损封存入沉淀库并返回 cids_to_kill，保护唯一科研主管存活主持转向；
+    4. 若回退至 EXP_EXECUTION 之前，将活跃实验标记为 KILLED_BY_REWIND（大屏自动置灰折叠保留探索轨迹，而非抹除）；
+    5. 先写 stage_rewinds 再原子落盘检查点 CP-XXX，确保快照与账本 100% 一致！
     """
     ensure_dirs()
     curr_stage = state.get("research_stage", "IDLE")
@@ -681,11 +1258,42 @@ def rewind_stage(
     if not (reason or "").strip():
         raise ValueError("REWIND_REASON_REQUIRED: 阶段回退必须提供明确的实证失败/斩杀原因！")
 
+    inferred_kind = (rewind_kind or "").strip().upper()
+    if not inferred_kind:
+        if killed_idea or (curr_idx >= STAGE_INDEX["EXP_PLAN"] and target_idx <= STAGE_INDEX["IDEA_DESIGN"]):
+            inferred_kind = "IDEA_KILL"
+        elif target_stage == "EXP_PLAN":
+            inferred_kind = "PLAN_REVISION"
+        elif target_stage == "EXP_EXECUTION":
+            inferred_kind = "VERIFY_SUPPLEMENT"
+        else:
+            inferred_kind = "SCOPE_RESET"
+
+    # 强制尸检闸门：凡从阶段 3/4/5 跨阶段退回 IDEA_DESIGN / SURVEY（非 SCOPE_RESET），严禁无尸检静默弃坑！
+    if curr_idx >= STAGE_INDEX["EXP_PLAN"] and target_idx <= STAGE_INDEX["IDEA_DESIGN"] and inferred_kind != "SCOPE_RESET":
+        if not killed_idea or not isinstance(killed_idea, dict):
+            raise ValueError(
+                f"POSTMORTEM_REQUIRED_FOR_IDEA_REWIND: 从 {curr_stage} 跨阶段回退至 {target_stage} 必须提供完整的 killed_idea《斩杀尸检报告》（或明确声明 rewind_kind='SCOPE_RESET'）！"
+            )
+        missing_pm_fields = []
+        if not str(killed_idea.get("idea_id") or "").strip():
+            missing_pm_fields.append("idea_id")
+        if not str(killed_idea.get("root_cause_analysis") or "").strip():
+            missing_pm_fields.append("root_cause_analysis")
+        if not (killed_idea.get("do_not_repeat_lessons") or []):
+            missing_pm_fields.append("do_not_repeat_lessons")
+        if not (killed_idea.get("triggered_kill_criteria") or str(killed_idea.get("empirical_metrics_summary") or "").strip()):
+            missing_pm_fields.append("triggered_kill_criteria/empirical_metrics_summary")
+        if missing_pm_fields:
+            raise ValueError(
+                f"POSTMORTEM_INCOMPLETE: 斩杀尸检缺少必填字段 {missing_pm_fields}，严禁无根因/无避坑清单草率回退！"
+            )
+
     rewind_id = mk_id("REWIND")
     kill_id: Optional[str] = None
     postmortem_file_str = ""
 
-    # 1. 若因实验效果太差斩杀 Idea，生成并永久落盘《斩杀尸检报告》
+    # 1. 若因实验效果太差斩杀 Idea，生成并永久原子落盘《斩杀尸检报告》
     if killed_idea:
         kill_id = str(killed_idea.get("kill_id") or mk_id("KILL"))
         idea_id = str(killed_idea.get("idea_id") or "IDEA-UNKNOWN")
@@ -709,17 +1317,19 @@ def rewind_stage(
         safe_pm_name = re.sub(r"[^A-Za-z0-9_-]", "_", f"POSTMORTEM_{idea_id}_{kill_id}")
         pm_file = VAULT_DIR / f"{safe_pm_name}.json"
         pm["vault_file"] = str(pm_file)
-        pm_file.write_text(json.dumps(pm, ensure_ascii=False, indent=2), encoding="utf-8")
+        _atomic_write_text(pm_file, json.dumps(pm, ensure_ascii=False, indent=2))
         postmortem_file_str = str(pm_file)
         state.setdefault("killed_ideas", []).insert(0, pm)
 
-    # 2. 若回退至阶段 4 之前，将进行中实验标记为 KILLED_BY_REWIND（保留历史供复盘）
+    # 2. 若回退至阶段 4 之前，将进行中实验标记为 KILLED_BY_REWIND（保留历史供大屏置灰折叠呈现探索脉络）
     if target_idx < STAGE_INDEX["EXP_EXECUTION"]:
         for exp in state.get("experiments", []):
-            if exp.get("status") not in ("KILLED_BY_REWIND", "TERMINATED", "ARCHIVED"):
+            if exp.get("status") not in KILLED_EXPERIMENT_STATUSES:
                 exp["status"] = "KILLED_BY_REWIND"
                 exp["killed_by_rewind_id"] = rewind_id
+                exp["kill_id"] = kill_id
                 exp["kill_reason"] = reason
+                exp["killed_at"] = now_ts()
 
     # 3. 封存并准备回收所有归属阶段 >= target_idx 的非治理专职子会话（保护科研主管存活！）
     protected_cids = {
@@ -748,23 +1358,29 @@ def rewind_stage(
                 cids_to_kill.append(cid)
         state["agents"] = kept_agents
 
-    # 4. 切换回目标阶段并递增科研迭代轮次
+    # 4. 切换回目标阶段并递增科研迭代轮次 + 防死循环熔断检测
     state["research_stage"] = target_stage
     state["research_iteration"] = int(state.get("research_iteration", 1)) + 1
     if unfreeze:
         state["global_frozen"] = False
         state["freeze_reason"] = ""
 
+    total_rewinds_after = len(state.get("stage_rewinds", [])) + 1
+    total_kills_after = len(state.get("killed_ideas", []))
+    consecutive_warning = (total_kills_after >= 2) or (total_rewinds_after >= 3)
+
     next_idx = target_idx
     state["stage_gate"] = {
         "stage": target_stage,
         "next_stage": STAGE_ORDER[next_idx] if next_idx < len(STAGE_ORDER) else None,
         "status": "REWIND_PIVOT_ACTIVE",
+        "circuit_breaker_alert": consecutive_warning,
         "title": f"已科学回退至阶段 {target_idx} ({target_stage}) · 第 {state['research_iteration']} 轮转向迭代（{rewind_id}）",
         "summary": (
-            f"因「{reason}」从 {curr_stage} 回退至 {target_stage}"
+            f"因「{reason}」从 {curr_stage} 回退至 {target_stage}（类型={inferred_kind}）"
             + (f"，已永久归档斩杀尸检 {kill_id}（{killed_idea.get('codename', '')}）" if killed_idea else "")
             + f"；全部 {len(state.get('papers', []))} 篇论文实证与历史审计 100% 保留，现开放本阶段专职角色：{', '.join(STAGE_DEDICATED_ROLES[target_stage])}。"
+            + (" ⚠️ 已触发防死循环熔断预警（累计斩杀/回退多次），强烈建议升级至阶段 1 补调研或由用户主导方向级复盘！" if consecutive_warning else "")
         ),
         "requested_at": now_ts(),
         "requested_by": triggered_by,
@@ -778,34 +1394,51 @@ def rewind_stage(
         target_label=f"{curr_stage} ↩ {target_stage} ({rewind_id})",
         action="IDEA_KILLED_AND_STAGE_REWOUND" if killed_idea else "STAGE_REWOUND",
         detail=(
-            f"触发知识保留型科学回退 {curr_stage} → {target_stage}（迭代轮次 #{state['research_iteration']}）：{reason}。"
+            f"触发知识保留型科学回退 {curr_stage} → {target_stage}（{inferred_kind}，迭代轮次 #{state['research_iteration']}）：{reason}。"
             f"封存回收后续阶段专职节点 {len(archived_ids)} 位（待 kill {len(cids_to_kill)} 个）；"
             + (f"已沉淀斩杀尸检 {kill_id} -> {postmortem_file_str}。" if kill_id else "无 Idea 斩杀，仅重构当前目标阶段。")
         ),
         verdict="KILLED_REWOUND" if killed_idea else "REWOUND",
         evidence_refs=[x for x in [rewind_id, kill_id or "", postmortem_file_str, *archived_ids] if x],
     )
+    if consecutive_warning:
+        append_log(
+            state,
+            category="STAGE_REWIND",
+            severity="BLOCKER",
+            actor_label="极简守护层（防死循环熔断器）",
+            target_label=f"迭代 #{state['research_iteration']} ({target_stage})",
+            action="REWIND_CIRCUIT_BREAKER_ALERT",
+            detail=f"检测到累计已斩杀 {total_kills_after} 项 Idea / 阶段回退 {total_rewinds_after} 次，触发防死循环熔断预警！请勿在同一死胡同内反复微调，建议由科研主管与最高权限用户战略复盘或回退阶段 1 (SURVEY) 拓宽方向。",
+            verdict="CIRCUIT_BREAKER_ALERT",
+            evidence_refs=[rewind_id, *(get_active_postmortem_refs(state)[:6])],
+        )
 
-    cp = create_checkpoint(
-        state,
-        label=f"科学阶段回退 ({rewind_id})：{curr_stage} ↩ {target_stage}" + (f" [斩杀 {killed_idea.get('idea_id', '')}]" if killed_idea else ""),
-        trigger="IDEA_KILL_REWIND" if killed_idea else "STAGE_REWIND",
-    )
-
+    # 先写入 stage_rewinds 再落盘 checkpoint，确保 CP-XXX.json 快照完整包含本次回退记录！
+    next_cp_id = f"CP-{len(state.get('checkpoints', [])) + 1:03d}"
     rewind_rec = {
         "rewind_id": rewind_id,
+        "rewind_kind": inferred_kind,
         "from_stage": curr_stage,
         "to_stage": target_stage,
         "iteration_after": state["research_iteration"],
         "reason": reason,
         "triggered_by": triggered_by,
         "kill_id": kill_id,
+        "consecutive_rewind_warning": consecutive_warning,
         "archived_agent_ids": archived_ids,
         "killed_conversation_ids": sorted(set(cids_to_kill)),
-        "checkpoint_id": cp["checkpoint_id"],
+        "checkpoint_id": next_cp_id,
         "timestamp": now_ts(),
     }
     state.setdefault("stage_rewinds", []).insert(0, rewind_rec)
+
+    cp = create_checkpoint(
+        state,
+        label=f"科学阶段回退 ({rewind_id})：{curr_stage} ↩ {target_stage}" + (f" [斩杀 {killed_idea.get('idea_id', '')}]" if killed_idea else ""),
+        trigger="IDEA_KILL_REWIND" if killed_idea else "STAGE_REWIND",
+    )
+    rewind_rec["checkpoint_id"] = cp["checkpoint_id"]
     save_state(state)
     return state, sorted(set(cids_to_kill))
 
@@ -825,13 +1458,31 @@ def upsert_agent(
     spawned_by: str = "唯一科研主管",
     context_limit_tokens: int = 128000,
     allow_legacy_update: bool = False,
+    allow_frozen: bool = False,
 ) -> dict[str, Any]:
     if role_id not in ROLE_META:
         raise ValueError(f"UNKNOWN_ROLE_ID: 未知角色 {role_id!r}，合法角色为 {sorted(ROLE_META.keys())}")
+    if state.get("global_frozen") and not allow_frozen:
+        raise RuntimeError(
+            f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先调用 resume_ecosystem() 解冻后再创建或激活子会话！"
+        )
 
     stage = state.get("research_stage", "IDLE")
     meta = ROLE_META[role_id]
     existing = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
+
+    # 严格单例锁（唯一独立科研主管绝不允许并存两个活跃实例，必须经 complete_agent_rotation 换代！）
+    if existing is None and role_id in SINGLETON_ROLES:
+        other_active = [
+            a for a in state.get("agents", [])
+            if a.get("role_id") == role_id
+            and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")
+            and a.get("live_state") != "killed"
+        ]
+        if other_active:
+            raise RuntimeError(
+                f"SINGLETON_ROLE_VIOLATION: 角色 {role_id} ({meta['role_name']}) 全局唯一，已存在活跃实例 {[a['agent_id'] for a in other_active]}；换代必须走 complete_agent_rotation()！"
+            )
 
     # 严格五阶段专职角色隔离闸门：每个阶段只能创建并启用归属本阶段的专属角色 + 跨阶段治理角色！
     allowed = STAGE_ALLOWED_ROLES.get(stage, GOVERNANCE_ROLES)
@@ -847,27 +1498,34 @@ def upsert_agent(
 
     if stage == "EXP_EXECUTION" and role_id in STAGE_DEDICATED_ROLES["EXP_EXECUTION"] and not (experiment_id or (existing and existing.get("experiment_id"))):
         raise ValueError(
-            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组实验配 1 套专属子网）！"
+            f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组里程碑实验配 1 套专属子网）！"
         )
 
-    harvest = harvest_transcript(transcript_uri, context_limit_tokens) if transcript_uri else None
+    eff_cid = conversation_id or (existing.get("conversation_id", "") if existing else "")
+    eff_transcript = transcript_uri or (existing.get("transcript_uri", "") if existing else "") or resolve_transcript_path(eff_cid)
+    harvest = harvest_transcript(eff_transcript, context_limit_tokens) if eff_transcript else None
 
     if existing:
         if conversation_id:
             existing["conversation_id"] = conversation_id
-        if transcript_uri:
-            existing["transcript_uri"] = transcript_uri
+        if eff_transcript:
+            existing["transcript_uri"] = eff_transcript
         existing["live_state"] = live_state
         if model:
             existing["model"] = model
         if harvest and harvest["found"]:
             existing["context_used_tokens"] = harvest["estimated_tokens"]
             existing["context_pct"] = harvest["context_pct"]
+            existing["token_source"] = harvest.get("token_source", "exact_api")
+            existing["compaction_detected"] = bool(harvest.get("compaction_detected", False))
             existing["tool_calls"] = harvest["tool_calls"]
             existing["transcript_excerpt"] = harvest["excerpt_lines"]
             existing["transcript_bytes"] = harvest["bytes"]
+            if existing["context_pct"] >= float(existing.get("handoff_threshold_pct", 70)) and existing.get("status") == "ACTIVE":
+                existing["status"] = "HANDOFF_REQUIRED"
         return existing
 
+    init_pct = harvest["context_pct"] if (harvest and harvest["found"]) else 0.9
     ag = {
         "agent_id": agent_id,
         "role_id": role_id,
@@ -877,20 +1535,23 @@ def upsert_agent(
         "generation": generation,
         "scope_tag": scope_tag,
         "experiment_id": experiment_id,
-        "model": model or state.get("default_model", "Gemini 4 Neon"),
+        "model": model or (harvest.get("model") if (harvest and harvest.get("model")) else "") or state.get("default_model", "Gemini 4 Neon"),
         "thinking_effort": meta["effort"],
         "conversation_id": conversation_id,
-        "transcript_uri": transcript_uri,
+        "transcript_uri": eff_transcript,
         "transcript_bytes": harvest["bytes"] if harvest else 0,
+        "token_source": harvest.get("token_source", "init") if harvest else "init",
+        "compaction_detected": bool(harvest.get("compaction_detected", False)) if harvest else False,
         "live_state": live_state,
         "state_detail": "",
-        "status": "ACTIVE",
+        "status": "HANDOFF_REQUIRED" if init_pct >= 70.0 else "ACTIVE",
         "spawned_by": spawned_by,
         "created_at": now_ts(),
         "context_limit_tokens": context_limit_tokens,
         "context_used_tokens": harvest["estimated_tokens"] if (harvest and harvest["found"]) else 1200,
-        "context_pct": harvest["context_pct"] if (harvest and harvest["found"]) else 0.9,
+        "context_pct": init_pct,
         "handoff_threshold_pct": 70,
+        "tasks": [],
         "io_records": [],
         "tool_calls": harvest["tool_calls"] if harvest else [],
         "transcript_excerpt": harvest["excerpt_lines"] if harvest else [],
@@ -900,7 +1561,7 @@ def upsert_agent(
                 "phase": "SESSION_SPAWNED",
                 "summary": f"真实 Antigravity 会话上线（{meta['subagent_type']} · {meta['stage_label']}）",
                 "detail": f"由 {spawned_by} 通过原生 invoke_subagent 启动真实后台会话，conversationId={conversation_id or 'MAIN_SESSION'}。",
-                "context_pct": harvest["context_pct"] if (harvest and harvest["found"]) else 0.9,
+                "context_pct": init_pct,
             }
         ],
     }
@@ -920,21 +1581,70 @@ def record_dispatch_started(
     input_from: str,
     input_prompt: str,
     state_detail: str = "后台子会话正在执行中…",
+    context_refs: Optional[list[str]] = None,
+    is_handoff_draft_task: bool = False,
+    require_postmortem_ack: bool = True,
 ) -> dict[str, Any]:
-    """派发子会话瞬间立刻在大屏点亮「正在干活 (running)」实况卡片，杜绝黑箱等待。"""
+    """
+    派发子会话瞬间立刻在大屏点亮「正在干活 (running)」实况卡片，并硬核强制执行 4 道派活红线：
+    1. 全局急停冻结硬拦截（ECOSYSTEM_FROZEN）；
+    2. 当前阶段角色专职隔离硬拦截（杜绝残留旧阶段僵尸节点被继续派活）；
+    3. 70% 上下文换代硬锁（CONTEXT_70PCT_HARD_LOCK，仅允许 is_handoff_draft_task=True 起草交接包）；
+    4. 斩杀尸检防失忆硬校验（当 killed_ideas 非空且派发阶段 2/3 专职节点时，必须注入 POSTMORTEM 避坑引用）。
+    """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁向 {agent_id} 派发任务！")
     ag = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
     if not ag:
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
+
+    curr_stage = state.get("research_stage", "IDLE")
+    allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
+    if ag.get("role_id") not in allowed:
+        raise RuntimeError(
+            f"STAGE_ROLE_ISOLATION_VIOLATION: 节点 {agent_id} ({ag.get('role_id')}) 不属于当前阶段 {curr_stage}，严禁继续派活！请先调用 sanitize_stage_agents() 清理旧阶段残留节点。"
+        )
+
+    threshold = float(ag.get("handoff_threshold_pct", 70))
+    ctx_pct = float(ag.get("context_pct", 0.0))
+    if (ag.get("status") == "HANDOFF_REQUIRED" or ctx_pct >= threshold) and not is_handoff_draft_task:
+        ag["status"] = "HANDOFF_REQUIRED"
+        raise RuntimeError(
+            f"CONTEXT_70PCT_HARD_LOCK: 节点 {display_name(ag)} 上下文已达 {ctx_pct}% >= {threshold}%，已触发 70% 强制换代硬锁，严禁继续派发科研业务任务！仅允许传 is_handoff_draft_task=True 令其起草 10 闸交接包。"
+        )
+
+    refs_list = list(context_refs or [])
+    killed = state.get("killed_ideas", [])
+    if (
+        require_postmortem_ack
+        and not is_handoff_draft_task
+        and killed
+        and curr_stage in ("IDEA_DESIGN", "EXP_PLAN")
+        and ag.get("role_id") in STAGE_DEDICATED_ROLES.get(curr_stage, ())
+    ):
+        latest_pm = killed[0]
+        check_blob = f"{input_prompt}\n{' '.join(refs_list)}"
+        tokens_to_match = [
+            str(latest_pm.get("kill_id") or ""),
+            str(latest_pm.get("idea_id") or ""),
+            str(latest_pm.get("vault_file") or ""),
+            "POSTMORTEM",
+        ]
+        if not any(tok and tok in check_blob for tok in tokens_to_match):
+            raise RuntimeError(
+                f"POSTMORTEM_INJECTION_REQUIRED: 存在历史《斩杀尸检报告》({latest_pm.get('kill_id')}: {latest_pm.get('idea_id')})，向阶段 {curr_stage} 专职节点 {agent_id} 派活时必须在 input_prompt 或 context_refs 中显式注入尸检避坑指引（可用 get_active_postmortem_refs(state)）！"
+            )
+
     ag["live_state"] = "running"
     ag["state_detail"] = state_detail
     rec = {
         "io_id": mk_id("IO"),
         "timestamp": now_ts(),
-        "stage": state.get("research_stage", "IDLE"),
+        "stage": curr_stage,
         "title": title,
         "context_pct": ag.get("context_pct", 0.0),
         "conversation_id": ag.get("conversation_id", ""),
-        "input": {"from": input_from, "prompt": input_prompt, "context_refs": []},
+        "input": {"from": input_from, "prompt": input_prompt, "context_refs": refs_list},
         "output": {
             "to": input_from,
             "verdict": "IN_PROGRESS",
@@ -942,27 +1652,70 @@ def record_dispatch_started(
             "deliverable_body": "⏳ 该真实后台子会话正在独立执行中，尚未返回终态交付物；可在主聊天框点击其 conversation:// 链接直看实时轨迹，或发送「查岗」获取此刻正在调用的工具。",
             "artifacts": [],
         },
-        "tool_calls_snapshot": list(ag.get("tool_calls", []))[:20],
+        "tool_calls_snapshot": list(ag.get("tool_calls", []))[:25],
     }
     ag["io_records"] = [r for r in ag.get("io_records", []) if r.get("output", {}).get("verdict") != "IN_PROGRESS"]
     ag["io_records"].insert(0, rec)
     return rec
 
 
-def sync_live_states(state: dict[str, Any], live_list: list[dict[str, Any]]) -> int:
-    """将 manage_subagents(list) 返回的实时 state 与 stateDetail（正在调用的工具）同步到大屏状态。"""
+def sync_live_states(
+    state: dict[str, Any],
+    live_list: list[dict[str, Any]],
+    *,
+    mark_missing_dead: bool = True,
+    refresh_transcripts: bool = True,
+) -> int:
+    """
+    将 manage_subagents(list) 返回的实时 state 与 stateDetail 同步到大屏状态：
+    1. 活跃节点实时同步 state/stateDetail，并自动刷新 transcript.jsonl 精确 API Token 与工具轨迹（达 70% 自动标 HANDOFF_REQUIRED）；
+    2. 对 conversation_id 已不在 live_list 中的失联/跨机遗留节点自动标为 stopped，杜绝永久挂着假绿灯「● 正在干活」。
+    """
     by_cid = {str(x.get("conversationId") or ""): x for x in (live_list or []) if x.get("conversationId")}
     updated = 0
     for ag in state.get("agents", []):
         cid = str(ag.get("conversation_id") or "")
-        if cid in by_cid:
+        if cid and cid in by_cid:
             item = by_cid[cid]
             ag["live_state"] = str(item.get("state") or ag.get("live_state") or "idle")
             if item.get("stateDetail"):
                 ag["state_detail"] = str(item["stateDetail"])
             elif ag["live_state"] == "idle" and not ag.get("state_detail"):
                 ag["state_detail"] = "已完成当前轮次，待命中"
+            if refresh_transcripts:
+                tpath = ag.get("transcript_uri") or resolve_transcript_path(cid)
+                if tpath:
+                    ag["transcript_uri"] = tpath
+                    hv = harvest_transcript(tpath, ag.get("context_limit_tokens", 128000))
+                    if hv["found"]:
+                        ag["context_used_tokens"] = hv["estimated_tokens"]
+                        ag["context_pct"] = hv["context_pct"]
+                        ag["token_source"] = hv.get("token_source", "exact_api")
+                        ag["compaction_detected"] = bool(hv.get("compaction_detected", False))
+                        ag["tool_calls"] = hv["tool_calls"]
+                        ag["transcript_excerpt"] = hv["excerpt_lines"]
+                        ag["transcript_bytes"] = hv["bytes"]
+                        if hv["context_pct"] >= float(ag.get("handoff_threshold_pct", 70)) and ag.get("status") == "ACTIVE":
+                            ag["status"] = "HANDOFF_REQUIRED"
+                        if hv.get("compaction_detected"):
+                            append_log(
+                                state,
+                                category="HANDOFF",
+                                severity="BLOCKER",
+                                actor_label="极简守护层（压缩掉崖哨兵）",
+                                target_label=display_name(ag),
+                                action="COMPACTION_LEAK_DETECTED",
+                                actor_context_pct=hv["context_pct"],
+                                detail=f"检测到 {display_name(ag)} 的 transcript.jsonl 发生 >30% 平台隐式有损压缩，请立即核查上下文完整性并安排交接换代！",
+                                verdict="COMPACTION_ALERT",
+                                evidence_refs=[ag["agent_id"], cid, tpath],
+                            )
             updated += 1
+        elif cid and mark_missing_dead and ag.get("status") not in ("ARCHIVED", "FROZEN_KILLED"):
+            if ag.get("live_state") not in ("stopped", "killed", "archived"):
+                ag["live_state"] = "stopped"
+                ag["state_detail"] = "未在当前活跃子会话池中检测到（可能已终止或来自跨机迁移快照）"
+                updated += 1
     return updated
 
 
@@ -987,14 +1740,22 @@ def record_agent_io(
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
     if transcript_uri:
         ag["transcript_uri"] = transcript_uri
+    elif not ag.get("transcript_uri") and ag.get("conversation_id"):
+        auto_tp = resolve_transcript_path(ag["conversation_id"])
+        if auto_tp:
+            ag["transcript_uri"] = auto_tp
     if ag.get("transcript_uri"):
         hv = harvest_transcript(ag["transcript_uri"], ag.get("context_limit_tokens", 128000))
         if hv["found"]:
             ag["context_used_tokens"] = hv["estimated_tokens"]
             ag["context_pct"] = hv["context_pct"]
+            ag["token_source"] = hv.get("token_source", "exact_api")
+            ag["compaction_detected"] = bool(hv.get("compaction_detected", False))
             ag["tool_calls"] = hv["tool_calls"]
             ag["transcript_excerpt"] = hv["excerpt_lines"]
             ag["transcript_bytes"] = hv["bytes"]
+            if hv["context_pct"] >= float(ag.get("handoff_threshold_pct", 70)) and ag.get("status") == "ACTIVE":
+                ag["status"] = "HANDOFF_REQUIRED"
     if tool_calls:
         ag["tool_calls"] = list(ag.get("tool_calls", [])) + list(tool_calls)
 
@@ -1104,17 +1865,19 @@ def audit_runtime_handoff(
     pkg_dict: dict[str, Any],
     expected_blockers: Optional[list[str]] = None,
     review_round: int = 1,
+    auto_inject_blockers: bool = True,
 ) -> dict[str, Any]:
     """
-    调用真实 10 闸 6 红线规则引擎 (handoff_auditor.py) 严审任意智能体（含科研主管 Gen-N）的交接包，
-    严禁自审！将完整 10 闸逐项得分与打回/放行记录落入 state["handoffs"]。
+    调用真实 10 闸 6 红线规则引擎 (handoff_auditor.py) 严审任意智能体（含科研主管 Gen-N）的交接包：
+    1. 严禁自审 + 强制要求审核员为专职 handoff_auditor（仅当交接审核员自身满 70% 换代时，允许对等新代 handoff_auditor 或 chief_director 代审以破除死锁）；
+    2. 真实映射 outgoing.tasks 并自动注入当前未闭环 VETO_BLOCKER 与历史斩杀 kill_id 到 G6 红线校验，杜绝“零任务死代码”或漏交高危项蒙混过关！
     """
     import sys
 
     if str(BASE_DIR) not in sys.path:
         sys.path.insert(0, str(BASE_DIR))
     from handoff_auditor import audit_handoff_package
-    from models import AgentInstance, AgentStatus, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+    from models import AgentInstance, AgentStatus, AgentTask, HandoffPackage, LifeSummary, LifeTrajectoryEvent
 
     out_ag = next((a for a in state["agents"] if a["agent_id"] == outgoing_agent_id), None)
     aud_ag = next((a for a in state["agents"] if a["agent_id"] == auditor_agent_id), None)
@@ -1124,6 +1887,13 @@ def audit_runtime_handoff(
         out_ag.get("conversation_id") and out_ag.get("conversation_id") == aud_ag.get("conversation_id")
     ):
         raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一会话自审交接文档！")
+
+    # 强制审稿人角色校验（破除 handoff_auditor 自身换代死锁：仅此时允许另一位 handoff_auditor 或 chief_director 代审）
+    allowed_auditor_roles = {"handoff_auditor", "chief_director"} if out_ag.get("role_id") == "handoff_auditor" else {"handoff_auditor"}
+    if aud_ag.get("role_id") not in allowed_auditor_roles:
+        raise PermissionError(
+            f"HANDOFF_AUDITOR_ROLE_REQUIRED: 交接审核必须由专职 handoff_auditor 执行（当前传入 {aud_ag.get('role_id')}）！"
+        )
 
     ls_raw = pkg_dict.get("life_summary") or {}
     ls_obj = LifeSummary(
@@ -1160,6 +1930,18 @@ def audit_runtime_handoff(
         life_trajectory_snapshot=traj_objs,
         life_summary=ls_obj,
     )
+    task_objs = [
+        AgentTask(
+            task_id=str(t.get("task_id") or mk_id("TASK")),
+            title=str(t.get("title") or ""),
+            description=str(t.get("description") or ""),
+            assigned_by=str(t.get("assigned_by") or "唯一科研主管"),
+            assigned_to=out_ag["agent_id"],
+            status=str(t.get("status") or "IN_PROGRESS"),
+        )
+        for t in (out_ag.get("tasks") or [])
+        if isinstance(t, dict)
+    ]
     out_model = AgentInstance(
         agent_id=out_ag["agent_id"],
         role_id=out_ag["role_id"],
@@ -1169,6 +1951,7 @@ def audit_runtime_handoff(
         context_used_tokens=int(out_ag.get("context_used_tokens", 0)),
         model=out_ag.get("model", "Gemini 4 Neon"),
         thinking_effort=out_ag.get("thinking_effort", "high"),
+        tasks=task_objs,
     )
     aud_model = AgentInstance(
         agent_id=aud_ag["agent_id"],
@@ -1181,11 +1964,24 @@ def audit_runtime_handoff(
         thinking_effort="high",
     )
 
+    eff_blockers = list(expected_blockers or [])
+    if auto_inject_blockers:
+        curr_stage = state.get("research_stage", "IDLE")
+        for v in get_unresolved_stage_vetoes(state, curr_stage):
+            aid = str(v.get("audit_id") or "").strip()
+            if aid and aid not in eff_blockers:
+                eff_blockers.append(aid)
+        if out_ag.get("role_id") == "chief_director" or curr_stage in ("IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"):
+            for pm in state.get("killed_ideas", []):
+                kid = str(pm.get("kill_id") or "").strip()
+                if kid and kid not in eff_blockers:
+                    eff_blockers.append(kid)
+
     res = audit_handoff_package(
         pkg_obj,
         outgoing=out_model,
         auditor=aud_model,
-        expected_unresolved_blockers=list(expected_blockers or []),
+        expected_unresolved_blockers=eff_blockers,
         review_round=review_round,
     )
     audit_dict = {
@@ -1276,7 +2072,7 @@ def complete_agent_rotation(
     old_cid = out_ag.get("conversation_id", "")
     next_gen = int(out_ag.get("generation", 1)) + 1
 
-    # 封存旧代入沉淀库
+    # 封存旧代入沉淀库（含 iter 与 handoff_id，彻底杜绝回退后迭代 #2 覆盖迭代 #1 档案！）
     archived = copy.deepcopy(out_ag)
     archived["status"] = "ARCHIVED"
     archived["live_state"] = "archived"
@@ -1284,8 +2080,10 @@ def complete_agent_rotation(
     archived["successor_id"] = incoming_agent_id
     archived["handoff_id"] = handoff_id
     archived["life_summary"] = copy.deepcopy(life_summary)
-    vault_file = VAULT_DIR / f"{out_ag['agent_id']}_gen{out_ag.get('generation', 1)}.json"
-    vault_file.write_text(json.dumps(archived, ensure_ascii=False, indent=2), encoding="utf-8")
+    iter_no = int(state.get("research_iteration", 1))
+    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{out_ag['agent_id']}_iter{iter_no}_gen{out_ag.get('generation', 1)}_{handoff_id}")
+    vault_file = VAULT_DIR / f"{safe_tag}.json"
+    _atomic_write_text(vault_file, json.dumps(archived, ensure_ascii=False, indent=2))
     archived["vault_file"] = str(vault_file)
     state["archived_agents"].insert(0, archived)
 
@@ -1315,7 +2113,7 @@ def complete_agent_rotation(
         state,
         category="ARCHIVE",
         severity="MAJOR",
-        actor_label="学术档案与论文编纂员 + 极简守护层",
+        actor_label="学术档案与沉淀编纂员 + 极简守护层",
         target_label=f"{display_name(out_ag)} → {display_name(inc_ag)}",
         action="ROTATION_TRANSFERRED_AND_ARCHIVED",
         actor_context_pct=out_ag.get("context_pct", 70.0),
@@ -1345,13 +2143,11 @@ def render_dashboard(
     payload_json = json.dumps(state, ensure_ascii=False).replace("</", "<\\/")
     html = load_dashboard_template().replace("__REAL_STATE_JSON__", payload_json)
 
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-    target_path.write_text(html, encoding="utf-8")
+    _atomic_write_text(target_path, html)
     if mirror_html_path is not None:
         mirror_path = Path(mirror_html_path)
         if mirror_path.resolve() != target_path.resolve():
-            mirror_path.parent.mkdir(parents=True, exist_ok=True)
-            mirror_path.write_text(html, encoding="utf-8")
+            _atomic_write_text(mirror_path, html)
     return target_path
 
 

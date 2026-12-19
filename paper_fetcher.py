@@ -56,12 +56,16 @@ _UNDER_REVIEW_RE = re.compile(
     r"\b(?:under\s+review|submitted\s+to|in\s+submission|under\s+submission|currently\s+under\s+review|reviewing)\b",
     re.IGNORECASE,
 )
+_NEGATED_ACCEPT_RE = re.compile(
+    r"\b(?:(?:not|never|un|non[-\s]?)\s*(?:accepted|published)|rejected|withdrawn|desk[- ]?rejected)\b",
+    re.IGNORECASE,
+)
 _EXPLICIT_ACCEPT_RE = re.compile(
     r"\b(?:accepted\s+(?:at|to|by|in|for)|published\s+(?:at|in|as)|to\s+appear\s+(?:in|at)|appears\s+in|proceedings\s+of|camera[- ]ready)\b",
     re.IGNORECASE,
 )
 _VENUE_YEAR_RE = re.compile(
-    r"\b((?:NeurIPS|NIPS|ICML|ICLR|ACL|EMNLP|NAACL|COLM|CVPR|ICCV|ECCV|AAAI|IJCAI|MLSys|OSDI|SOSP|ASPLOS|ISCA|MICRO|HPCA|SC|PPoPP|KDD|WWW|SIGIR|SIGMOD|VLDB|TMLR|JMLR|PMLR|TPAMI|TAC|Nature|Science)(?:\s+(?:Workshop|Findings|Oral|Spotlight|Poster|Main))?(?:\s*['’]?(?:20\d{2}|\d{2}))?)\b",
+    r"\b((?:NeurIPS|NIPS|ICML|ICLR|AISTATS|UAI|COLT|ALT|ACL|EMNLP|NAACL|COLM|CVPR|ICCV|ECCV|AAAI|IJCAI|MLSys|EuroMLSys|OSDI|SOSP|EuroSys|NSDI|ATC|FAST|ASPLOS|ISCA|MICRO|HPCA|SC|PPoPP|PACT|CGO|DAC|ISSCC|VLSI|KDD|WWW|SIGIR|SIGMOD|VLDB|SIGCOMM|PLDI|POPL|OOPSLA|ICRA|CoRL|RSS|TMLR|JMLR|PMLR|TPAMI|TAC|Nature|Science)(?:\s+(?:Workshop|Findings|Oral|Spotlight|Poster|Main))?(?:\s*['’]?(?:20\d{2}|\d{2}))?)\b",
     re.IGNORECASE,
 )
 
@@ -87,6 +91,16 @@ def infer_acceptance_from_arxiv(
             "arxiv_comment": c,
             "journal_ref": j,
             "acceptance_evidence": f"arXiv 官方 <arxiv:journal_ref> 声明：{j}",
+        }
+
+    # 优先拦截否定/撤稿/拒稿表述（防止 "Not accepted at ICLR 2026" 误命中 accepted at！）
+    if c and _NEGATED_ACCEPT_RE.search(c):
+        return {
+            "acceptance_status": "PREPRINT_UNREVIEWED",
+            "accepted_venue": "未接收（仅 arXiv 预印本）",
+            "arxiv_comment": c,
+            "journal_ref": j,
+            "acceptance_evidence": f"arXiv 官方 <arxiv:comment> 含未录用/撤稿/拒稿声明：{c}",
         }
 
     # 先判断明确写明在审/投稿中（防止把 "Submitted to NeurIPS 2026" 误判为已接收！）
@@ -265,17 +279,22 @@ def fetch_paper_from_arxiv(
     raw_bytes: Optional[bytes] = None
     if download_pdf:
         pdf_url = f"https://arxiv.org/pdf/{clean_id}.pdf"
-        pdf_req = urllib.request.Request(pdf_url, headers={"User-Agent": "XinquanResearchEcosystem/2.1"})
+        pdf_req = urllib.request.Request(pdf_url, headers={"User-Agent": "XinquanResearchEcosystem/2.2"})
         with urllib.request.urlopen(pdf_req, timeout=timeout) as pdf_resp:
             raw_bytes = pdf_resp.read()
         if not raw_bytes or len(raw_bytes) < 1024:
             raise RuntimeError(f"PAPER_PDF_INCOMPLETE: 拉取 {clean_id} PDF 内容异常过短")
+        if not raw_bytes.lstrip()[:5].startswith(b"%PDF-"):
+            raise RuntimeError(
+                f"PAPER_PDF_INVALID_CONTENT: 拉取 {clean_id} 返回内容非合法 PDF（可能遭遇限流或返回 HTML 页面，禁止静默标为 VERIFIED_LOCAL）"
+            )
     else:
         raw_bytes = xml_bytes
 
+    base_arxiv_id = re.sub(r"v\d+$", "", clean_id, flags=re.IGNORECASE)
     return archive_verified_paper_local(
         vault_dir=vault_dir,
-        arxiv_id=clean_id,
+        arxiv_id=base_arxiv_id,
         title=title or f"arXiv:{clean_id}",
         authors=authors or ["Unknown"],
         venue_year=acc["accepted_venue"] if acc["acceptance_status"] == "ACCEPTED" else (f"arXiv {published}" if published else "arXiv"),
@@ -331,27 +350,29 @@ def parse_arxiv_atom_entries(xml_bytes: bytes) -> list[dict]:
     return results
 
 
-def fetch_arxiv_acceptance_batch(arxiv_ids: list[str], timeout: int = 20) -> dict[str, dict[str, str]]:
-    """批量调用 arXiv Atom API 核查多篇论文的官方 comment / journal_ref 与接收状态。"""
-    clean_ids = [re.sub(r"v\d+$", "", normalize_arxiv_id(x), flags=re.IGNORECASE) for x in arxiv_ids]
+def fetch_arxiv_acceptance_batch(arxiv_ids: list[str], timeout: int = 20, batch_size: int = 20) -> dict[str, dict[str, str]]:
+    """批量分块调用 arXiv Atom API 核查多篇论文的官方 comment / journal_ref 与接收状态（支持大批量且自动统一去版本号键）。"""
+    clean_ids = list(dict.fromkeys(re.sub(r"v\d+$", "", normalize_arxiv_id(x), flags=re.IGNORECASE) for x in arxiv_ids))
     if not clean_ids:
         return {}
-    api_url = f"https://export.arxiv.org/api/query?id_list={','.join(clean_ids)}&max_results={len(clean_ids)}"
-    req = urllib.request.Request(api_url, headers={"User-Agent": "XinquanResearchEcosystem/2.1"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        xml_bytes = resp.read()
-    entries = parse_arxiv_atom_entries(xml_bytes)
-    return {
-        e["arxiv_id"]: {
-            "acceptance_status": e["acceptance_status"],
-            "accepted_venue": e["accepted_venue"],
-            "arxiv_comment": e["arxiv_comment"],
-            "journal_ref": e["journal_ref"],
-            "acceptance_evidence": e["acceptance_evidence"],
-            "published": e["published"],
-        }
-        for e in entries
-    }
+    out: dict[str, dict[str, str]] = {}
+    step = max(1, int(batch_size))
+    for i in range(0, len(clean_ids), step):
+        chunk = clean_ids[i : i + step]
+        api_url = f"https://export.arxiv.org/api/query?id_list={','.join(chunk)}&max_results={len(chunk)}"
+        req = urllib.request.Request(api_url, headers={"User-Agent": "XinquanResearchEcosystem/2.2"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            xml_bytes = resp.read()
+        for e in parse_arxiv_atom_entries(xml_bytes):
+            out[e["arxiv_id"]] = {
+                "acceptance_status": e["acceptance_status"],
+                "accepted_venue": e["accepted_venue"],
+                "arxiv_comment": e["arxiv_comment"],
+                "journal_ref": e["journal_ref"],
+                "acceptance_evidence": e["acceptance_evidence"],
+                "published": e["published"],
+            }
+    return out
 
 
 def search_arxiv_live(
