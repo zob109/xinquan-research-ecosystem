@@ -63,7 +63,7 @@ VERDICT_CANONICAL_MAP = {
 _GATE_DEFAULT_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
-    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|id_rsa|id_ed25519|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
+    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets\.json|token\.json|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
     re.IGNORECASE,
 )
 _MAX_FILE_BYTES = 180_000
@@ -352,13 +352,14 @@ def build_expert_prompt(
         raise ValueError(f"INVALID_CONSULT_KIND: 非法会诊类型 {kind!r}，允许 {ALLOWED_CONSULT_KINDS}")
     eff_mode = resolve_consult_mode(clean_kind, mode)
     blocks, skipped = _load_safe_attachment_excerpts(list(attached_files or []), base_dir=workdir)
+    clean_round = 1 if isinstance(review_round, bool) else max(1, int(review_round or 1))
     header = (
-        f"# 外援专家正式审稿闸门（第 {max(1, int(review_round or 1))} 轮）：{clean_kind} — {title.strip()}"
+        f"# 外援专家正式审稿闸门（第 {clean_round} 轮）：{clean_kind} — {title.strip()}"
         if eff_mode == "GATE_REVIEW"
         else f"# 外援专家自由讨论（DISCUSSION 沙箱）：{clean_kind} — {title.strip()}"
     )
     parts = [header, _KIND_GUIDANCE[clean_kind]]
-    if eff_mode == "GATE_REVIEW" and int(review_round or 1) >= 2:
+    if eff_mode == "GATE_REVIEW" and clean_round >= 2:
         inc_lines = ["## 本轮为增量复审（请收敛核销，避免重新发散挑无关旧问题）"]
         if previous_open_issues:
             inc_lines.append("请逐条核销上一轮未闭环的 `blocking_issues`，并在 `issue_resolutions` 中给出 `FIXED` 或 `STILL_OPEN`：")
@@ -529,13 +530,20 @@ def parse_structured_review(kind: str, mode: str, response_text: str) -> dict[st
     structured = False
     downgraded_reason = ""
 
+    malformed_gate_field = False
     if parsed_obj is not None:
         structured = True
         raw_verdict = str(parsed_obj.get("verdict") or "").strip().upper()
         summary = str(parsed_obj.get("summary") or "").strip()
-        blocking_issues = _normalize_blocking_issues(parsed_obj.get("blocking_issues"))
+        raw_bi = parsed_obj.get("blocking_issues")
+        raw_ir = parsed_obj.get("issue_resolutions")
+        if raw_bi is not None and not isinstance(raw_bi, list) and str(raw_bi).strip():
+            malformed_gate_field = True
+        if raw_ir is not None and not isinstance(raw_ir, list) and str(raw_ir).strip():
+            malformed_gate_field = True
+        blocking_issues = _normalize_blocking_issues(raw_bi)
         minor_notes = _normalize_minor_notes(parsed_obj.get("minor_notes"))
-        resolutions = _normalize_resolutions(parsed_obj.get("issue_resolutions"))
+        resolutions = _normalize_resolutions(raw_ir)
     else:
         raw_verdict = infer_advisory_verdict(kind, txt)
 
@@ -561,10 +569,13 @@ def parse_structured_review(kind: str, mode: str, response_text: str) -> dict[st
         canonical = "REVISE"
         downgraded_reason = f"未识别闸门裁定 {raw_verdict!r}，安全降级为 REVISE"
 
-    # Anti-rubber-stamp: APPROVE cannot coexist with OPEN / STILL_OPEN blockers!
+    # Anti-rubber-stamp: APPROVE cannot coexist with OPEN / STILL_OPEN blockers or malformed non-list blocker fields!
     open_blockers = [b["id"] for b in blocking_issues if b["status"] != "FIXED"]
     still_open_res = [r["id"] for r in resolutions if r["status"] != "FIXED"]
-    if canonical == "APPROVE" and (open_blockers or still_open_res):
+    if canonical == "APPROVE" and malformed_gate_field:
+        canonical = "REVISE"
+        downgraded_reason = "声明 APPROVE 但 blocking_issues / issue_resolutions 非合法列表，安全降级为 REVISE！"
+    elif canonical == "APPROVE" and (open_blockers or still_open_res):
         canonical = "REVISE"
         ids = sorted(set(open_blockers + still_open_res))
         downgraded_reason = f"声明 APPROVE 但仍存在未闭环 blocker {ids}，强制降级为 REVISE！"
@@ -680,6 +691,9 @@ def run_codex_consultation(
     if not wd.is_dir():
         raise ValueError(f"INVALID_WORKDIR: 工作目录不存在：{wd}")
 
+    if isinstance(attached_files, (str, bytes)):
+        raise ValueError("INVALID_ATTACHED_FILES: attached_files 必须为路径列表而非裸字符串！")
+    clean_round = 1 if isinstance(review_round, bool) else max(1, int(review_round or 1))
     clean_files = [str(f).strip() for f in (attached_files or []) if str(f or "").strip()]
     file_hashes = compute_file_hashes(clean_files, base_dir=wd)
     prompt, skipped_files = build_expert_prompt(
@@ -690,7 +704,7 @@ def run_codex_consultation(
         attached_files=clean_files,
         extra_context=extra_context,
         workdir=wd,
-        review_round=int(review_round or 1),
+        review_round=clean_round,
         previous_open_issues=previous_open_issues,
         changed_files=changed_files,
     )
@@ -789,7 +803,7 @@ def run_codex_consultation(
         "approved": approved,
         "kind": clean_kind,
         "experiment_id": str(experiment_id or "").strip(),
-        "review_round": max(1, int(review_round or 1)),
+        "review_round": clean_round,
         "title": clean_title,
         "requested_by": str(requested_by or "唯一科研主管"),
         "workdir": str(wd),

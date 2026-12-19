@@ -2626,7 +2626,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             tmp = pathlib.Path(td)
             lr.set_base_dir(tmp)
             st = lr.create_empty_state(router_conversation_id="r-19", artifact_dir=td)
-            self.assertEqual(st["version"], "v12.20_blue_codex_tiered_sha256_arbitration")
+            self.assertEqual(st["version"], "v12.21_blue_codex_audited_hardened")
 
             # IDLE -> SURVEY is OPTIONAL; SURVEY starts OPTIONAL too
             st, _ = lr.advance_stage(st, "SURVEY")
@@ -2841,6 +2841,93 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             # 7. render_dashboard injects live external_gate_snapshot safely
             html_p = lr.render_dashboard(st, artifact_html_path=tmp / "dash.html", mirror_html_path=None)
             self.assertIn('"external_gate_snapshot":', html_p.read_text(encoding="utf-8"))
+
+    def test_v12_21_audited_edge_cases(self) -> None:
+        """Regression tests for all v12.21 line-by-line audit bug fixes."""
+        import subprocess
+        import external_expert as ee
+
+        def _mk_runner(reply_text: str, *, rc: int = 0):
+            def _runner(cmd, **kw):
+                out_idx = cmd.index("-o") + 1
+                if rc == 0:
+                    pathlib.Path(cmd[out_idx]).write_text(reply_text, encoding="utf-8")
+                jsonl = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": "33333333-4444-5555-6666-777777777777"}),
+                    json.dumps({"type": "item.completed", "item": {"id": "item_0", "type": "agent_message", "text": reply_text, "phase": "final_answer"}}),
+                ])
+                return subprocess.CompletedProcess(cmd, rc, stdout=jsonl, stderr="boom" if rc else "")
+            return _runner
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            plan_f = tmp / "plan.md"
+            plan_f.write_text("# v1\n", encoding="utf-8")
+
+            # 1. Expanded secret filter blocks secrets.json / token.json / id_ecdsa / .npmrc
+            for sname in ("secrets.json", "token.json", "id_ecdsa", ".npmrc"):
+                sf = tmp / sname
+                sf.write_text("TOP_SECRET", encoding="utf-8")
+                pr, sk = ee.build_expert_prompt(kind="CODE_REVIEW", title="t", question="q", attached_files=[str(sf)], workdir=tmp)
+                self.assertNotIn("TOP_SECRET", pr)
+                self.assertTrue(sk)
+
+            # 2. Bare string attached_files rejected; bool review_round guarded; malformed blocking_issues fails closed to REVISE!
+            with self.assertRaises(ValueError):
+                ee.run_codex_consultation(kind="CODE_REVIEW", title="t", question="q", attached_files="plan.md", workdir=tmp, codex_bin="c", runner=_mk_runner("ok"))  # type: ignore[arg-type]
+            sr_bad = ee.parse_structured_review("PLAN_REVIEW", "GATE_REVIEW", '```json\n{"verdict":"APPROVE","blocking_issues":"B1 still broken"}\n```')
+            self.assertEqual(sr_bad["verdict"], "REVISE")
+
+            # 3. Timeout/error preserves previous round's open_issues, file_hashes & round; STILL_OPEN carries forward!
+            st = lr.create_empty_state(router_conversation_id="r-21", artifact_dir=td)
+            st["research_stage"] = "EXP_PLAN"
+            r1 = lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="R1", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner('```json\n{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"leak","status":"OPEN"}]}\n```'),
+            )
+            self.assertEqual(r1["review_round"], 1)
+            tk = r1["target_key"]
+            r_err = lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="R2-err", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner("", rc=1),
+            )
+            self.assertEqual(r_err["status"], "FAILED")
+            self.assertEqual(st["external_expert_threads"][tk]["round"], 1)
+            self.assertEqual([b["id"] for b in st["external_expert_threads"][tk]["open_issues"]], ["B1"])
+            self.assertIn("plan.md", st["external_expert_threads"][tk]["file_hashes"])
+
+            # R2 returns STILL_OPEN in issue_resolutions without echoing B1 in blocking_issues -> carried forward!
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="R2-carry", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner('```json\n{"verdict":"REVISE","blocking_issues":[],"issue_resolutions":[{"id":"B1","status":"STILL_OPEN","evidence":"missing"}]}\n```'),
+            )
+            self.assertEqual([b["id"] for b in st["external_expert_threads"][tk]["open_issues"]], ["B1"])
+
+            # 4. 3-round escalation -> FORCE_REVISE stays NEEDS_REVISION (does NOT immediately bounce back into ARBITRATION!)
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", title="R3", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner('```json\n{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"still"}]}\n```'),
+            )
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "ARBITRATION")
+            lr.resolve_external_arbitration(st, decision="FORCE_REVISE", reason="Fix B1 first")
+            self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "NEEDS_REVISION")
+            self.assertFalse(lr.get_external_expert_gate_status(st)["arbitration_needed"])
+
+            # 5. Stage 4 arbitration rejects empty experiment_id & agg.stage_consult_count sums all Stage 4 consults; malformed iteration doesn't crash!
+            st["research_stage"] = "EXP_EXECUTION"
+            lr.register_experiment(st, exp_id="EXP-1", name="E1")
+            lr.register_experiment(st, exp_id="EXP-2", name="E2")
+            with self.assertRaises(ValueError) as ctx_arb:
+                lr.resolve_external_arbitration(st, decision="ACCEPT_APPROVE", reason="forgot exp_id")
+            self.assertIn("ARBITRATION_EXPERIMENT_ID_REQUIRED", str(ctx_arb.exception))
+            lr.consult_external_expert(
+                st, kind="CODE_REVIEW", experiment_id="EXP-1", title="E1", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
+                runner=_mk_runner('```json\n{"verdict":"APPROVE","summary":"ok"}\n```'),
+            )
+            st["external_consults"].append({"stage": "EXP_EXECUTION", "iteration": "corrupt", "review_round": "bad", "experiment_id": "EXP-2"})
+            s4_agg = lr.get_external_expert_gate_status(st)
+            self.assertEqual(s4_agg["stage_consult_count"], 2)
 
 
 if __name__ == "__main__":

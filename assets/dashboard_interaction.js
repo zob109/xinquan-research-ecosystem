@@ -22,6 +22,7 @@
         ERROR: "最近一次审核工具异常（ERROR），请重新发起正式送审",
         PENDING: "本阶段必过外援关口（待送审 APPROVE），推进下一阶段前须完成正式送审",
       };
+      const arbExpArg = extGate.arbExpId ? `, experiment_id='${esc(extGate.arbExpId)}'` : "";
       return `
         <div class="drawer-mask" data-close-drawer="1">
           <div class="drawer-sheet" onclick="event.stopPropagation()">
@@ -37,7 +38,7 @@
                       <span class="pill pill-slate">只读沙箱</span>
                       <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
                     </div>
-                    <div class="xq-muted">v12.20 蓝色常驻审稿闸门：免 70% 生命周期换代 · 阶段 2/3/4/5 必过 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
+                    <div class="xq-muted">v12.21 蓝色常驻审稿闸门：免 70% 生命周期换代 · 阶段 2/3/4/5 必过 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
@@ -49,7 +50,8 @@
                 </div>
                 ${extGate.staleFiles.length ? `<div class="xq-amber mono">变动文件：${extGate.staleFiles.map(f => `${esc(f.path)}(${esc(f.reason)})`).join("、")}</div>` : ""}
                 ${perExpKeys.length ? `<div class="flex flex-wrap gap-1">${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; return `<span class="pill ${ev.status === "APPROVED" ? "pill-emerald" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"} mono">${esc(k)}:${esc(ev.status)}</span>`; }).join("")}</div>` : ""}
-                ${extGate.arbitrationNeeded ? `<div class="flex flex-wrap gap-1.5 pt-1"><span class="xq-rose font-semibold">⚖ 仲裁拍板：</span><button class="btn btn-emerald-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='ACCEPT_APPROVE', reason='用户复核证据后拍板放行')">✓ 仲裁放行</button><button class="btn btn-amber-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='FORCE_REVISE', reason='按指定要求继续整改重审')">↻ 继续整改</button><button class="btn btn-rose-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='RECOMMEND_REWIND', reason='方向存致命缺陷，触发回退/斩杀')">↩ 建议回退/斩杀</button></div>` : ""}
+                ${extGate.conflictDetected && !extGate.arbitrationNeeded ? `<div class="xq-amber">⚠ 提示：当前外援结论与内部审查官存在分歧（内部=${esc(extGate.internalAuditStatus || "冲突")}），请重点核验争议证据。</div>` : ""}
+                ${extGate.arbitrationNeeded ? `<div class="flex flex-wrap gap-1.5 pt-1"><span class="xq-rose font-semibold">⚖ 仲裁拍板：</span><button class="btn btn-emerald-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='ACCEPT_APPROVE'${arbExpArg}, reason='用户复核证据后拍板放行')">✓ 仲裁放行</button><button class="btn btn-amber-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='FORCE_REVISE'${arbExpArg}, reason='按指定要求继续整改重审')">↻ 继续整改</button><button class="btn btn-rose-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='RECOMMEND_REWIND'${arbExpArg}, reason='方向存致命缺陷，触发回退/斩杀')">↩ 建议回退/斩杀</button></div>` : ""}
               </div>
               <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -67,14 +69,14 @@
                 const bis = asArr(c.blocking_issues).filter(b => b && typeof b === "object");
                 const mns = asArr(c.minor_notes).filter(m => m && typeof m === "object");
                 const fcnt = (c.file_hashes && typeof c.file_hashes === "object") ? Object.keys(c.file_hashes).length : 0;
-                return `
+      return `
                 <div class="io-card p-3 space-y-2 border border-blue-500/25">
                   <div class="flex flex-wrap justify-between gap-2 border-b border-blue-500/20 pb-1.5">
                     <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-blue">#${items.length - idx}</span><span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span><span class="pill ${c.mode === "DISCUSSION" ? "pill-cyan" : "pill-blue"} mono">${esc(c.mode || "GATE_REVIEW")}</span><span class="pill pill-slate mono">${esc(c.kind)}${c.review_round ? `·R${safeNum(c.review_round, 1)}` : ""}</span>${c.experiment_id ? `<span class="pill pill-teal mono">${esc(c.experiment_id)}</span>` : ""}${c.stage ? `<span class="pill pill-slate mono">${esc(c.stage)}/#${safeNum(c.iteration, 1)}</span>` : ""}<span class="font-semibold">${esc(c.title)}</span></div>
                     <span class="mono xq-muted">${esc(c.created_at || "")} · ${safeNum(c.duration_sec, 0)}s</span>
                   </div>
                   ${c.downgraded_reason ? `<div class="p-2 rounded bg-amber-950/40 border border-amber-500/35 xq-amber">⚠ 安全降级：${esc(c.downgraded_reason)}</div>` : ""}
-                  ${bis.length ? `<div class="space-y-1"><div class="font-semibold xq-rose">⛔ 必改阻塞项（${bis.length} 项）</div>${bis.map(b => `<div class="p-2 rounded bg-[#1a0910] border border-rose-500/35"><div class="flex flex-wrap gap-1.5 items-center"><span class="pill pill-rose mono">${esc(b.id)} · ${esc(b.status || "OPEN")}</span>${b.location ? `<span class="mono xq-muted">${esc(b.location)}</span>` : ""}</div><div class="mt-0.5">${esc(b.description || "")}</div>${b.fix_criteria ? `<div class="xq-muted mt-0.5">验收：${esc(b.fix_criteria)}</div>` : ""}</div>`).join("")}</div>` : ""}
+                  ${bis.length ? `<div class="space-y-1"><div class="font-semibold xq-rose">⛔ 阻塞项追踪（${bis.length} 项）</div>${bis.map(b => { const isFix = asStr(b.status).toUpperCase() === "FIXED"; return `<div class="p-2 rounded ${isFix ? "bg-[#062019] border border-emerald-500/35" : "bg-[#1a0910] border border-rose-500/35"}"><div class="flex flex-wrap gap-1.5 items-center"><span class="pill ${isFix ? "pill-emerald" : "pill-rose"} mono">${esc(b.id)} · ${esc(b.status || "OPEN")}</span>${b.location ? `<span class="mono xq-muted">${esc(b.location)}</span>` : ""}</div><div class="mt-0.5">${esc(b.description || "")}</div>${b.fix_criteria ? `<div class="xq-muted mt-0.5">验收：${esc(b.fix_criteria)}</div>` : ""}</div>`; }).join("")}</div>` : ""}
                   ${mns.length ? `<div class="xq-sub p-2 space-y-0.5"><div class="font-semibold xq-blue">💡 非阻塞建议（${mns.length} 条，不影响放行）</div>${mns.map(m => `<div><span class="mono xq-cyan">[${esc(m.id)}]</span> ${m.location ? `<span class="mono xq-muted">${esc(m.location)}</span> ` : ""}${esc(m.note || "")}</div>`).join("")}</div>` : ""}
                   <div class="io-in-box p-2.5 space-y-1">
                     <div class="font-semibold xq-cyan">📥 提问（发起方：${esc(c.requested_by || "唯一科研主管")}${fcnt ? ` · 指纹绑定 ${fcnt} 文件` : ""}）</div>
@@ -126,7 +128,7 @@
           const vTxtCls = bad ? "xq-rose" : inProg ? "xq-cyan" : v === "SUPREME_OVERRIDE" ? "xq-amber" : isPassLike ? "xq-emerald" : "xq-muted";
           const snapTools = (Array.isArray(rec.tool_calls_snapshot) ? rec.tool_calls_snapshot : (i === 0 ? tools : [])).filter(t => t && typeof t === "object");
           const recArts = asArr(rec.output?.artifacts);
-          return `
+      return `
             <div class="io-card p-3 space-y-2.5">
               <div class="flex flex-wrap justify-between gap-2 border-b border-teal-500/15 pb-1.5">
                 <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-cyan">#${ios.length - i}</span><span class="font-semibold">${esc(rec.title)}</span><span class="pill ${vCls} mono">${inProg ? "● 执行中" : esc(v)}</span></div>
@@ -190,7 +192,7 @@
                   const remTok = Math.max(0, limTok - usedTok);
                   const thPct = safeNum(ag.handoff_threshold_pct, 70);
                   const thTok = Math.round((limTok * thPct) / 100);
-                  return `<div class="flex flex-wrap justify-between gap-1"><span class="xq-muted">真实 Transcript 上下文水位（${thPct}% 强制换代线 ${thTok.toLocaleString()}${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">当前 ${usedTok.toLocaleString()} / 总长 ${limTok.toLocaleString()} tok（${p.toFixed(1)}% · 剩余 ${remTok.toLocaleString()}）</span></div>`;
+      return `<div class="flex flex-wrap justify-between gap-1"><span class="xq-muted">真实 Transcript 上下文水位（${thPct}% 强制换代线 ${thTok.toLocaleString()}${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">当前 ${usedTok.toLocaleString()} / 总长 ${limTok.toLocaleString()} tok（${p.toFixed(1)}% · 剩余 ${remTok.toLocaleString()}）</span></div>`;
                 })()}
                 <div class="ctx-track"><div class="ctx-fill" style="width:${Math.max(0, Math.min(100, p))}%;background:${fill};"></div><div class="ctx-mark70"></div></div>
               </div>

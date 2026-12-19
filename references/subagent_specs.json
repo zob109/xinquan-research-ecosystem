@@ -1,6 +1,6 @@
 {
   "architecture": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
-  "version": "v12.20_blue_codex_tiered_sha256_arbitration",
+  "version": "v12.21_blue_codex_audited_hardened",
   "notes": "v12.20 五阶段严格专职隔离 + 蓝色常驻免生命周期换代外援分级硬闸门版：15 个内部角色 + 蓝色常驻只读外援 `external_expert.py`（`gpt-6.3-astra` / `max`：阶段1按需、2/3/4/5必过、阶段4逐exp_id隔离、SHA-256防偷改STALE、JSON三档裁定与防橡皮图章、同关口自动续聊增量核销、双审冲突/3轮熔断用户仲裁、讨论与送审彻底解耦）。内部角色调用 invoke_subagent 时 Model 固定传 'inherit'。",
   "stage_role_isolation_matrix": {
     "ALL_STAGES_GOVERNANCE": ["xq_chief_session", "xq_handoff_auditor", "xq_archivist_scribe"],

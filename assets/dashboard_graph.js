@@ -158,6 +158,7 @@
       let conflictDetected = false;
       let perExp = {};
       let reviewRound = 0;
+      let arbExpId = "";
 
       if (snap) {
         status = asStr(snap.status || (optionalStages.has(currStage) ? "OPTIONAL" : "PENDING")).toUpperCase();
@@ -170,36 +171,55 @@
         perExp = (snap.per_experiment && typeof snap.per_experiment === "object") ? snap.per_experiment : {};
         reviewRound = safeNum(snap.review_round, 0);
         if (snap.latest_consult_id) latest = all.find(c => c.consult_id === snap.latest_consult_id) || null;
+        arbExpId = Object.keys(perExp).find(k => perExp[k] && perExp[k].arbitration_needed) || asStr(snap.experiment_id || "");
       } else {
+        const evalOne = (eid) => {
+          const sRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter && asStr(c.experiment_id).trim() === eid);
+          const gRecs = sRecs.filter(isGateRec);
+          const lt = gRecs.length ? gRecs[0] : null;
+          if (!lt) return { status: optionalStages.has(currStage) ? "OPTIONAL" : "PENDING", approved: optionalStages.has(currStage), latest: null, openBlockers: [], reviewRound: 0, arbitrationNeeded: false, conflictDetected: false };
+          const cv = mapCanonical(lt.verdict);
+          const lst = asStr(lt.status).trim().toUpperCase();
+          const obs = asArr(lt.blocking_issues).filter(b => b && typeof b === "object" && asStr(b.status || "OPEN").toUpperCase() !== "FIXED");
+          const rr = safeNum(lt.review_round, gRecs.length);
+          const arb = Boolean(lt.arbitration_needed);
+          const conf = Boolean(lt.conflict_detected);
+          if (["APPROVE", "ARBITRATION_APPROVED"].includes(cv) && lst === "COMPLETED") return { status: "APPROVED", approved: true, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
+          if (arb) return { status: "ARBITRATION", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: true, conflictDetected: conf };
+          if (cv === "REJECT_FATAL") return { status: "BLOCKED", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
+          if (cv === "REVISE") return { status: "NEEDS_REVISION", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
+          return { status: "ERROR", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
+        };
         const stageRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter);
-        const gateRecs = stageRecs.filter(isGateRec);
         stageCount = stageRecs.length;
-        latest = gateRecs.length ? gateRecs[0] : null;
-        if (!latest) {
-          status = optionalStages.has(currStage) ? "OPTIONAL" : "PENDING";
-          approved = optionalStages.has(currStage);
+        const KILLED_SET = new Set(["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"]);
+        const activeExps = currStage === "EXP_EXECUTION"
+          ? asArr(STATE.experiments).filter(e => e && typeof e === "object" && safeNum(e.iteration, 1) === currIter && !KILLED_SET.has(e.status) && asStr(e.exp_id).trim())
+          : [];
+        if (activeExps.length) {
+          const prio = ["ARBITRATION", "BLOCKED", "STALE", "NEEDS_REVISION", "ERROR", "PENDING", "APPROVED"];
+          activeExps.forEach(e => {
+            const eid = asStr(e.exp_id).trim();
+            const r = evalOne(eid);
+            perExp[eid] = { status: r.status, approved: r.approved, open_blocker_count: r.openBlockers.length, arbitration_needed: r.arbitrationNeeded };
+          });
+          const worst = prio.find(st => activeExps.some(e => perExp[asStr(e.exp_id).trim()].status === st)) || "APPROVED";
+          const wEid = asStr(activeExps.find(e => perExp[asStr(e.exp_id).trim()].status === worst).exp_id).trim();
+          const wr = evalOne(wEid);
+          status = worst; approved = activeExps.every(e => perExp[asStr(e.exp_id).trim()].approved);
+          latest = wr.latest; openBlockers = wr.openBlockers; reviewRound = wr.reviewRound;
+          arbitrationNeeded = activeExps.some(e => perExp[asStr(e.exp_id).trim()].arbitration_needed);
+          conflictDetected = wr.conflictDetected;
+          arbExpId = Object.keys(perExp).find(k => perExp[k].arbitration_needed) || wEid;
         } else {
-          const cv = mapCanonical(latest.verdict);
-          const lst = asStr(latest.status).trim().toUpperCase();
-          openBlockers = asArr(latest.blocking_issues).filter(b => b && typeof b === "object" && asStr(b.status || "OPEN").toUpperCase() !== "FIXED");
-          reviewRound = safeNum(latest.review_round, gateRecs.length);
-          arbitrationNeeded = Boolean(latest.arbitration_needed);
-          conflictDetected = Boolean(latest.conflict_detected);
-          if (["APPROVE", "ARBITRATION_APPROVED"].includes(cv) && lst === "COMPLETED") {
-            status = "APPROVED"; approved = true;
-          } else if (arbitrationNeeded) {
-            status = "ARBITRATION"; approved = false;
-          } else if (cv === "REJECT_FATAL") {
-            status = "BLOCKED"; approved = false;
-          } else if (cv === "REVISE") {
-            status = "NEEDS_REVISION"; approved = false;
-          } else {
-            status = "ERROR"; approved = false;
-          }
+          const r = evalOne("");
+          status = r.status; approved = r.approved; latest = r.latest;
+          openBlockers = r.openBlockers; reviewRound = r.reviewRound;
+          arbitrationNeeded = r.arbitrationNeeded; conflictDetected = r.conflictDetected;
         }
       }
 
-      const common = { status, approved, latest, totalCount: all.length, stageCount, stage: currStage, iteration: currIter, openBlockers, openBlockerCount: openBlockers.length, staleFiles, arbitrationNeeded, conflictDetected, perExperiment: perExp, reviewRound, mandatory: !optionalStages.has(currStage) };
+      const common = { status, approved, latest, totalCount: all.length, stageCount, stage: currStage, iteration: currIter, openBlockers, openBlockerCount: openBlockers.length, staleFiles, arbitrationNeeded, arbExpId, conflictDetected, perExperiment: perExp, reviewRound, mandatory: !optionalStages.has(currStage), internalAuditStatus: snap ? asStr(snap.internal_audit_status || "") : "" };
       if (status === "APPROVED") return { ...common, badgeText: "✓认可", badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: "常驻免换代 · 已认可", edgeLabel: "已认可放行", edgeKind: "external" };
       if (status === "STALE") return { ...common, badgeText: "↻过期", badgeStroke: "#fbbf24", badgeColor: "#fde68a", pillCls: "pill-amber", subLine: "常驻免换代 · 已过期", edgeLabel: "已改须重审", edgeKind: "external_pending" };
       if (status === "ARBITRATION") return { ...common, badgeText: "⚖仲裁", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 待仲裁", edgeLabel: "待用户仲裁", edgeKind: "external_blocked" };
@@ -560,7 +580,7 @@
         const cardStroke = isDimmedKilled ? "rgba(148,163,184,0.3)" : isExt ? "rgba(59,130,246,0.62)" : (isChief || isRun) ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)";
         const badgeHtml = isAgentCtx
           ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>`
-          : (isExt ? `<rect x="${n.r - 19}" y="${-n.r - 8}" width="54" height="17" rx="8.5" fill="#040a0f" stroke="${extMeta.badgeStroke}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${extMeta.badgeColor}" font-size="11" font-weight="700">${esc(extMeta.badgeText)}</text>` : "");
+          : (isExt ? `<rect x="${n.r - 20}" y="${-n.r - 8}" width="56" height="17" rx="8.5" fill="#040a0f" stroke="${extMeta.badgeStroke}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${extMeta.badgeColor}" font-size="11" font-weight="700">${esc(extMeta.badgeText)}</text>` : "");
         const line3Color = isExt ? (extMeta.approved && extMeta.status === "APPROVED" ? "#6ee7b7" : ["BLOCKED", "ERROR", "ARBITRATION"].includes(extMeta.status) ? "#fda4af" : ["NEEDS_REVISION", "STALE"].includes(extMeta.status) ? "#fde68a" : "#60a5fa") : ringCol;
         return `
           <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})" ${isDimmedKilled ? 'opacity="0.62"' : ""}>

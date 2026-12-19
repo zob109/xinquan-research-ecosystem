@@ -216,7 +216,7 @@
               </div>
               <div class="xq-muted">发起方：${esc(c.requested_by || "唯一科研主管")}${fcnt ? ` · 指纹绑定 ${fcnt} 份文件` : ""}${bis.length ? ` · 必改 ${bis.length} 项` : ""}${mns.length ? ` · 建议 ${mns.length} 条` : ""}${c.session_id ? ` · session=${esc(tailId(c.session_id, 12))}` : ""}</div>
               ${c.downgraded_reason ? `<div class="xq-amber">⚠ 安全降级：${esc(c.downgraded_reason)}</div>` : ""}
-              ${bis.length ? `<div class="space-y-1">${bis.map(b => `<div class="p-1.5 rounded bg-[#1a0910] border border-rose-500/30"><span class="pill pill-rose mono">${esc(b.id)}·${esc(b.status || "OPEN")}</span> <span class="mono xq-muted">${esc(b.location || "")}</span> ${esc(b.description || "")}</div>`).join("")}</div>` : ""}
+              ${bis.length ? `<div class="space-y-1">${bis.map(b => { const isFix = asStr(b.status).toUpperCase() === "FIXED"; return `<div class="p-1.5 rounded ${isFix ? "bg-[#062019] border border-emerald-500/35" : "bg-[#1a0910] border border-rose-500/30"}"><span class="pill ${isFix ? "pill-emerald" : "pill-rose"} mono">${esc(b.id)}·${esc(b.status || "OPEN")}</span> <span class="mono xq-muted">${esc(b.location || "")}</span> ${esc(b.description || "")}</div>`; }).join("")}</div>` : ""}
               ${mns.length ? `<div class="xq-muted">建议（不阻断）：${mns.map(m => `[${esc(m.id)}] ${esc(m.note || "")}`).join("；")}</div>` : ""}
               <div class="p-2 rounded bg-[#050b11] border border-blue-500/25 whitespace-pre-wrap">${esc(c.response_body || c.error || c.summary || "")}</div>
               ${c.report_md_path ? `<div class="mono xq-muted">落盘报告：${esc(c.report_md_path)}</div>` : ""}
