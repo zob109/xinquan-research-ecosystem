@@ -67,8 +67,8 @@ PROVENANCE_PATTERN = re.compile(
 # 量化口径模式（样本量/seed/显存/步数/百分比/token/吞吐，严加词边界防 "case"/"research"/"time"/"stdlib"/"0x100" 与裸 "%" 误匹配放行！）
 PROTOCOL_QUANT_PATTERN = re.compile(
     r"(?:\b(?:seed=\d+|avg@\d+|n=\d+|N=\d+|64K|16K|GiB|eps=|lr=|FKL|RKL|TIM|std|SE|tokens?|tok/s|bpw)\b"
-    r"|\d+\s*(?:题|步|轮|篇)"
-    r"|\d+(?:\.\d+)?\s*%"
+    r"|(?<!\d)\d+\s*(?:题|步|轮|篇)"
+    r"|(?<!\d)\d+(?:\.\d+)?\s*%"
     r"|(?<![0-9A-Za-z_])(?:[1-9]\d*(?:\.\d+)?|0\.\d+)(?:×|x(?![A-Za-z0-9_])))",
     re.IGNORECASE,
 )
@@ -141,7 +141,7 @@ def audit_handoff_package(
     """执行极严 10 闸交接审计，返回结构化评分与打回/放行结论。"""
     if isinstance(review_round, bool) or not isinstance(review_round, int) or review_round < 1:
         raise ValueError(f"INVALID_REVIEW_ROUND: review_round 必须为 >= 1 的整数（当前 {review_round!r}）！")
-    if auditor.agent_id == outgoing.agent_id:
+    if str(auditor.agent_id or "").strip() == str(outgoing.agent_id or "").strip():
         raise ValueError(
             f"ZERO_SELF_AUDIT_VIOLATION: Agent {outgoing.agent_id} cannot audit its own handoff!"
         )

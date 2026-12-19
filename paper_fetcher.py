@@ -62,7 +62,7 @@ VALID_ACCEPTANCE_STATUSES = {
 }
 
 _UNDER_REVIEW_RE = re.compile(
-    r"\b(?:under\s+review|submitted\s+(?:to|for)|resubmitted\s+to|in\s+submission|under\s+submission|in\s+preparation\s+for|currently\s+under\s+review|accepted\s+for\s+review|accepted\s+with\s+(?:major|minor)\s+revisions?|conditionally\s+accepted|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
+    r"\b(?:under\s+review|submitted\s+(?:to|for)|resubmitted\s+to|in\s+submission|under\s+submission|in\s+preparation\s+for|currently\s+under\s+review|accepted\s+for\s+review|accepted\s+with\s+(?:major|minor)\s+revisions?|accepted\s+in\s+principle|conditionally\s+accepted|reviewing|(?:neurips|nips|icml|iclr|aistats|uai|colt|alt|acl|emnlp|naacl|colm|cvpr|iccv|eccv|aaai|ijcai|mlsys|osdi|sosp|eurosys|nsdi|asplos|isca|micro|hpca|sc|kdd|www|sigir|sigmod|vldb|sigcomm|tmlr|jmlr|pmlr)\s*(?:['’]?(?:20\d{2}|\d{2}))?\s+submission)\b",
     re.IGNORECASE,
 )
 _NEGATED_ACCEPT_RE = re.compile(

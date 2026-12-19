@@ -579,7 +579,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.14_strict_stage_isolated_deep_verified",
+        "version": "v12.15_strict_stage_isolated_redos_ws_hardened",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -1231,7 +1231,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.14_strict_stage_isolated_deep_verified"
+    state["version"] = "v12.15_strict_stage_isolated_redos_ws_hardened"
     if archived_ids:
         append_log(
             state,
@@ -1322,7 +1322,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.14_strict_stage_isolated_deep_verified"
+    state["version"] = "v12.15_strict_stage_isolated_redos_ws_hardened"
 
     append_log(
         state,
@@ -1427,7 +1427,7 @@ def register_paper(
     except (TypeError, ValueError):
         raw_sz = 0
     fp = FetchedPaper(
-        paper_id=str(p_dict.get("paper_id") or mk_id("PAPER")),
+        paper_id=str(p_dict.get("paper_id") or "").strip() or mk_id("PAPER"),
         arxiv_id=re.sub(r"v\d+$", "", normalize_arxiv_id(str(p_dict.get("arxiv_id") or "")), flags=re.IGNORECASE),
         title=str(p_dict.get("title") or ""),
         authors=_as_str_list(p_dict.get("authors")),
@@ -1623,8 +1623,10 @@ def register_audit(
     if target_agent_id:
         if target_agent_id == auditor_agent_id:
             raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一智能体自审！")
-        tgt_ag = next((a for a in state.get("agents", []) if a["agent_id"] == target_agent_id), None)
-        if tgt_ag and aud_ag.get("conversation_id") and tgt_ag.get("conversation_id") == aud_ag.get("conversation_id"):
+        tgt_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == target_agent_id), None)
+        aud_cid = str(aud_ag.get("conversation_id") or "").strip()
+        tgt_cid = str(tgt_ag.get("conversation_id") or "").strip() if tgt_ag else ""
+        if tgt_ag and aud_cid and tgt_cid == aud_cid:
             raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一会话自审！")
     curr_stage = state.get("research_stage", "IDLE")
     required_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
@@ -1662,7 +1664,8 @@ def register_audit(
         if not isinstance(findings, list) or not all(isinstance(f, dict) for f in findings):
             raise ValueError("INVALID_AUDIT_FINDINGS: findings 必须为字典对象列表！")
 
-    track = audit_track or audit_type or aud_ag["role_id"]
+    clean_audit_type = str(audit_type or "").strip()
+    track = str(audit_track or "").strip() or clean_audit_type or aud_ag["role_id"]
     if supersedes_audit_id:
         if verdict != "PASS":
             raise ValueError(f"INVALID_SUPERSEDE_VERDICT: 仅 PASS 终审单可覆写闭环旧否决单（当前 {verdict!r}）！")
@@ -1691,7 +1694,7 @@ def register_audit(
         "target_agent_id": target_agent_id,
         "target_label": target_label or target_agent_id or target_subject,
         "target_subject": target_subject,
-        "audit_type": audit_type,
+        "audit_type": clean_audit_type,
         "verdict": verdict,
         "summary": summary,
         "findings": list(findings or []),
@@ -1925,15 +1928,15 @@ def conclude_research(
             and a.get("verdict") == "PASS"
             and _infer_auditor_role_id(a) == "result_verifier"
         ]
-        pass_types = {str(a.get("audit_type") or "").upper() for _, a in s5_iter_audits}
+        pass_types = {str(a.get("audit_type") or "").strip().upper() for _, a in s5_iter_audits}
         missing_gates = [g for g in ("RESULT_VERIFICATION", "FINAL_MANUSCRIPT_AUDIT") if g not in pass_types]
         if missing_gates:
             raise RuntimeError(
                 f"STAGE5_DUAL_GATE_INCOMPLETE: 阶段 5 结题必须同时取得统计与结果验真员 (xq_result_verifier) 的前后双闸 PASS，当前缺少 {missing_gates}！"
             )
         # state["audits"] 按最新在前 (index 0) 存储：终稿二审 FINAL_MANUSCRIPT_AUDIT PASS 必须不早于最新 RESULT_VERIFICATION PASS！
-        latest_g1_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").upper() == "RESULT_VERIFICATION")
-        latest_g2_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").upper() == "FINAL_MANUSCRIPT_AUDIT")
+        latest_g1_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").strip().upper() == "RESULT_VERIFICATION")
+        latest_g2_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").strip().upper() == "FINAL_MANUSCRIPT_AUDIT")
         if latest_g2_idx > latest_g1_idx:
             raise RuntimeError(
                 "STAGE5_STALE_MANUSCRIPT_AUDIT: 检测到最新的第一闸 RESULT_VERIFICATION PASS 晚于第二闸 FINAL_MANUSCRIPT_AUDIT PASS，原始验真数据更新后必须重新完成终稿一致性二审方可结题！"
@@ -2531,11 +2534,12 @@ def record_dispatch_started(
             and int(a.get("iteration") or 1) == curr_iter
             and a.get("verdict") == "PASS"
             and _infer_auditor_role_id(a) == "result_verifier"
-            and str(a.get("audit_type") or "").upper() == "RESULT_VERIFICATION"
+            and str(a.get("audit_type") or "").strip().upper() == "RESULT_VERIFICATION"
             for a in state.get("audits", [])
+            if isinstance(a, dict)
         )
         gate1_revoked = any(
-            str(v.get("audit_type") or "").upper() == "RESULT_VERIFICATION"
+            str(v.get("audit_type") or "").strip().upper() == "RESULT_VERIFICATION"
             for v in get_unresolved_stage_vetoes(state, "VERIFY_CONCLUDE", iteration=curr_iter)
         )
         if not has_gate1_pass or gate1_revoked:
@@ -2558,7 +2562,7 @@ def record_dispatch_started(
         )
 
     refs_list = _as_str_list(context_refs)
-    killed = state.get("killed_ideas", [])
+    killed = [x for x in state.get("killed_ideas", []) if isinstance(x, dict)]
     if (
         require_postmortem_ack
         and not is_handoff_draft_task
@@ -2887,9 +2891,9 @@ def audit_runtime_handoff(
         raise ValueError("OUTGOING_OR_AUDITOR_AGENT_NOT_FOUND")
     if aud_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or aud_ag.get("live_state") in ("killed", "archived"):
         raise RuntimeError(f"AGENT_INACTIVE_OR_KILLED: 交接审核员 {auditor_agent_id} 已停止/归档，严禁执行 10 闸审核！")
-    if out_ag["agent_id"] == aud_ag["agent_id"] or (
-        out_ag.get("conversation_id") and out_ag.get("conversation_id") == aud_ag.get("conversation_id")
-    ):
+    out_cid_s = str(out_ag.get("conversation_id") or "").strip()
+    aud_cid_s = str(aud_ag.get("conversation_id") or "").strip()
+    if out_ag["agent_id"] == aud_ag["agent_id"] or (out_cid_s and out_cid_s == aud_cid_s):
         raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一会话自审交接文档！")
 
     # 强制审稿人角色校验（破除 handoff_auditor 自身换代死锁：仅此时允许另一位 handoff_auditor 或 chief_director 代审）
@@ -3186,7 +3190,7 @@ def complete_agent_rotation(
         generation=next_gen,
         scope_tag=out_ag.get("scope_tag", ""),
         experiment_id=out_ag.get("experiment_id", ""),
-        conversation_id=incoming_conversation_id,
+        conversation_id=inc_cid_clean,
         live_state="idle",
         model=out_ag.get("model", state.get("default_model", "Gemini 4 Neon")),
         context_limit_tokens=out_ctx_limit,
@@ -3213,10 +3217,10 @@ def complete_agent_rotation(
         actor_context_pct=out_ag.get("context_pct", 70.0),
         detail=(
             f"交接单 {handoff_id} 经 10 闸严审放行，{display_name(out_ag)} 已封存入沉淀库（{vault_file.name}），"
-            f"由全新会话 {display_name(inc_ag)} ({incoming_conversation_id[:12]}…) 无缝接棒；同级在岗节点存活 {len(siblings_alive)} 位（零误杀）。"
+            f"由全新会话 {display_name(inc_ag)} ({inc_cid_clean[:12]}…) 无缝接棒；同级在岗节点存活 {len(siblings_alive)} 位（零误杀）。"
         ),
         verdict="ARCHIVED",
-        evidence_refs=[handoff_id, str(vault_file), old_cid, incoming_conversation_id],
+        evidence_refs=[handoff_id, str(vault_file), old_cid, inc_cid_clean],
     )
     save_state(state)
     return old_cid

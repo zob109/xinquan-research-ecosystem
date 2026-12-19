@@ -2343,6 +2343,89 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.record_dispatch_started(st_n, agent_id="RE2", title="t", input_from="c", input_prompt="p POSTMORTEM")
             lr.record_agent_io(st_n, agent_id="RE2", title="t", input_from="c", input_prompt="p", output_to="c", output_verdict="DELIVERED", output_summary="s", output_deliverable="d")
 
+    def test_v12_15_redos_whitespace_self_audit_principle_and_stage5_type(self) -> None:
+        """Regression suite for v12.15 ReDoS elimination, whitespace self-audit guards, accepted-in-principle, blank paper_id, None killed_ideas, Stage 5 trimmed audit_type, and trimmed rotation cid."""
+        import time
+        import handoff_auditor as ha
+        from models import AgentInstance, AgentStatus, HandoffPackage, LifeSummary, LifeTrajectoryEvent
+
+        # 1. ReDoS guard on PROTOCOL_QUANT_PATTERN (<0.05s on 5000 digits)
+        t0 = time.perf_counter()
+        self.assertIsNone(ha.PROTOCOL_QUANT_PATTERN.search("1" * 5000 + "abc"))
+        self.assertLess(time.perf_counter() - t0, 0.05)
+
+        # 2. paper_fetcher: "Accepted in principle" must NOT be ACCEPTED
+        self.assertEqual(
+            pf.infer_acceptance_from_arxiv(comment="Accepted in principle at NeurIPS 2025")["acceptance_status"],
+            "UNDER_REVIEW",
+        )
+
+        # 3. handoff_auditor whitespace-padded self-audit blocked
+        gp = _good_handoff_pkg()
+        pkg_min = HandoffPackage(
+            1, gp["verified_facts"], gp["disputed_or_unverified"], gp["open_hypotheses"],
+            gp["known_pitfalls_and_failures"], gp["exact_resume_breakpoint"], gp["redline_checklist"],
+            gp["inter_agent_commitments"], [],
+            [LifeTrajectoryEvent("2026-01-01", "P1", "s1", "detailed event 1", 10.0),
+             LifeTrajectoryEvent("2026-01-02", "P2", "s2", "detailed event 2", 30.0),
+             LifeTrajectoryEvent("2026-01-03", "P3", "s3", "detailed event 3", 70.0)],
+            LifeSummary(["c1"], ["d1"], ["m1"], ["a1", "a2"], 70.0, 1, 1),
+        )
+        with self.assertRaises(ValueError):
+            ha.audit_handoff_package(
+                pkg_min,
+                AgentInstance(" A1 ", "chief_director", "主", 1, AgentStatus.HANDOFF_AUDITING, 90000),
+                AgentInstance("A1", "handoff_auditor", "审", 1, AgentStatus.ACTIVE, 1000),
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+
+            # 4. register_paper blank paper_id generates a valid non-blank PAPER-* id
+            pdf = tmp / "p.pdf"
+            pb = b"%PDF-1.7\nbody\n"
+            pdf.write_bytes(pb)
+            st = lr.create_empty_state(router_conversation_id="r1", artifact_dir=td)
+            rec = lr.register_paper(st, {"paper_id": "   ", "arxiv_id": "2501.00001", "title": "T", "local_path": str(pdf), "sha256": hashlib.sha256(pb).hexdigest(), "size_bytes": len(pb), "acceptance_status": "ACCEPTED", "accepted_venue": "ICML 2025"})
+            self.assertTrue(rec["paper_id"].startswith("PAPER-"))
+
+            # 5. record_dispatch_started survives killed_ideas=[None]
+            st2 = lr.create_empty_state(router_conversation_id="r2", artifact_dir=td)
+            st2["research_stage"] = "IDEA_DESIGN"
+            st2["killed_ideas"] = [None]  # type: ignore[list-item]
+            lr.upsert_agent(st2, agent_id="TA1", role_id="theory_architect", conversation_id="cid-ta1")
+            lr.record_dispatch_started(st2, agent_id="TA1", title="t", input_from="c", input_prompt="go")
+
+            # 6. Stage 5 whitespace-padded audit_type works cleanly for Gate 1 dispatch and Gate 2 conclude
+            st5 = lr.create_empty_state(router_conversation_id="r5", artifact_dir=td)
+            st5["research_stage"] = "VERIFY_CONCLUDE"
+            lr.upsert_agent(st5, agent_id="RV1", role_id="result_verifier", conversation_id="cid-rv1")
+            lr.upsert_agent(st5, agent_id="PW1", role_id="paper_writer", conversation_id="cid-pw1")
+            lr.register_audit(st5, audit_id="A-G1", auditor_agent_id="RV1", target_subject="logs", audit_type="RESULT_VERIFICATION ", verdict="PASS", summary="ok")
+            lr.record_dispatch_started(st5, agent_id="PW1", title="write", input_from="c", input_prompt="write paper")
+            lr.register_audit(st5, audit_id="A-G2", auditor_agent_id="RV1", target_subject="ms", audit_type=" FINAL_MANUSCRIPT_AUDIT ", verdict="PASS", summary="ok")
+            lr.conclude_research(st5, summary="done")
+
+            # 7. Whitespace-padded conversation_id self-audit blocked in register_audit & audit_runtime_handoff
+            st_ws = lr.create_empty_state(router_conversation_id="r-ws", artifact_dir=td)
+            st_ws["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_ws, agent_id="S1", role_id="survey_synthesizer", conversation_id="cid-same")
+            st_ws["agents"].append({"agent_id": "BI1", "role_id": "baseline_inspector", "role_name": "纠", "generation": 1, "status": "ACTIVE", "live_state": "idle", "conversation_id": " cid-same "})
+            with self.assertRaises(ValueError):
+                lr.register_audit(st_ws, audit_id="AUD-WS", auditor_agent_id="BI1", target_agent_id="S1", target_subject="s", audit_type="BASELINE_INSPECTION", verdict="PASS", summary="ok")
+            st_ws["agents"].append({"agent_id": "HO1", "role_id": "handoff_auditor", "role_name": "交", "generation": 1, "status": "ACTIVE", "live_state": "idle", "conversation_id": " cid-same "})
+            with self.assertRaises(ValueError):
+                lr.audit_runtime_handoff(st_ws, handoff_id="HO-WS", outgoing_agent_id="S1", incoming_label="S2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+
+            # 8. complete_agent_rotation stores stripped incoming_conversation_id
+            st_sp = lr.create_empty_state(router_conversation_id="r-sp", artifact_dir=td)
+            lr.upsert_agent(st_sp, agent_id="C1", role_id="chief_director", conversation_id="cid-c1")
+            lr.upsert_agent(st_sp, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            lr.audit_runtime_handoff(st_sp, handoff_id="HO-SP", outgoing_agent_id="C1", incoming_label="C2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            lr.complete_agent_rotation(st_sp, handoff_id="HO-SP", outgoing_agent_id="C1", incoming_agent_id="C2", incoming_conversation_id=" cid-c2 ", life_summary=gp["life_summary"])
+            self.assertEqual(next(a for a in st_sp["agents"] if a["agent_id"] == "C2")["conversation_id"], "cid-c2")
+
 
 if __name__ == "__main__":
     unittest.main()
