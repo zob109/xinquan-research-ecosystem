@@ -1,6 +1,6 @@
 {
   "architecture": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
-  "version": "v12.13_strict_stage_isolated_endtoend_hardened",
+  "version": "v12.14_strict_stage_isolated_deep_verified",
   "notes": "v12.6 五阶段严格专职隔离与全链路零绕过治理架构：共 15 个角色（3 个跨阶段治理角色 + 12 个严格单阶段专属角色）。运行时全链路代码硬锁：冻结全入口禁写/禁派活、唯一主管单例锁、跨阶段与死节点隔离、阶段专职审稿官 RBAC 防自签 PASS（禁子审稿员自签 SUPREME_OVERRIDE 与跨实验越权）、新旧时序与 (track, exp_id) 隔离防误消 VETO、阶段 4 逐存活实验组双审与全斩杀拦路、阶段 5 RESULT_VERIFICATION 第一闸锁与 conclude_research() 双闸结题、真实 conversation_id 隔离与防复用旧代假换代、防绕开工作交接审核员偷开 Gen-2/跨分支偷单/重放已消费交接单、波次退役必经学术档案与沉淀编纂员核验真实人生总结（retire_completed_agent）、论文验真入库 register_paper() 与 sync_to_workspace SHA-256 原子同步预检。调用 invoke_subagent 时 Model 固定传 'inherit'。",
   "stage_role_isolation_matrix": {
     "ALL_STAGES_GOVERNANCE": ["xq_chief_session", "xq_handoff_auditor", "xq_archivist_scribe"],

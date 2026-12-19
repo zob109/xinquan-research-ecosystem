@@ -157,7 +157,7 @@ def infer_acceptance_from_arxiv(
 
     # 若 comment 直接写会议+年份（如 "ICLR 2026" / "NeurIPS 2025 Oral"），且不含模板/格式/复现/基线/目标会议/投稿/拒稿/撤稿/在审词
     if c and not re.search(
-        r"\b(?:preprint|rejected|withdrawn|retracted|submitted|submission|submitting|resubmitted|review|draft|working\s+paper|declined|denied|erratum|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|awaiting|consideration|preparation|reproduc\w*|baseline|target|prepared\s+for|written\s+for|paper\s+for|follow[- ]?up|following|extended\s+from|based\s+on|comparison|rebuttal|survey\s+of|latex)\b",
+        r"\b(?:preprint|rejected|withdrawn|retracted|submitted|submission|submitting|resubmitted|review|reviewers?|draft|working\s+paper|declined|denied|errat(?:a|um)|corrigend(?:a|um)|addend(?:a|um)|not|never|format|formatted|template|style|guidelines|anonymous|blind|pending|awaiting|consideration|preparation|reproduc\w*|baseline|target|prepared\s+for|written\s+for|paper\s+for|follow[- ]?up|following|extended\s+from|extended\s+abstract|based\s+on|comparison|rebuttal|survey\s+of|latex|intended|manuscript|comment(?:s|ary)?\s+on|response\s+to|appendix|supplement(?:ary|al)|originally\s+posted|tutorial|keynote|talk\s+at|preliminary|inspired\s+by)\b",
         c,
         re.IGNORECASE,
     ):

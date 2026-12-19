@@ -2257,6 +2257,92 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                     lr.register_paper(st_p, bad_p)
                 self.assertIn("INVALID_PAPER_PAYLOAD", str(ctx_bp.exception))
 
+    def test_v12_14_comment_fp_self_archive_upsert_killed_and_none_resilience(self) -> None:
+        """Regression suite for v12.14 arXiv comment FP elimination, self-archive lock, upsert live_state lock, bad limit, and None-entry resilience."""
+        # 1. paper_fetcher: 13 real-world non-accepted comments blocked, 12 accepted comments preserved
+        for kw in (
+            dict(comment="This manuscript is intended for ICLR 2026"),
+            dict(comment="Comments on ICLR 2025 paper"),
+            dict(comment="Response to NeurIPS 2025 reviewers"),
+            dict(comment="Errata for ICML 2024"),
+            dict(comment="Corrigendum to NeurIPS 2024"),
+            dict(comment="Appendix for ICLR 2026"),
+            dict(comment="Supplementary material for CVPR 2025"),
+            dict(comment="Originally posted for NeurIPS 2025"),
+            dict(comment="Tutorial at ICML 2025"),
+            dict(comment="Keynote talk at NeurIPS 2025"),
+            dict(comment="Extended abstract, NeurIPS 2025"),
+            dict(comment="Preliminary report for ICML 2026"),
+            dict(comment="10 pages. Inspired by ICLR 2025."),
+        ):
+            self.assertNotEqual(pf.infer_acceptance_from_arxiv(**kw)["acceptance_status"], "ACCEPTED", str(kw))
+        for kw in (
+            dict(comment="Accepted at ICLR 2025 (Oral presentation)"),
+            dict(comment="Published as a conference paper at ICLR 2025"),
+            dict(comment="Accepted by AAAI 2026 (Oral)"),
+            dict(comment="Camera-ready version for NeurIPS 2025"),
+            dict(comment="To appear at CVPR 2026"),
+            dict(comment="v1: preprint; v2: accepted at ICML 2025"),
+            dict(comment="Code and benchmark released; paper accepted at ACL 2025"),
+            dict(comment="Forthcoming in JMLR 2025"),
+            dict(comment="In press at Nature 2025"),
+            dict(comment="Will appear in TMLR 2025"),
+            dict(comment="15 pages, 8 figures, ICML 2025"),
+            dict(comment="NeurIPS 2025 Spotlight"),
+        ):
+            self.assertEqual(pf.infer_acceptance_from_arxiv(**kw)["acceptance_status"], "ACCEPTED", str(kw))
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = pathlib.Path(td)
+            lr.set_base_dir(tmp)
+            gp = _good_handoff_pkg()
+
+            # 2. harvest_transcript rejects invalid/bool context_limit_tokens by falling back to 128000
+            tp = tmp / "t.jsonl"
+            tp.write_text('{"type":"PLANNER_RESPONSE","input_tokens":5000,"output_tokens":100}\n', encoding="utf-8")
+            for bad_lim in (0, -1, True):
+                hv = lr.harvest_transcript(str(tp), context_limit_tokens=bad_lim)  # type: ignore[arg-type]
+                self.assertEqual(hv["context_pct"], round(5100 / 128000 * 100.0, 1))
+
+            # 3. upsert_agent forbids setting live_state='killed'/'archived' directly; rotation forbids archivist self-archiving
+            st_sa = lr.create_empty_state(router_conversation_id="r-sa", artifact_dir=td)
+            lr.upsert_agent(st_sa, agent_id="AR1", role_id="archivist_scribe", conversation_id="cid-ar1")
+            lr.upsert_agent(st_sa, agent_id="HO1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            with self.assertRaises(ValueError) as ctx_ls:
+                lr.upsert_agent(st_sa, agent_id="AR1", role_id="archivist_scribe", live_state="killed")
+            self.assertIn("INVALID_LIVE_STATE", str(ctx_ls.exception))
+            lr.audit_runtime_handoff(st_sa, handoff_id="HO-AR1", outgoing_agent_id="AR1", incoming_label="AR2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
+            with self.assertRaises(ValueError) as ctx_sa:
+                lr.complete_agent_rotation(st_sa, handoff_id="HO-AR1", outgoing_agent_id="AR1", incoming_agent_id="AR2", incoming_conversation_id="cid-ar2", life_summary=gp["life_summary"], archivist_agent_id="AR1")
+            self.assertIn("ZERO_SELF_ARCHIVE_VIOLATION", str(ctx_sa.exception))
+
+            # 4. Systematic None-entry resilience across all core runtime helpers
+            st_n = lr.create_empty_state(router_conversation_id="r-n", artifact_dir=td)
+            st_n["research_stage"] = "EXP_EXECUTION"
+            st_n["logs"] = [None]  # type: ignore[list-item]
+            st_n["checkpoints"] = [None]  # type: ignore[list-item]
+            st_n["agents"] = [None]  # type: ignore[list-item]
+            st_n["papers"] = [None]  # type: ignore[list-item]
+            st_n["killed_ideas"] = [None]  # type: ignore[list-item]
+            st_n["audits"] = [None]  # type: ignore[list-item]
+            st_n["experiments"] = [None, {"exp_id": "EXP-1", "name": "E", "status": "DESIGNING", "iteration": 1}]  # type: ignore[list-item]
+            pdf = tmp / "p.pdf"
+            pb = b"%PDF-1.7\nbody\n"
+            pdf.write_bytes(pb)
+            lr.register_paper(st_n, {"paper_id": "   ", "arxiv_id": "2501.00001", "title": "T", "local_path": str(pdf), "sha256": hashlib.sha256(pb).hexdigest(), "size_bytes": len(pb), "acceptance_status": "ACCEPTED", "accepted_venue": "ICML 2025"})
+            lr.append_log(st_n, category="SYS", action="A", actor_label="a", target_label="t", detail="d")
+            lr.create_checkpoint(st_n, label="cp")
+            self.assertEqual(lr.get_active_postmortem_refs(st_n), [])
+            self.assertEqual(lr.get_active_postmortem_brief(st_n), [])
+            lr.upsert_agent(st_n, agent_id="CA1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="cid-ca1")
+            lr.kill_experiment(st_n, "EXP-1", reason="r", postmortem={"kill_id": "K1", "idea_id": "I1"})
+            st_n["experiments"].append({"exp_id": "EXP-2", "name": "E2", "status": "DESIGNING", "iteration": 1})
+            lr.upsert_agent(st_n, agent_id="CA2", role_id="code_auditor", experiment_id="EXP-2", conversation_id="cid-ca2")
+            lr.upsert_agent(st_n, agent_id="RE2", role_id="research_engineer", experiment_id="EXP-2", conversation_id="cid-re2")
+            lr.register_audit(st_n, audit_id="AUD-N1", auditor_agent_id="CA2", target_subject="c", audit_type="CODE_AUDIT", verdict="PASS", summary="ok")
+            lr.record_dispatch_started(st_n, agent_id="RE2", title="t", input_from="c", input_prompt="p POSTMORTEM")
+            lr.record_agent_io(st_n, agent_id="RE2", title="t", input_from="c", input_prompt="p", output_to="c", output_verdict="DELIVERED", output_summary="s", output_deliverable="d")
+
 
 if __name__ == "__main__":
     unittest.main()
