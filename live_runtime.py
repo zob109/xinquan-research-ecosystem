@@ -2584,7 +2584,7 @@ def rewind_stage(
         )
 
     # 先写入 stage_rewinds 再落盘 checkpoint，确保 CP-XXX.json 快照完整包含本次回退记录！
-    next_cp_seq = max((int(c.get("seq") or 0) for c in state.get("checkpoints", [])), default=0) + 1
+    next_cp_seq = max((_safe_nonneg_int(c.get("seq"), 0) for c in state.get("checkpoints", []) if isinstance(c, dict)), default=0) + 1
     next_cp_id = f"CP-{next_cp_seq:03d}"
     rewind_rec = {
         "rewind_id": rewind_id,

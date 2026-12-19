@@ -3007,6 +3007,17 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 lr.advance_stage(st, "EXP_EXECUTION")
             self.assertIn("STAGE_EXIT_DUAL_AUDIT_INCOMPLETE", str(ctx_blk.exception))
 
+            # 6. Pass-3 fixes: non-dict items in blocking_issues/issue_resolutions fail closed to REVISE; bad review_round safe; None checkpoint in rewind_stage safe
+            for bad_json in (
+                '{"verdict":"APPROVE","blocking_issues":[123, null]}',
+                '{"verdict":"APPROVE","issue_resolutions":[123]}',
+            ):
+                self.assertEqual(ee.parse_structured_review("PLAN_REVIEW", "GATE_REVIEW", bad_json)["verdict"], "REVISE")
+            p_bad_r, _ = ee.build_expert_prompt(kind="PLAN_REVIEW", title="t", question="q", review_round="bad")  # type: ignore[arg-type]
+            self.assertIn("第 1 轮", p_bad_r)
+            st["checkpoints"].append(None)  # type: ignore[arg-type]
+            lr.rewind_stage(st, "SURVEY", reason="pass-3 null cp safety", rewind_kind="SCOPE_RESET")
+
 
 if __name__ == "__main__":
     unittest.main()

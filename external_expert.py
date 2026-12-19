@@ -334,6 +334,15 @@ def _load_safe_attachment_excerpts(attached_files: list[str], base_dir: Optional
     return blocks, skipped
 
 
+def _safe_round(val: Any) -> int:
+    if isinstance(val, bool) or val is None:
+        return 1
+    try:
+        return max(1, int(val))
+    except (TypeError, ValueError):
+        return 1
+
+
 def build_expert_prompt(
     *,
     kind: str,
@@ -352,7 +361,7 @@ def build_expert_prompt(
         raise ValueError(f"INVALID_CONSULT_KIND: 非法会诊类型 {kind!r}，允许 {ALLOWED_CONSULT_KINDS}")
     eff_mode = resolve_consult_mode(clean_kind, mode)
     blocks, skipped = _load_safe_attachment_excerpts(list(attached_files or []), base_dir=workdir)
-    clean_round = 1 if isinstance(review_round, bool) else max(1, int(review_round or 1))
+    clean_round = _safe_round(review_round)
     header = (
         f"# 外援专家正式审稿闸门（第 {clean_round} 轮）：{clean_kind} — {title.strip()}"
         if eff_mode == "GATE_REVIEW"
@@ -553,10 +562,18 @@ def parse_structured_review(
         summary = str(parsed_obj.get("summary") or "").strip()
         raw_bi = parsed_obj.get("blocking_issues")
         raw_ir = parsed_obj.get("issue_resolutions")
-        if raw_bi is not None and not isinstance(raw_bi, list) and str(raw_bi).strip():
-            malformed_gate_field = True
-        if raw_ir is not None and not isinstance(raw_ir, list) and str(raw_ir).strip():
-            malformed_gate_field = True
+        if raw_bi is not None:
+            if not isinstance(raw_bi, list):
+                if str(raw_bi).strip():
+                    malformed_gate_field = True
+            elif any(not isinstance(item, (dict, str)) for item in raw_bi):
+                malformed_gate_field = True
+        if raw_ir is not None:
+            if not isinstance(raw_ir, list):
+                if str(raw_ir).strip():
+                    malformed_gate_field = True
+            elif any(not isinstance(item, dict) for item in raw_ir):
+                malformed_gate_field = True
         blocking_issues = _normalize_blocking_issues(raw_bi)
         minor_notes = _normalize_minor_notes(parsed_obj.get("minor_notes"))
         resolutions = _normalize_resolutions(raw_ir)
@@ -729,7 +746,7 @@ def run_codex_consultation(
 
     if isinstance(attached_files, (str, bytes)):
         raise ValueError("INVALID_ATTACHED_FILES: attached_files 必须为路径列表而非裸字符串！")
-    clean_round = 1 if isinstance(review_round, bool) else max(1, int(review_round or 1))
+    clean_round = _safe_round(review_round)
     clean_files = [str(f).strip() for f in (attached_files or []) if str(f or "").strip()]
     file_hashes = compute_file_hashes(clean_files, base_dir=wd)
     prompt, skipped_files = build_expert_prompt(
