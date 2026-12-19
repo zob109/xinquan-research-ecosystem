@@ -111,10 +111,14 @@ def infer_acceptance_from_arxiv(
     j = " ".join((journal_ref or "").split())
     d = " ".join((doi or "").split())
 
-    if j and not re.search(
-        r"\b(?:arxiv|preprint|withdrawn|retracted|rejected|declined|unpublished|draft|technical\s+report|tech\.?\s*report|working\s+paper|manuscript|not\s+(?:yet\s+|been\s+)?accepted|under\s+review|in\s+preparation|submitted|submission)\b",
-        j,
-        re.IGNORECASE,
+    if (
+        j
+        and not re.search(
+            r"\b(?:arxiv|preprint|withdrawn|retracted|rejected|declined|unpublished|draft|technical\s+report|tech\.?\s*report|working\s+paper|manuscript|not\s+(?:yet\s+|been\s+)?accepted|under\s+review|in\s+preparation|submitted|submission)\b",
+            j,
+            re.IGNORECASE,
+        )
+        and not (c and re.search(r"\b(?:withdrawn|retracted)\b", c, re.IGNORECASE))
     ):
         return {
             "acceptance_status": "ACCEPTED",
@@ -174,7 +178,8 @@ def infer_acceptance_from_arxiv(
             }
 
     d_low = d.lower()
-    if d and not any(pfx in d_low for pfx in _NON_VENUE_DOI_PREFIXES):
+    d_bare = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", d_low).strip()
+    if d_bare and not any(d_bare.startswith(pfx) for pfx in _NON_VENUE_DOI_PREFIXES):
         return {
             "acceptance_status": "ACCEPTED",
             "accepted_venue": f"已出版 (DOI:{d})",
@@ -222,9 +227,11 @@ def archive_verified_paper_local(
 
     file_id = clean_id.replace("/", "_")
     if raw_content is not None:
+        if not isinstance(raw_content, (bytes, bytearray)) or len(raw_content) == 0:
+            raise ValueError(f"EMPTY_RAW_CONTENT: 论文 {clean_id} 原始字节为空，拒绝标为 VERIFIED_LOCAL！")
         ext = "pdf" if raw_content.lstrip()[:5].startswith(b"%PDF-") else "txt"
         local_path = os.path.join(vault_dir, f"arxiv_{file_id}.{ext}")
-        payload = raw_content
+        payload = bytes(raw_content)
     else:
         local_path = os.path.join(vault_dir, f"arxiv_{file_id}_verified.json")
         payload = json.dumps(

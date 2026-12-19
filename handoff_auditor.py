@@ -56,7 +56,7 @@ VAGUE_TERMS_BLACKLIST: tuple[str, ...] = (
 
 # 精确溯源模式（支持中英文/Windows反斜杠路径、文件后缀、行号、checkpoint/log/audit/kill/rewind/exp/idea/sha256/arXiv，加严格边界防 EVAL1/WHO-1/OVERKILL-1 误放行）
 PROVENANCE_PATTERN = re.compile(
-    r"(?:[^\s\"'<>|*?]+\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt|csv)(?![A-Za-z0-9_])"
+    r"(?:[^\s\"'<>|*?.]\.(?:py|sh|md|json|jsonl|pt|gz|safetensors|log|db|pdf|txt|csv)(?![A-Za-z0-9_])"
     r"|(?<![A-Za-z0-9_])(?:#L\d+|L\d+|line\s*\d+|opt\d+|seed=\d+|avg@\d+)(?![A-Za-z0-9_])"
     r"|(?<![A-Za-z0-9_-])(?:AUD-[A-Z0-9-]+|LOG-\d+|HO-[A-Z0-9-]+|TASK-[A-Z0-9-]+|PAPER-[A-Z0-9-]+"
     r"|CP-\d+|KILL-[A-Z0-9-]+|REWIND-[A-Z0-9-]+|EXP-[A-Z0-9-]+|IDEA-\d+"
@@ -172,9 +172,10 @@ def audit_handoff_package(
     # 检查已验证事实/存疑/假设不得为空条目或混入未经证实措辞
     for idx, f in enumerate(verified_facts, 1):
         claim = str((f.get("claim") if isinstance(f, dict) else f) or "").strip()
+        claim_norm = "".join(_INVISIBLE_CHARS_RE.sub("", unicodedata.normalize("NFKC", claim)).lower().split())
         if not claim:
             g1_issues.append(f"已验证事实#{idx}正文(claim)为空")
-        elif any(w in claim for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
+        elif any(w in claim_norm for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
             g1_issues.append(f"已验证事实中混入推测/夸大措辞：{claim[:40]}")
     for idx, d in enumerate(disputed_items, 1):
         item_s = str((d.get("item") if isinstance(d, dict) else d) or "").strip()
@@ -362,7 +363,7 @@ def audit_handoff_package(
 
     # G9 (6分, 重要): 人生轨迹 Chronological Trace 完整性
     g9_issues: list[str] = []
-    traj = pkg.life_trajectory_snapshot if isinstance(pkg.life_trajectory_snapshot, list) else []
+    traj = _as_seq(pkg.life_trajectory_snapshot)
     if len(traj) < 3:
         g9_issues.append("人生轨迹事件少于 3 条，无法还原完整工作演化脉络")
     else:

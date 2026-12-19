@@ -88,11 +88,11 @@ _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
     r"(?:^|/)(?:"
     r"\.env(?:\..*)?|\.envrc|[^/]*\.env"
-    r"|auth\.json|credentials\.(?:json|ya?ml|toml|ini|conf)|application_default_credentials\.json|token\.json"
+    r"|auth\.(?:json|ya?ml|toml|ini|conf)|(?:[^/]*[-_])?credentials\.(?:json|ya?ml|toml|ini|conf)|application_default_credentials\.json|(?:[^/]*[-_])?token\.(?:json|ya?ml|toml|txt|env|ini|conf)"
     r"|[^/]*secrets?[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf)"
     r"|secrets?/.*"
-    r"|[^/]*(?:client[-_]secret|service[-_]account|api[-_]?keys?|private[-_]?key|(?:github|hf|access|auth|refresh)[-_]?tokens?)[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf|pem)"
-    r"|kubeconfig(?:\..*)?|\.kube/config|\.docker/config\.json|\.aws/credentials|\.ssh/config"
+    r"|[^/]*(?:client[-_]secret|service[-_]account|api[-_]?keys?|private[-_]?key|(?:github|hf|access|auth|refresh|oauth|bearer)[-_]?tokens?)[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf|pem)"
+    r"|kubeconfig(?:\..*)?|\.kube/config|\.docker/config\.json|\.aws/(?:credentials|config)|\.ssh/config|\.git-credentials"
     r"|\.?netrc|_netrc|\.pgpass|\.htpasswd|\.npmrc|\.pypirc"
     r"|terraform\.tfstate(?:\..*)?"
     r"|id_rsa|id_ed25519|id_ecdsa|id_dsa"
@@ -496,6 +496,7 @@ def parse_codex_jsonl(stdout: str) -> dict[str, Any]:
     last_agent_msg = ""
     usage: dict[str, int] = {}
     errors: list[str] = []
+    turn_failed = False
     for line in str(stdout or "").splitlines():
         s = line.strip()
         if not s:
@@ -522,6 +523,8 @@ def parse_codex_jsonl(stdout: str) -> dict[str, Any]:
                 if isinstance(v, int) and not isinstance(v, bool):
                     usage[k] = v
         elif etype in ("error", "turn.failed"):
+            if etype == "turn.failed":
+                turn_failed = True
             msg = ev.get("message") or (ev.get("error", {}).get("message") if isinstance(ev.get("error"), dict) else "")
             if msg:
                 errors.append(str(msg))
@@ -530,6 +533,7 @@ def parse_codex_jsonl(stdout: str) -> dict[str, Any]:
         "text": (final_text or last_agent_msg).strip(),
         "usage": usage,
         "errors": errors,
+        "turn_failed": turn_failed,
     }
 
 
@@ -933,12 +937,13 @@ def run_codex_consultation(
             usage = parsed["usage"]
             file_msg = last_msg_path.read_text(encoding="utf-8", errors="replace").strip() if last_msg_path.is_file() else ""
             response_text = file_msg or parsed["text"]
-            if proc.returncode != 0:
+            if proc.returncode != 0 or parsed.get("turn_failed"):
                 status = "FAILED"
                 verdict = "ERROR"
                 raw_verdict = "ERROR"
                 err_tail = "; ".join(parsed["errors"]) or (proc.stderr or "").strip()[:400]
-                error_msg = f"CODEX_EXIT_{proc.returncode}: {err_tail}"
+                prefix = f"CODEX_EXIT_{proc.returncode}" if proc.returncode != 0 else "CODEX_TURN_FAILED"
+                error_msg = f"{prefix}: {err_tail}"
                 summary = error_msg
             elif not response_text:
                 status = "FAILED"

@@ -2106,11 +2106,10 @@ def get_external_expert_gate_status(
 ) -> dict[str, Any]:
     """
     v13.0 全阶段 + 靶向 + PERF_OPT 算子锁 + SHA-256 防偷改 + 防死锁仲裁外援放行闸门状态：
-    1. 关口分级：`IDLE`/`SURVEY` 为可选（`OPTIONAL`，未送审不阻塞；但若显式正式送审被打回仍拦截）；
-       `IDEA_DESIGN` / `EXP_PLAN` / `EXP_EXECUTION` / `VERIFY_CONCLUDE` 为必过硬锁；
-    2. 靶向隔离：阶段 4 (`EXP_EXECUTION`) 逐个核验所有存活实验组（`experiment_id`），绝不“审 A 放 B”；
+    1. 关口分级：仅 `IDLE` 为可选（`OPTIONAL`）；阶段 1–7（含 `SURVEY` 与 `PERF_OPT`）全部必过；
+    2. 靶向隔离：阶段 4/5/6 (`CODE_IMPL` / `PERF_OPT` / `EXP_EXECUTION`) 逐个核验所有存活实验组（`experiment_id`），绝不“审 A 放 B”；
        已斩杀分支不死锁其余存活分支；
-    3. 防偷改：自动比对送审时记录的 `file_hashes` 与当前磁盘 SHA-256，任意文件改动或删除即判 `STALE` 失効待重审；
+    3. 防偷改：自动比对送审时记录的 `file_hashes` 与当前磁盘 SHA-256，任意文件改动或删除即判 `STALE` 失效待重审；
     4. 防死锁：同一关口连续打回 `>= 3` 轮，或与内部审查官结论冲突（致命打回即升、一般修改第 2 轮升）自动置 `ARBITRATION`；
     5. `DISCUSSION` 自由讨论模式永远不触碰闸门状态；外援常驻免生命周期换代。
     """
@@ -2250,10 +2249,10 @@ def advance_stage(
     supreme_override_reason: str = "",
 ) -> tuple[dict[str, Any], list[str]]:
     """
-    严格按序推进科研阶段（IDLE→SURVEY→IDEA_DESIGN→EXP_PLAN→EXP_EXECUTION→VERIFY_CONCLUDE）：
+    严格按序推进科研阶段（IDLE→SURVEY→IDEA_DESIGN→EXP_PLAN→CODE_IMPL→PERF_OPT→EXP_EXECUTION→VERIFY_CONCLUDE）：
     1. 全局冻结时严禁推进；禁止跳级跨阶段；
     2. 校验当前阶段出口严审闸门（同阶段未闭环 VETO_BLOCKER 必须先清零，须有本阶段独立审核 PASS，
-       且默认须同时取得常驻外援专家 Codex 的 ADVISORY_PASS 认可；未获认可须按意见整改重审，
+       且默认须同时取得常驻联网外援专家 Codex 的 APPROVE 认可；未获认可须按意见整改重审，
        仅当最高权限用户显式填写 supreme_override_reason 时方可特批放行并记入审计日志）；
     3. 自动将上一阶段已完结的专职子会话无损封存入沉淀库，并返回待守护层 manage_subagents(kill) 回收的旧会话列表
        （100% 保护唯一科研主管、全局治理角色与免生命周期换代的蓝色外援节点！），从代码层杜绝跨阶段角色混用；
@@ -2313,11 +2312,11 @@ def advance_stage(
                         f"STAGE4_NO_SURVIVING_EXPERIMENTS: 阶段 {curr_stage}（迭代 #{curr_iter}）全部 {len(iter_exps)} 个实验组均已斩杀，无存活实证分支，请调用 rewind_stage() 科学回退，严禁空手推进至 {next_stage}！"
                     )
                 for exp in active_exps:
-                    eid = exp.get("exp_id", "")
+                    eid = str(exp.get("exp_id") or "").strip()
                     exp_pass_roles = {
                         _infer_auditor_role_id(a)
                         for a in stage_passes
-                        if str(a.get("experiment_id") or "") == eid and _infer_auditor_role_id(a)
+                        if str(a.get("experiment_id") or "").strip() == eid and _infer_auditor_role_id(a)
                     }
                     missing_exp_roles = [r for r in expected_auditors if r not in exp_pass_roles]
                     if missing_exp_roles:
@@ -2393,18 +2392,36 @@ def advance_stage(
         for eid in active_lock_exps:
             tkey = _external_target_key("PERF_OPT", curr_iter, eid)
             th = (state.get("external_expert_threads") or {}).get(tkey)
-            if isinstance(th, dict) and isinstance(th.get("file_hashes"), dict) and th["file_hashes"]:
-                prev_g = next(
-                    (
-                        c for c in state.get("external_consults", [])
-                        if isinstance(c, dict) and c.get("consult_id") == th.get("last_consult_id")
-                    ),
-                    None,
-                )
+            lock_hashes = dict(th["file_hashes"]) if (isinstance(th, dict) and isinstance(th.get("file_hashes"), dict) and th["file_hashes"]) else {}
+            lock_cid = str(th.get("last_consult_id") or "") if isinstance(th, dict) else ""
+            prev_g = next(
+                (
+                    c for c in state.get("external_consults", [])
+                    if isinstance(c, dict)
+                    and (
+                        (lock_cid and c.get("consult_id") == lock_cid)
+                        or (
+                            not lock_hashes
+                            and _is_external_gate_record(c)
+                            and str(c.get("stage") or "").strip() == "PERF_OPT"
+                            and (max(1, _safe_nonneg_int(c.get("iteration"), 1) or 1)) == curr_iter
+                            and str(c.get("experiment_id") or "").strip() == eid
+                            and _canonical_external_verdict(str(c.get("verdict") or "")) in ("APPROVE", "ARBITRATION_APPROVED")
+                            and str(c.get("status") or "").strip().upper() == "COMPLETED"
+                            and isinstance(c.get("file_hashes"), dict) and c["file_hashes"]
+                        )
+                    )
+                ),
+                None,
+            )
+            if not lock_hashes and isinstance(prev_g, dict) and isinstance(prev_g.get("file_hashes"), dict):
+                lock_hashes = dict(prev_g["file_hashes"])
+                lock_cid = str(prev_g.get("consult_id") or lock_cid)
+            if lock_hashes:
                 state["perf_locked_hashes"][f"iter{curr_iter}#{eid}"] = {
-                    "consult_id": str(th.get("last_consult_id") or ""),
+                    "consult_id": lock_cid,
                     "workdir": str((prev_g or {}).get("workdir") or BASE_DIR),
-                    "file_hashes": dict(th["file_hashes"]),
+                    "file_hashes": lock_hashes,
                     "locked_at": now_ts(),
                 }
 
@@ -3701,6 +3718,12 @@ def complete_agent_rotation(
         raise PermissionError(
             f"HANDOFF_TARGET_MISMATCH: 交接单 {handoff_id} 归属 {ho.get('outgoing_agent_id')}/{ho.get('role_id')}，与待换代对象 {outgoing_agent_id}/{out_ag.get('role_id')} 不匹配！"
         )
+    ho_exp = str(ho.get("experiment_id") or "")
+    ho_scope = str(ho.get("scope_tag") or "")
+    if (ho_exp or ho_scope) and (ho_exp != str(out_ag.get("experiment_id") or "") or ho_scope != str(out_ag.get("scope_tag") or "")):
+        raise PermissionError(
+            f"HANDOFF_SCOPE_MISMATCH: 交接单 {handoff_id} 范围 ({ho_exp!r}, {ho_scope!r}) 与待换代对象 ({out_ag.get('experiment_id')!r}, {out_ag.get('scope_tag')!r}) 不匹配！"
+        )
 
     clean_ls = _validate_real_life_summary(life_summary)
     clean_ls["final_context_pct"] = _safe_float(clean_ls.get("final_context_pct"), 0.0) or _safe_float(out_ag.get("context_pct"), 70.0) or 70.0
@@ -3869,7 +3892,7 @@ def consult_external_expert(
     runner: Any = None,
 ) -> dict[str, Any]:
     """
-    调用本机 Codex CLI 蓝色常驻外援专家（v12.20：默认 gpt-6.3-astra / max，只读沙箱，免生命周期换代）：
+    调用本机 Codex CLI 蓝色常驻联网外援专家（v13.0：默认 gpt-6.3-astra / max，--search 只读沙箱，免生命周期换代）：
     1. 双模式彻底解耦：
        - `GATE_REVIEW`：自动打包阶段证据包、计算附件 SHA-256 指纹、绑定 `(stage, iter, experiment_id)`、
          同关口 Round>=2 自动 `resume` 续聊并投喂上轮未闭环 `blocking_issues[]` 与变化文件 diff；

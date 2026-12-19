@@ -3475,6 +3475,118 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 lr.upsert_agent(st_early, agent_id="PK-1", role_id="perf_kernel_engineer", conversation_id="cid-pk-1", experiment_id="EXP-1")
             self.assertIn("PERF_OPT", str(ctx_owner.exception))
 
+            # Pass-5: PROVENANCE_PATTERN must be linear-time (no quadratic ReDoS) and reject '..py'
+            import hashlib, time, handoff_auditor as ha, paper_fetcher as pf
+            t0 = time.perf_counter()
+            self.assertIsNone(ha.PROVENANCE_PATTERN.search("a.b" * 4000))
+            self.assertLess((time.perf_counter() - t0), 0.5)
+            self.assertIsNone(ha.PROVENANCE_PATTERN.search("..py"))
+            self.assertIsNotNone(ha.PROVENANCE_PATTERN.search("a.b.py"))
+
+            # Pass-5: G1 catches obfuscated speculative phrases (zero-width / spaces / uppercase)
+            from models import AgentInstance, AgentStatus, HandoffPackage, LifeTrajectoryEvent
+            out_ag = AgentInstance("A1", "chief_director", "Out", 1, AgentStatus.HANDOFF_AUDITING, 90000)
+            aud_ag = AgentInstance("H1", "handoff_auditor", "Aud", 1, AgentStatus.ACTIVE, 1000)
+            r_obf = ha.audit_handoff_package(
+                HandoffPackage(
+                    revision=1,
+                    verified_facts=[{"claim": "未\u200b验证 单 SEED 稳赢 90%", "evidence": "a.py", "protocol": "seed=42"}],
+                    disputed_or_unverified=[{"item": "risk", "evidence": "a.py"}],
+                    open_hypotheses=[{"hypothesis": "h1"}],
+                    known_pitfalls_and_failures=[{"pitfall": "p", "prohibition": "no", "evidence": "a.py"}],
+                    exact_resume_breakpoint={"current_state": "1234567890", "first_atomic_action": "1234567890", "precheck_gate": "1234567890", "blockers": "1234567890"},
+                    redline_checklist=[{"redline": "r1", "status": "OK"}, {"redline": "r2", "status": "OK"}, {"redline": "r3", "status": "OK"}],
+                    inter_agent_commitments=[{"peer": "p", "item": "i", "status": "OPEN"}],
+                    unresolved_blockers=[],
+                    life_trajectory_snapshot=(
+                        LifeTrajectoryEvent("2026-01-01", "P1", "s1", "detail one here", 10.0),
+                        LifeTrajectoryEvent("2026-01-02", "P2", "s2", "detail two here", 30.0),
+                        LifeTrajectoryEvent("2026-01-03", "P3", "s3", "detail three here", 70.0),
+                    ),
+                    life_summary={"core_contributions": ["c1"], "mistakes_and_reflections": ["m1"], "advice_to_successor": ["a1", "a2"]},
+                ),
+                out_ag,
+                aud_ag,
+            )
+            self.assertFalse(next(g for g in r_obf.gate_scores if g.gate_id == "G1").passed)
+            self.assertTrue(next(g for g in r_obf.gate_scores if g.gate_id == "G9").passed)
+
+            # Pass-5: paper_fetcher rejects withdrawn/retracted comment overriding journal_ref, empty raw_content, embedded non-venue DOI
+            self.assertEqual(
+                pf.infer_acceptance_from_arxiv(journal_ref="ICML 2025", comment="Later withdrawn due to data error")["acceptance_status"],
+                "PREPRINT_UNREVIEWED",
+            )
+            self.assertEqual(
+                pf.infer_acceptance_from_arxiv(doi="10.9999/10.48550/fake")["acceptance_status"],
+                "ACCEPTED",
+            )
+            with self.assertRaises(ValueError):
+                pf.archive_verified_paper_local(
+                    vault_dir=str(base / "pv"), arxiv_id="2501.00001", title="T", authors=["A"],
+                    venue_year="2025", abstract_excerpt="x", extracted_metrics=[], key_hyperparams=[],
+                    fetched_by="scout", raw_content=b"",
+                )
+
+            # Pass-5: external_expert blocks new secret variants & fails closed on exit-0 turn.failed JSONL
+            for sec in ("aws_credentials.json", "gcp_credentials.yaml", "token.txt", "auth.yaml", ".git-credentials", ".aws/config"):
+                self.assertIsNotNone(ee._SECRET_NAME_RE.search(f"/proj/{sec}"), sec)
+            for ok_f in ("tokenizer.json", "tokens.txt", "secret_config.py"):
+                self.assertIsNone(ee._SECRET_NAME_RE.search(f"/proj/{ok_f}"), ok_f)
+            def _turn_failed_runner(cmd, **kw):
+                import subprocess
+                stdout = "\n".join([
+                    json.dumps({"type": "thread.started", "thread_id": "tid-fail"}),
+                    json.dumps({"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": '{"verdict":"APPROVE","blocking_issues":[]}'}}),
+                    json.dumps({"type": "turn.failed", "error": {"message": "upstream reset"}}),
+                ])
+                return subprocess.CompletedProcess(cmd, 0, stdout=stdout, stderr="")
+            rec_tf = ee.run_codex_consultation(
+                kind="PERF_OPT_REVIEW", mode="GATE_REVIEW", title="t", question="q",
+                workdir=base, codex_bin="codex", runner=_turn_failed_runner,
+            )
+            self.assertEqual(rec_tf["status"], "FAILED")
+            self.assertEqual(rec_tf["verdict"], "ERROR")
+            self.assertIn("CODEX_TURN_FAILED", rec_tf["error"])
+
+            # Pass-5: advance_stage PERF_OPT->EXP_EXECUTION falls back to external_consults when thread dict is missing
+            st_fb = lr.create_empty_state(router_conversation_id="router-fb", artifact_dir=str(base))
+            st_fb["research_stage"] = "PERF_OPT"
+            lr.register_experiment(st_fb, exp_id="EXP-FB", name="FallbackLock", idea_id="IDEA-1", milestone="M1")
+            lr.upsert_agent(st_fb, agent_id="PA-FB", role_id="perf_equiv_auditor", conversation_id="cid-pa-fb", experiment_id="EXP-FB")
+            lr.register_audit(st_fb, audit_id="AUD-FB", audit_type="PERF_EQUIV_AUDIT", auditor_agent_id="PA-FB", target_subject="EXP-FB", target_label="EXP-FB", verdict="PASS", summary="ok", experiment_id="EXP-FB")
+            kern = base / "fb_kernel.py"
+            kern.write_text("x=1\n", encoding="utf-8")
+            k_sha = hashlib.sha256(kern.read_bytes()).hexdigest()
+            st_fb["external_consults"] = [{
+                "consult_id": "CODEX-FB1", "provider": "codex_cli", "mode": "GATE_REVIEW", "kind": "PERF_OPT_REVIEW",
+                "stage": "PERF_OPT", "iteration": 1, "experiment_id": "EXP-FB", "status": "COMPLETED",
+                "verdict": "APPROVE", "approved": True, "workdir": str(base),
+                "file_hashes": {"fb_kernel.py": k_sha}, "blocking_issues": [], "minor_notes": [],
+            }]
+            st_fb["external_expert_threads"] = {}
+            lr.advance_stage(st_fb, "EXP_EXECUTION", archive_previous_stage_agents=False)
+            self.assertEqual(st_fb["perf_locked_hashes"]["iter1#EXP-FB"]["file_hashes"]["fb_kernel.py"], k_sha)
+
+            # Pass-5: complete_agent_rotation rejects mismatched handoff scope BEFORE mutating state["agents"]
+            st_rot = lr.create_empty_state(router_conversation_id="router-rot", artifact_dir=str(base))
+            st_rot["research_stage"] = "CODE_IMPL"
+            lr.register_experiment(st_rot, exp_id="EXP-A", name="A", idea_id="I1", milestone="M1")
+            lr.upsert_agent(st_rot, agent_id="ENG-A", role_id="research_engineer", conversation_id="cid-eng-a", experiment_id="EXP-A")
+            st_rot["handoffs"] = [{
+                "handoff_id": "HO-BADSCOPE", "outgoing_agent_id": "ENG-A", "role_id": "research_engineer",
+                "experiment_id": "EXP-OTHER", "scope_tag": "", "status": "APPROVED_READY_TRANSFER",
+                "audit_history": [{"verdict": "PASS"}],
+            }]
+            with self.assertRaises(PermissionError) as ctx_sc:
+                lr.complete_agent_rotation(
+                    st_rot, handoff_id="HO-BADSCOPE", outgoing_agent_id="ENG-A",
+                    incoming_agent_id="ENG-A2", incoming_conversation_id="cid-eng-a2",
+                    life_summary={"core_contributions": ["c1"], "mistakes_and_reflections": ["m1"], "advice_to_successor": ["a1", "a2"]},
+                )
+            self.assertIn("HANDOFF_SCOPE_MISMATCH", str(ctx_sc.exception))
+            self.assertTrue(any(a["agent_id"] == "ENG-A" for a in st_rot["agents"]))
+            self.assertEqual(len(st_rot["archived_agents"]), 0)
+
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf
             self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/2501.00001v2"), "2501.00001v2")
