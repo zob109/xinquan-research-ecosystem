@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v12.4」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 六道代码硬锁（含防绕开工作交接审核员偷开 Gen-2/防重放、跨迭代严审隔离与波次退役必经学术档案与沉淀编纂员核验） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（紧凑网络图 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
+description: 运行「心泉科研生态系统 v12.5」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 五阶段严格专职隔离 15 角色子 Agent 群 + 零绕过全链路运行时硬锁（含阶段审稿官防伪造 PASS、阶段 4 逐实验组双审与全斩杀拦路、阶段 5 验真前后双闸与结题闸门 `conclude_research`、真实会话 ID 强隔离与防假换代、防绕开工作交接审核员偷开 Gen-2/防重放、跨迭代与新旧时序严审隔离、波次退役必经学术档案与沉淀编纂员核验、论文验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 预检） + 新会话接管自动清旧僵尸节点 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」架构）：内置全部运行时脚本、官方唯一黑底蓝绿圆形简笔画大屏前端资产（空值/畸形数据全免疫 + 紧凑网络图 + 阶段隔离渲染防泄漏 + 治理角色待命/活跃联动节点 + 灰阶可折叠已探索斩杀分支 + 点击任意子Agent节点右侧抽屉直看实况与完整I/O + 论文实证库接收状态强标徽章 + 斩杀尸检与回退时间线档案，严禁另行手写前端）、10 闸 6 红线审计引擎、真实 arXiv 防幻觉与论文接收状态核验拉取器与 15 角色定义模板，任意新会话可一键冷启动或零残留接管已有工作区。
 ---
-# 心泉科研生态系统 v12.4（Antigravity 原生 · 五阶段严格专职隔离 + 对抗加固版）
+# 心泉科研生态系统 v12.5（Antigravity 原生 · 五阶段严格专职隔离 + 零绕过全链路加固版）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -30,18 +30,21 @@ description: 运行「心泉科研生态系统 v12.4」（自包含跨会话同�
 > 2. **两阶段强制核验流程**：
 >    - **第一阶段（arXiv 官方元数据）**：调用 `paper_fetcher.py`（`fetch_paper_from_arxiv` / `fetch_arxiv_acceptance_batch` / `infer_acceptance_from_arxiv`）抓取 `<arxiv:comment>` 与 `<arxiv:journal_ref>` 并落盘 `acceptance_status`、`accepted_venue`、`arxiv_comment`、`journal_ref`、`acceptance_evidence`。
 >    - **第二阶段（防漏报交叉复核）**：由于 arXiv 元数据常滞后于实际录用，对关键基线与核心结论论文必须进一步核验 PDF 首页页眉/页脚顶会声明、官方会议录（PMLR / NeurIPS / ICLR / ICML / ACL / OpenReview）或官方仓库录用公告，并在 `acceptance_evidence` 写明精确溯源；若两阶段均无明确录用证据，则严格定性为 `PREPRINT_UNREVIEWED`。
-> 3. **一票否决（`VETO_BLOCKER`）**：阶段 1 `xq_baseline_inspector` 必须对漏标接收状态、或把未接收 arXiv 预印本与已接收顶会论文混为一谈的调研报告/基线表直接签发 **`VETO_BLOCKER`**；程序层通过 `paper_fetcher.verify_paper_grounding(..., require_acceptance_verified=True)` 强制卡口。
+> 3. **一票否决（`VETO_BLOCKER`）与验真入库**：阶段 1 `xq_baseline_inspector` 必须对漏标接收状态、或把未接收 arXiv 预印本与已接收顶会论文混为一谈的调研报告/基线表直接签发 **`VETO_BLOCKER`**；程序层统一通过 **`live_runtime.register_paper(state, paper, require_acceptance_verified=True)`**（内置调用 `paper_fetcher.verify_paper_grounding()` + 去版本号去重）强制卡口入库。
 
-> **⛔ 最高优先级铁律 4 — 五阶段严格专职角色隔离与六道运行时硬锁红线（严禁跨阶段混用、绕开审核或模板灌水！）**
+> **⛔ 最高优先级铁律 4 — 五阶段严格专职角色隔离与全链路运行时硬锁红线（严禁跨阶段混用、自签 PASS、绕开审核或假换代！）**
 > 1. **15 角色严格单阶段解耦**：全生态分为 **3 个跨阶段治理角色**（唯一主管、工作交接审核员、学术档案与沉淀编纂员，绝不兼干业务）与 **12 个单阶段专属角色**——**每个专业角色仅归属唯一阶段**，严禁跨阶段混用！
-> 2. **六道代码级硬拦截**：`live_runtime.upsert_agent()`、`record_dispatch_started()`、`retire_completed_agent()` 与 `complete_agent_rotation()` 在代码层硬锁：
->    - `ECOSYSTEM_FROZEN`：全局急停冻结态严禁建节点、派活、注册实验、换代或推进阶段；
->    - `SINGLETON_ROLE_VIOLATION`：唯一独立科研主管全局严禁并存两个活跃实例；
->    - `STAGE_ROLE_ISOLATION_VIOLATION` / `STAGE_GATE_BLOCKED`：跨阶段建节点或向残留旧阶段节点派活一律硬拦截；
+> 2. **全链路代码级硬拦截**：`live_runtime.upsert_agent()`、`record_dispatch_started()`、`register_audit()`、`advance_stage()`、`conclude_research()`、`retire_completed_agent()`、`audit_runtime_handoff()`、`complete_agent_rotation()`、`kill_experiment()` 与 `rewind_stage()` 在代码层硬锁：
+>    - `ECOSYSTEM_FROZEN`：全局急停冻结态严禁建节点、派活、入库论文、注册/斩杀实验、签审计、10 闸交接审计、换代、推阶段、结题或无 `unfreeze=True` 回退；
+>    - `SINGLETON_ROLE_VIOLATION` & `ROUTER_CONVERSATION_ISOLATION_VIOLATION` / `DUPLICATE_CONVERSATION_ID_VIOLATION` / `ROTATION_REUSED_OLD_CONVERSATION_ID`：唯一主管单例不可并存；严禁子 Agent 复用外层守护壳 `router_conversation_id`，严禁两活跃角色共用同一 `conversation_id` 伪装双审，换代严禁复用旧代 `conversation_id` 假换代；
+>    - `STAGE_ROLE_ISOLATION_VIOLATION` / `STAGE_GATE_BLOCKED` / `AGENT_INACTIVE_OR_KILLED`：跨阶段建节点、向残留旧阶段节点或已终止死节点派活一律硬拦截；
+>    - `AUDITOR_ROLE_REQUIRED_FOR_STAGE` / `INVALID_AUDIT_VERDICT`：仅本阶段专职审稿官（`STAGE_AUDITOR_ROLES[stage]`）可签发官方审计单（彻底堵死作者/设计师伪造 PASS）；严审覆写按**时间新→旧 + `(audit_track, experiment_id)`** 精确隔离（旧 PASS 绝不吞掉更新 VETO，`EXP-2` 过审绝不误消 `EXP-1` 否决）；
+>    - `STAGE_EXIT_DUAL_AUDIT_INCOMPLETE` / `STAGE4_EXPERIMENT_AUDIT_INCOMPLETE` / `STAGE4_NO_SURVIVING_EXPERIMENTS`：阶段 4 出口硬锁要求**每个存活实验组**同时取得 `code_auditor` + `experiment_auditor` 双审 PASS（全部实验已斩杀时禁止空手进阶段 5，必须 `rewind_stage()`）；
+>    - `STAGE5_VERIFIER_GATE1_REQUIRED` / `STAGE5_DUAL_GATE_INCOMPLETE`：阶段 5 未获 `xq_result_verifier` 有效第一闸 `RESULT_VERIFICATION PASS` 前严禁派发 `xq_paper_writer` 成文；结题必须调用 **`live_runtime.conclude_research(state, ...)`** 核验第一闸 + 第二闸 `FINAL_MANUSCRIPT_AUDIT PASS` 双闸全通过；
 >    - `CONTEXT_70PCT_HARD_LOCK`：任意节点达 `>= 70%`（由真实 `PLANNER_RESPONSE` 精确 API Token 测算）后，严禁继续派发科研业务任务（仅允许 `is_handoff_draft_task=True` 起草 10 闸交接包）；
 >    - `HANDOFF_AUDIT_REQUIRED_FOR_NEXT_GEN` / `HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT`：严禁绕开 `xq_handoff_auditor` 直接偷开 `generation >= 2` 继任者，也严禁把满 70% 前任直退入库后伪装 `Gen-1` 偷开同阶段同岗替代节点（必须先经 `audit_runtime_handoff()` 获 `PASS` 并走 `complete_agent_rotation()`！）；
->    - `ARCHIVIST_SCRIBE_REQUIRED` / `LIFE_SUMMARY_INCOMPLETE` + `POSTMORTEM_INJECTION_REQUIRED`：**严禁直接调用内部 `_archive_agent_to_vault()` 糊弄业务结项退役**！一次性完工退役必须调用公开 `retire_completed_agent(..., archivist_agent_id=...)` 经在岗 `xq_archivist_scribe` 核验真实非空人生总结落盘；存在历史《斩杀尸检报告》时，阶段 2/3 派活必带尸检避坑引用。
-> 3. **阶段顺序推进多轮严审门控与自动清场**：每次获用户批准进入下一阶段时，必须调用 **`live_runtime.advance_stage(state, next_stage)`**，引擎先核验本阶段所有未闭环 `VETO_BLOCKER` 已清零且存在独立审核官 `PASS` 终裁（兼容 `R1 VETO → R2 PASS` 多轮覆写链），再自动封存上一阶段专职节点并返回 `cids_to_kill` 供守护层回收（100% 保护唯一科研主管与治理角色存活）。
+>    - `ARCHIVIST_SCRIBE_REQUIRED` / `LIFE_SUMMARY_INCOMPLETE` + `POSTMORTEM_INJECTION_REQUIRED`：**严禁直接调用内部 `_archive_agent_to_vault()` 糊弄业务结项退役**！一次性完工退役必须调用公开 `retire_completed_agent(..., archivist_agent_id=...)` 经在岗活跃 `xq_archivist_scribe` 核验真实非空人生总结落盘；存在历史《斩杀尸检报告》时，阶段 2/3 派活必带尸检避坑引用。
+> 3. **阶段顺序推进多轮严审门控与自动清场**：每次获用户批准进入下一阶段时，必须调用 **`live_runtime.advance_stage(state, next_stage)`**，引擎先核验本阶段所有未闭环 `VETO_BLOCKER`/`REJECT` 已清零且存在全部必审角色 `PASS` 终裁（兼容 `R1 VETO → R2 PASS` 多轮覆写链，且已斩杀实验分支不阻塞存活分支），再自动封存上一阶段专职节点并返回 `cids_to_kill` 供守护层回收（100% 保护唯一科研主管与治理角色存活）。
 
 > **⛔ 最高优先级铁律 5 — 实验失败斩杀、局部止损与科学阶段回退红线（严禁带病硬拗，也严禁无尸检弃坑或失忆重踩旧坑！）**
 > 1. **阶段 4 单分支局部止损**：若阶段 4 并行运行多个里程碑实验组、仅某一条分支触发 Kill 线，调用 **`live_runtime.kill_experiment(state, exp_id, reason=..., postmortem={...})`** 仅斩杀并置灰折叠该分支（回收该组专属 3 位子会话），其余并行实验与阶段 4 进度 100% 保留。
@@ -76,11 +79,11 @@ description: 运行「心泉科研生态系统 v12.4」（自包含跨会话同�
 | `models.py` | `models.py` | 15089 | `ed5ff7a68fbc` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 18979 | `0bf70ad084b4` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 18656 | `a13b7b68b187` |
-| `live_runtime.py` | `live_runtime.py` | 122165 | `002f85adf534` |
+| `live_runtime.py` | `live_runtime.py` | 139819 | `65a4d1bb0254` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8020 | `9c157d486036` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 36599 | `9458a5d8fac6` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 27196 | `53869079aa1e` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 18007 | `192eec00b3a8` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 38030 | `3a067638480e` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 28404 | `2c83614d2bcc` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 18380 | `66c15fc69334` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 9 个核心文件并校验 SHA-256；

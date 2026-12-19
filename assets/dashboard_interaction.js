@@ -1,11 +1,11 @@
     function renderAgentDrawer() {
       if (!ui.selectedAgentId) return "";
-      const ag = (STATE.agents || []).find(a => a.agent_id === ui.selectedAgentId);
+      const ag = asArr(STATE.agents).find(a => a && a.agent_id === ui.selectedAgentId);
       if (!ag) return "";
-      const p = Number(ag.context_pct || 0);
+      const p = safeNum(ag.context_pct, 0);
       const fill = p >= 70 ? "#fb7185" : p >= 60 ? "#fbbf24" : "linear-gradient(90deg,#14b8a6,#22d3ee)";
-      const ios = ag.io_records || [];
-      const tools = ag.tool_calls || [];
+      const ios = asArr(ag.io_records).filter(r => r && typeof r === "object");
+      const tools = asArr(ag.tool_calls).filter(t => t && typeof t === "object");
       const isRun = ag.live_state === "running";
       const isErr = ag.live_state === "errored" || ag.live_state === "killed";
       const isStopped = ag.live_state === "stopped";
@@ -23,7 +23,8 @@
           const v = rec.output?.verdict || "DELIVERED";
           const bad = ["VETO_BLOCKER", "REJECT", "BLOCKED"].includes(v);
           const inProg = v === "IN_PROGRESS";
-          const snapTools = rec.tool_calls_snapshot || (i === 0 ? tools : []);
+          const snapTools = (Array.isArray(rec.tool_calls_snapshot) ? rec.tool_calls_snapshot : (i === 0 ? tools : [])).filter(t => t && typeof t === "object");
+          const recArts = asArr(rec.output?.artifacts);
           return `
             <div class="io-card p-3 space-y-2.5">
               <div class="flex flex-wrap justify-between gap-2 border-b border-teal-500/15 pb-1.5">
@@ -34,16 +35,17 @@
                 <div class="font-semibold xq-cyan">📥 真实输入 Prompt（来源：${esc(rec.input?.from || "唯一科研主管")}）</div>
                 <pre class="io-pre">${esc(rec.input?.prompt || "")}</pre>
               </div>
-              ${snapTools.length ? `<div class="xq-sub p-2 space-y-1"><div class="font-semibold xq-teal">🔧 执行动作（${snapTools.length} 步）</div><div class="flex flex-wrap gap-1">${snapTools.map((t, ti) => `<span class="pill pill-slate mono">#${ti + 1} ${esc(t.tool)}${t.summary ? ` · ${esc(t.summary.slice(0, 36))}` : ""}</span>`).join("")}</div></div>` : ""}
+              ${snapTools.length ? `<div class="xq-sub p-2 space-y-1"><div class="font-semibold xq-teal">🔧 执行动作（${snapTools.length} 步）</div><div class="flex flex-wrap gap-1">${snapTools.map((t, ti) => `<span class="pill pill-slate mono">#${ti + 1} ${esc(t.tool)}${t.summary ? ` · ${esc(asStr(t.summary).slice(0, 36))}` : ""}</span>`).join("")}</div></div>` : ""}
               <div class="${bad ? "io-out-box-rose" : "io-out-box"} p-2.5 space-y-1">
                 <div class="font-semibold ${bad ? "xq-rose" : inProg ? "xq-cyan" : "xq-emerald"}">${inProg ? "⏳ 当前执行进展" : `📤 真实会话输出（交付给：${esc(rec.output?.to || "唯一科研主管")}）`}</div>
                 <div class="font-medium">${esc(rec.output?.summary || "")}</div>
                 <pre class="io-pre">${esc(rec.output?.deliverable_body || "")}</pre>
-                ${(rec.output?.artifacts || []).length ? `<div class="flex flex-wrap gap-1 pt-1">${rec.output.artifacts.map(a => `<span class="pill pill-teal mono">${esc(a)}</span>`).join("")}</div>` : ""}
+                ${recArts.length ? `<div class="flex flex-wrap gap-1 pt-1">${recArts.map(a => `<span class="pill pill-teal mono">${esc(a)}</span>`).join("")}</div>` : ""}
               </div>
             </div>`;
         }).join("") : `<div class="xq-sub p-4 xq-muted text-center">该真实会话刚刚拉起，等待首条任务派发。</div>`;
       } else if (ui.drawerTab === "tools") {
+        const excerpt = asArr(ag.transcript_excerpt);
         tabBody = `
           <div class="xq-panel p-3 space-y-2">
             <div class="font-semibold xq-teal">🔧 真实工具调用轨迹（共 ${tools.length} 条）</div>
@@ -51,9 +53,10 @@
             <div class="mono xq-muted break-all">Transcript 路径：${esc(ag.transcript_uri || "后台子会话实录")}</div>
             ${tools.length ? tools.map((t, i) => `<div class="xq-sub p-2 flex justify-between gap-2"><span class="mono xq-cyan">#${i + 1} ${esc(t.tool)}</span><span class="xq-muted truncate">${esc(t.summary || t.timestamp || "")}</span></div>`).join("") : `<div class="xq-muted">暂无独立工具调用记录。</div>`}
           </div>
-          ${(ag.transcript_excerpt || []).length ? `<div class="xq-panel p-3 space-y-1.5"><div class="font-semibold xq-teal">📜 真实 Transcript 原文摘录</div><pre class="io-pre">${esc(ag.transcript_excerpt.join("\n"))}</pre></div>` : ""}`;
+          ${excerpt.length ? `<div class="xq-panel p-3 space-y-1.5"><div class="font-semibold xq-teal">📜 真实 Transcript 原文摘录</div><pre class="io-pre">${esc(excerpt.join("\n"))}</pre></div>` : ""}`;
       } else {
-        tabBody = `<div class="xq-panel p-3 space-y-2"><div class="font-semibold xq-teal">在岗人生轨迹（${(ag.life_trajectory || []).length} 条）</div>${[...(ag.life_trajectory || [])].reverse().map(e => `<div class="xq-sub p-2"><div class="flex justify-between"><span class="font-semibold">[${esc(e.phase)}] ${esc(e.summary)}</span><span class="mono xq-muted">${e.context_pct}%</span></div><div class="xq-muted mt-0.5">${esc(e.detail)}</div></div>`).join("")}</div>`;
+        const traj = asArr(ag.life_trajectory).filter(e => e && typeof e === "object");
+        tabBody = `<div class="xq-panel p-3 space-y-2"><div class="font-semibold xq-teal">在岗人生轨迹（${traj.length} 条）</div>${[...traj].reverse().map(e => `<div class="xq-sub p-2"><div class="flex justify-between"><span class="font-semibold">[${esc(e.phase)}] ${esc(e.summary)}</span><span class="mono xq-muted">${esc(e.context_pct ?? 0)}%</span></div><div class="xq-muted mt-0.5">${esc(e.detail)}</div></div>`).join("")}</div>`;
       }
 
       return `
@@ -70,7 +73,7 @@
                       ${statePill}
                     </div>
                     <div class="mono xq-muted truncate">Type: ${esc(ag.subagent_type)} · Model: ${esc(ag.model)}</div>
-                    ${ag.conversation_id ? `<div class="flex items-center gap-1.5 mt-1"><span class="pill pill-cyan mono">conversation://${esc(ag.conversation_id.slice(-18))}</span><button class="btn py-0 px-1.5" data-copy-cmd="conversation://${esc(ag.conversation_id)}">复制会话链接</button></div>` : ""}
+                    ${ag.conversation_id ? `<div class="flex items-center gap-1.5 mt-1"><span class="pill pill-cyan mono">conversation://${esc(tailId(ag.conversation_id, 18))}</span><button class="btn py-0 px-1.5" data-copy-cmd="conversation://${esc(ag.conversation_id)}">复制会话链接</button></div>` : ""}
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
@@ -80,7 +83,7 @@
                 <button class="btn py-0.5 px-2 shrink-0" data-copy-cmd="查岗：检查 ${esc(displayName(ag))} (${esc(ag.conversation_id || ag.agent_id)}) 此刻正在调用什么工具并刷新大屏">🔍 查岗</button>
               </div>
               <div class="space-y-1">
-                <div class="flex justify-between"><span class="xq-muted">真实 Transcript 上下文水位（70% 强制硬锁换代${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">${p.toFixed(1)}% (~${(ag.context_used_tokens || 0).toLocaleString()} / ${(ag.context_limit_tokens || 128000).toLocaleString()} tok)</span></div>
+                <div class="flex justify-between"><span class="xq-muted">真实 Transcript 上下文水位（70% 强制硬锁换代${ag.token_source === "exact_api" ? " · 精确API Token" : ""}）${ag.compaction_detected ? ' <span class="pill pill-rose font-semibold">⚠️ 检测到平台隐式压缩</span>' : ""}</span><span class="mono font-semibold xq-teal">${p.toFixed(1)}% (~${safeNum(ag.context_used_tokens, 0).toLocaleString()} / ${safeNum(ag.context_limit_tokens, 128000).toLocaleString()} tok)</span></div>
                 <div class="ctx-track"><div class="ctx-fill" style="width:${Math.min(100, p)}%;background:${fill};"></div><div class="ctx-mark70"></div></div>
               </div>
               <div class="flex flex-wrap gap-1.5">
@@ -97,7 +100,7 @@
 
     function renderModal() {
       if (ui.modal !== "timeline") return "";
-      const cps = STATE.checkpoints || [];
+      const cps = asArr(STATE.checkpoints).filter(c => c && typeof c === "object");
       return `
         <div class="modal-mask" data-close-modal="1">
           <div class="modal-card p-4 space-y-3 text-xs" onclick="event.stopPropagation()">
@@ -118,11 +121,11 @@
     function renderFull() {
       const tabs = [
         ["stage", "🕸 真实多会话生态", `${getActiveStageAgents().length}会话`],
-        ["papers", "📚 论文实证库", `${(STATE.papers || []).length}篇`],
-        ["audits", "🛡 严审台账", `${(STATE.audits || []).length}`],
-        ["handoffs", "🔄 70%交接监管", `${(STATE.handoffs || []).length}`],
-        ["vault", "🏛 沉淀库", (STATE.killed_ideas || []).length ? `${(STATE.archived_agents || []).length}位·${(STATE.killed_ideas || []).length}斩` : `${(STATE.archived_agents || []).length}`],
-        ["logs", "📜 清晰日志", `${(STATE.logs || []).length}`]
+        ["papers", "📚 论文实证库", `${asArr(STATE.papers).length}篇`],
+        ["audits", "🛡 严审台账", `${asArr(STATE.audits).length}`],
+        ["handoffs", "🔄 70%交接监管", `${asArr(STATE.handoffs).length}`],
+        ["vault", "🏛 沉淀库", asArr(STATE.killed_ideas).length ? `${asArr(STATE.archived_agents).length}位·${asArr(STATE.killed_ideas).length}斩` : `${asArr(STATE.archived_agents).length}`],
+        ["logs", "📜 清晰日志", `${asArr(STATE.logs).length}`]
       ];
       const body = ui.tab === "stage" ? renderStageTab() : ui.tab === "papers" ? renderPapersTab() : ui.tab === "audits" ? renderAuditsTab() : ui.tab === "handoffs" ? renderHandoffsTab() : ui.tab === "vault" ? renderVaultTab() : renderLogsTab();
       document.getElementById("app").innerHTML = `
@@ -142,7 +145,7 @@
             </div>
           </div>
           <nav class="px-3.5 flex items-center gap-1 overflow-x-auto border-t border-teal-500/15">
-            ${tabs.map(([id, lbl, cnt]) => `<button class="nav-tab ${ui.tab === id ? "active" : ""}" data-switch-tab="${id}"><span>${lbl}</span><span class="pill ${id === "papers" && (STATE.papers || []).length ? "pill-emerald" : "pill-slate"}">${esc(cnt)}</span></button>`).join("")}
+            ${tabs.map(([id, lbl, cnt]) => `<button class="nav-tab ${ui.tab === id ? "active" : ""}" data-switch-tab="${id}"><span>${lbl}</span><span class="pill ${id === "papers" && asArr(STATE.papers).length ? "pill-emerald" : "pill-slate"}">${esc(cnt)}</span></button>`).join("")}
           </nav>
         </header>
         <main class="flex-1 p-3 max-w-[1160px] w-full mx-auto">${body}</main>
@@ -199,7 +202,7 @@
 
       const lq = root.querySelector("#log-q-in");
       if (lq) {
-        const applyLogSearch = (el) => { ui.logSearch = el.value; const pos = el.selectionStart; renderFull(); const re = document.getElementById("log-q-in"); if (re) { re.focus(); re.setSelectionRange(pos, pos); } };
+        const applyLogSearch = (el) => { ui.logSearch = el.value; const pos = el.selectionStart; renderFull(); const re = document.getElementById("log-q-in"); if (re) { re.focus(); if (typeof re.setSelectionRange === "function" && pos != null) re.setSelectionRange(pos, pos); } };
         lq.addEventListener("input", (e) => { if (!e.isComposing) applyLogSearch(e.target); });
         lq.addEventListener("compositionend", (e) => applyLogSearch(e.target));
       }

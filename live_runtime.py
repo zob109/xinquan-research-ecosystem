@@ -125,6 +125,7 @@ STAGE_AUDITOR_ROLES: dict[str, tuple[str, ...]] = {
     "EXP_EXECUTION": ("code_auditor", "experiment_auditor"),
     "VERIFY_CONCLUDE": ("result_verifier",),
 }
+VALID_AUDIT_VERDICTS = {"PASS", "VETO_BLOCKER", "REJECT", "SUPREME_OVERRIDE"}
 
 # 五阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
@@ -485,7 +486,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.4_strict_stage_isolated_adversarial_hardened",
+        "version": "v12.5_strict_stage_isolated_zero_bypass",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -564,7 +565,7 @@ def append_log(
     actor_context_pct: float = 0.0,
     evidence_refs: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    seq = max((int(l.get("seq", 0)) for l in state.get("logs", [])), default=0) + 1
+    seq = max((int(l.get("seq") or 0) for l in state.get("logs", [])), default=0) + 1
     rec = {
         "seq": seq,
         "log_id": f"LOG-{seq:04d}",
@@ -585,7 +586,7 @@ def append_log(
 
 def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SNAPSHOT") -> dict[str, Any]:
     ensure_dirs()
-    seq = max((int(c.get("seq", 0)) for c in state.get("checkpoints", [])), default=0) + 1
+    seq = max((int(c.get("seq") or 0) for c in state.get("checkpoints", [])), default=0) + 1
     cp_id = f"CP-{seq:03d}"
     snap = copy.deepcopy({k: v for k, v in state.items() if k != "checkpoints"})
     cp_file = CHECKPOINTS_DIR / f"{cp_id}.json"
@@ -800,9 +801,9 @@ def retire_completed_agent(
     arch_label = "极简守护层（人工特批直归档）"
     if require_archivist or archivist_agent_id:
         arch_ag = next((a for a in state.get("agents", []) if a["agent_id"] == archivist_agent_id), None)
-        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe":
+        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or arch_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or arch_ag.get("live_state") in ("killed", "archived"):
             raise PermissionError(
-                f"ARCHIVIST_SCRIBE_REQUIRED: 完工节点封存入沉淀库必须由在岗的「学术档案与沉淀编纂员」(xq_archivist_scribe) 核验编纂（当前 archivist_agent_id={archivist_agent_id!r} 无效）！"
+                f"ARCHIVIST_SCRIBE_REQUIRED: 完工节点封存入沉淀库必须由在岗活跃的「学术档案与沉淀编纂员」(xq_archivist_scribe) 核验编纂（当前 archivist_agent_id={archivist_agent_id!r} 无效或已停止）！"
             )
         if arch_ag["agent_id"] == ag["agent_id"]:
             raise ValueError("ZERO_SELF_ARCHIVE_VIOLATION: 学术档案与沉淀编纂员不得自归档！")
@@ -882,6 +883,27 @@ def _infer_audit_stage(audit: dict[str, Any]) -> str:
     return ""
 
 
+def _infer_auditor_role_id(audit: dict[str, Any]) -> str:
+    rid = str(audit.get("auditor_role_id") or "").strip()
+    if rid:
+        return rid
+    atype = str(audit.get("audit_type") or "").upper()
+    arole = str(audit.get("auditor_role") or "")
+    if "CODE" in atype or "代码" in arole:
+        return "code_auditor"
+    if "EXPERIMENT" in atype or "EXEC" in atype or "实验数据" in arole:
+        return "experiment_auditor"
+    if "PLAN" in atype or "FAIRNESS" in atype or "方案" in arole:
+        return "plan_fairness_auditor"
+    if "IDEA" in atype or "THEORY" in atype or "红队" in arole:
+        return "idea_redteam_reviewer"
+    if "BASELINE" in atype or "PAPER" in atype or "基线" in arole:
+        return "baseline_inspector"
+    if "VERIFY" in atype or "MANUSCRIPT" in atype or "验真" in arole:
+        return "result_verifier"
+    return ""
+
+
 def get_unresolved_stage_vetoes(
     state: dict[str, Any],
     stage: Optional[str] = None,
@@ -889,42 +911,48 @@ def get_unresolved_stage_vetoes(
     iteration: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """
-    识别指定阶段（且匹配当前迭代轮次）中仍未闭环的 VETO_BLOCKER 严审单（兼容多轮审查 R1 VETO → R2 VETO → R3 PASS）：
-    - 按 research_iteration 严格隔离，避免回退进入迭代 #2 后被迭代 #1 的历史废单串台阻塞；
-    - 凡已被后续 PASS 覆写（superseded_by 非空，或同阶段同迭代同轨道已有更新的 PASS，或全部 findings 已 resolved）均不视为阻塞。
+    识别指定阶段（且匹配当前迭代轮次）中仍未闭环的 VETO_BLOCKER / REJECT 严审单（兼容多轮审查 R1 VETO → R2 VETO → R3 PASS）：
+    - 按 research_iteration 与 (audit_track, experiment_id) 严格隔离，避免迭代串台与多实验组互相误消 VETO；
+    - 严格按时间新→旧顺序（state["audits"] index 0 为最新）扫描：仅当**更新**的 PASS/SUPREME_OVERRIDE 出现于同一轨道，
+      或显式 superseded_by 非空、或所属实验组已被 kill_experiment() 斩杀、或全部 findings 已 resolved 时才视为闭环；
+      若先前 PASS 后又新增了更新的 VETO_BLOCKER/REJECT，绝不会被旧 PASS 错误吞掉！
     """
     target_stage = stage or state.get("research_stage", "IDLE")
-    target_iter = int(state.get("research_iteration", 1)) if iteration is None else int(iteration)
-    audits = list(state.get("audits", []))
-    passed_tracks: set[str] = set()
-    stage_audits: list[dict[str, Any]] = []
-    for a in audits:
-        a_iter = int(a.get("iteration", 1))
-        if _infer_audit_stage(a) == target_stage and a_iter == target_iter:
-            stage_audits.append(a)
-            if a.get("verdict") == "PASS":
-                trk = str(a.get("audit_track") or "").strip()
-                if trk:
-                    passed_tracks.add(trk)
+    target_iter = int(state.get("research_iteration") or 1) if iteration is None else int(iteration)
+    killed_exp_ids = {
+        str(e.get("exp_id") or "")
+        for e in state.get("experiments", [])
+        if e.get("status") in KILLED_EXPERIMENT_STATUSES and e.get("exp_id")
+    }
+    stage_audits = [
+        a for a in state.get("audits", [])
+        if _infer_audit_stage(a) == target_stage and int(a.get("iteration") or 1) == target_iter
+    ]
 
     unresolved: list[dict[str, Any]] = []
-    seen_pass_after = False
+    seen_newer_pass_keys: set[tuple[str, str]] = set()
+    seen_newer_pass_exps: set[str] = set()
     for a in stage_audits:
         v = str(a.get("verdict") or "")
-        if v == "PASS":
-            seen_pass_after = True
+        trk = str(a.get("audit_track") or "").strip()
+        exp_id = str(a.get("experiment_id") or "").strip()
+        if v in ("PASS", "SUPREME_OVERRIDE"):
+            if trk:
+                seen_newer_pass_keys.add((trk, exp_id))
+            seen_newer_pass_exps.add(exp_id)
             continue
-        if v != "VETO_BLOCKER":
+        if v not in ("VETO_BLOCKER", "REJECT"):
             continue
         if a.get("superseded_by"):
             continue
-        trk = str(a.get("audit_track") or "").strip()
-        if trk and trk in passed_tracks:
+        if exp_id and exp_id in killed_exp_ids:
+            continue
+        if trk and (trk, exp_id) in seen_newer_pass_keys:
             continue
         findings = a.get("findings") or []
         if findings and all(bool(f.get("resolved")) for f in findings):
             continue
-        if not trk and seen_pass_after:
+        if not trk and exp_id in seen_newer_pass_exps:
             continue
         unresolved.append(a)
     return unresolved
@@ -1061,7 +1089,7 @@ def sanitize_stage_agents(
             cids_to_kill.append(cid)
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.4_strict_stage_isolated_adversarial_hardened"
+    state["version"] = "v12.5_strict_stage_isolated_zero_bypass"
     if archived_ids:
         append_log(
             state,
@@ -1128,7 +1156,7 @@ def adopt_workspace_in_new_session(
 
     state["agents"] = kept
     _sync_active_chief_pointers(state)
-    state["version"] = "v12.4_strict_stage_isolated_adversarial_hardened"
+    state["version"] = "v12.5_strict_stage_isolated_zero_bypass"
 
     append_log(
         state,
@@ -1176,7 +1204,7 @@ def register_experiment(
         "name": name,
         "idea_id": idea_id,
         "milestone": milestone,
-        "iteration": int(state.get("research_iteration", 1)),
+        "iteration": int(state.get("research_iteration") or 1),
         "purpose": purpose,
         "hypothesis": hypothesis,
         "eval_protocol": eval_protocol,
@@ -1198,6 +1226,84 @@ def register_experiment(
     return exp
 
 
+def register_paper(
+    state: dict[str, Any],
+    paper: Any,
+    *,
+    require_acceptance_verified: bool = True,
+) -> dict[str, Any]:
+    """
+    防幻觉论文入库一等入口：
+    1. 调用 paper_fetcher.verify_paper_grounding() 强制验证磁盘文件存在、64 位 SHA-256 精确匹配及同行评审接收状态已核验；
+    2. 按标准化去版本号 arxiv_id 自动去重更新，防止同一篇论文重复入库污染白名单。
+    """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁入库新论文！")
+    import sys
+    from dataclasses import asdict, is_dataclass
+
+    if str(BASE_DIR) not in sys.path:
+        sys.path.insert(0, str(BASE_DIR))
+    from models import FetchedPaper
+    from paper_fetcher import normalize_arxiv_id, verify_paper_grounding
+
+    p_dict = asdict(paper) if is_dataclass(paper) else dict(paper)
+    fp = FetchedPaper(
+        paper_id=str(p_dict.get("paper_id") or mk_id("PAPER")),
+        arxiv_id=re.sub(r"v\d+$", "", normalize_arxiv_id(str(p_dict.get("arxiv_id") or "")), flags=re.IGNORECASE),
+        title=str(p_dict.get("title") or ""),
+        authors=list(p_dict.get("authors") or []) if isinstance(p_dict.get("authors"), list) else [str(p_dict.get("authors") or "")],
+        venue_year=str(p_dict.get("venue_year") or ""),
+        source_url=str(p_dict.get("source_url") or ""),
+        pdf_url=str(p_dict.get("pdf_url") or ""),
+        local_path=str(p_dict.get("local_path") or ""),
+        sha256=str(p_dict.get("sha256") or ""),
+        size_bytes=int(p_dict.get("size_bytes") or 0),
+        fetched_by=str(p_dict.get("fetched_by") or ""),
+        fetched_at=str(p_dict.get("fetched_at") or now_ts()),
+        fetch_status=str(p_dict.get("fetch_status") or "VERIFIED_LOCAL"),
+        abstract_excerpt=str(p_dict.get("abstract_excerpt") or ""),
+        extracted_metrics=list(p_dict.get("extracted_metrics") or []),
+        key_hyperparams=list(p_dict.get("key_hyperparams") or []),
+        code_repo_url=str(p_dict.get("code_repo_url") or ""),
+        acceptance_status=str(p_dict.get("acceptance_status") or "STATUS_UNVERIFIED"),
+        accepted_venue=str(p_dict.get("accepted_venue") or ""),
+        arxiv_comment=str(p_dict.get("arxiv_comment") or ""),
+        journal_ref=str(p_dict.get("journal_ref") or ""),
+        acceptance_evidence=str(p_dict.get("acceptance_evidence") or ""),
+    )
+    ok, msg = verify_paper_grounding(fp, require_acceptance_verified=require_acceptance_verified)
+    if not ok:
+        raise ValueError(f"PAPER_GROUNDING_FAILED: {msg}")
+
+    out_rec = asdict(fp)
+    for k, v in p_dict.items():
+        out_rec.setdefault(k, v)
+    out_rec["arxiv_id"] = fp.arxiv_id
+
+    papers = state.setdefault("papers", [])
+    existing_idx = next(
+        (i for i, x in enumerate(papers) if re.sub(r"v\d+$", "", str(x.get("arxiv_id") or ""), flags=re.IGNORECASE) == fp.arxiv_id),
+        None,
+    )
+    if existing_idx is not None:
+        papers[existing_idx] = out_rec
+    else:
+        papers.append(out_rec)
+    append_log(
+        state,
+        category="PAPER_GROUNDING",
+        severity="INFO",
+        actor_label=fp.fetched_by or "文献拉取器",
+        target_label=f"arXiv:{fp.arxiv_id}",
+        action="PAPER_GROUNDED_LOCAL",
+        detail=f"论文 [{fp.paper_id}] arXiv:{fp.arxiv_id} 物理验真入库（SHA-256={fp.sha256[:12]}，状态={fp.acceptance_status} · {fp.accepted_venue}）。",
+        verdict="VERIFIED_LOCAL",
+        evidence_refs=[fp.paper_id, f"arXiv:{fp.arxiv_id}", fp.local_path],
+    )
+    return out_rec
+
+
 def kill_experiment(
     state: dict[str, Any],
     exp_id: str,
@@ -1212,6 +1318,10 @@ def kill_experiment(
     仅将该分支标为 KILLED_BRANCH（大屏自动置灰折叠保留探索轨迹），回收该组专属 3 位子会话并落盘尸检！
     """
     ensure_dirs()
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先解冻后再执行实验分支斩杀！")
+    if state.get("research_stage") != "EXP_EXECUTION":
+        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，kill_experiment() 仅用于阶段 4 (EXP_EXECUTION) 局部止损！")
     if not (reason or "").strip():
         raise ValueError("KILL_REASON_REQUIRED: 局部斩杀实验分支必须提供实证原因！")
     exp = next((e for e in state.get("experiments", []) if e.get("exp_id") == exp_id), None)
@@ -1303,30 +1413,44 @@ def register_audit(
     audit_track: str = "",
     supersedes_audit_id: str = "",
     cited_paper_ids: Optional[list[str]] = None,
+    experiment_id: str = "",
 ) -> dict[str, Any]:
-    """注册结构化阶段严审单（严禁自审、强制匹配当前阶段、自动维护多轮审查 supersedes 链）。"""
+    """
+    注册结构化阶段严审单（硬核防伪造四重锁）：
+    1. 全局未冻结 + 严禁自审 + 严禁重复 audit_id；
+    2. 强制要求 verdict 属于 VALID_AUDIT_VERDICTS (PASS / VETO_BLOCKER / REJECT / SUPREME_OVERRIDE)；
+    3. 强制要求审核员必须为本阶段专职一票否决审稿官（STAGE_AUDITOR_ROLES[curr_stage]），彻底堵死作者/设计师自己伪造 PASS 审计单！
+    4. 自动绑定 iteration 与 experiment_id，并维护多轮审查 supersedes 链。
+    """
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁签发新审计单！")
+    if verdict not in VALID_AUDIT_VERDICTS:
+        raise ValueError(f"INVALID_AUDIT_VERDICT: 非法裁定 {verdict!r}，仅允许 {sorted(VALID_AUDIT_VERDICTS)}！")
     aud_ag = next((a for a in state.get("agents", []) if a["agent_id"] == auditor_agent_id), None)
     if not aud_ag:
         raise ValueError(f"AUDITOR_AGENT_NOT_FOUND: {auditor_agent_id}")
+    if aud_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or aud_ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(f"AGENT_INACTIVE_OR_KILLED: 审核员 {auditor_agent_id} 已停止/归档，严禁签发审计单！")
     if target_agent_id and target_agent_id == auditor_agent_id:
         raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一智能体自审！")
     curr_stage = state.get("research_stage", "IDLE")
-    if aud_ag["role_id"] not in STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES):
-        raise RuntimeError(
-            f"STAGE_ROLE_ISOLATION_VIOLATION: 审核员 {aud_ag['role_id']} 不属于当前阶段 {curr_stage}！"
+    required_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
+    if aud_ag["role_id"] not in required_auditors:
+        raise PermissionError(
+            f"AUDITOR_ROLE_REQUIRED_FOR_STAGE: 阶段 {curr_stage} 的官方严审单仅允许由专职审稿官 {list(required_auditors)} 签发，严禁 {aud_ag['role_id']} 越权伪造审计单！"
         )
 
     if any(a.get("audit_id") == audit_id for a in state.get("audits", [])):
         raise ValueError(f"DUPLICATE_AUDIT_ID: 严审单编号 {audit_id} 已存在！")
 
-    curr_iter = int(state.get("research_iteration", 1))
+    curr_iter = int(state.get("research_iteration") or 1)
+    eff_exp_id = experiment_id or str(aud_ag.get("experiment_id") or "")
     track = audit_track or audit_type or aud_ag["role_id"]
     rec = {
         "audit_id": audit_id,
         "stage": curr_stage,
         "iteration": curr_iter,
+        "experiment_id": eff_exp_id,
         "audit_track": track,
         "auditor_id": aud_ag["agent_id"],
         "auditor_role": display_name(aud_ag),
@@ -1343,16 +1467,17 @@ def register_audit(
         "created_at": now_ts(),
     }
 
-    # 多轮严审覆写链：显式 supersedes_audit_id 或同阶段同迭代同轨道签发 PASS 自动闭环旧 VETO_BLOCKER
+    # 多轮严审覆写链：显式 supersedes_audit_id 或同阶段同迭代同实验组同轨道签发 PASS/SUPREME_OVERRIDE 自动闭环旧 VETO_BLOCKER/REJECT
     for old in state.get("audits", []):
         if supersedes_audit_id and old.get("audit_id") == supersedes_audit_id:
             old["superseded_by"] = audit_id
         elif (
-            verdict == "PASS"
-            and old.get("verdict") == "VETO_BLOCKER"
+            verdict in ("PASS", "SUPREME_OVERRIDE")
+            and old.get("verdict") in ("VETO_BLOCKER", "REJECT")
             and _infer_audit_stage(old) == curr_stage
-            and int(old.get("iteration", 1)) == curr_iter
+            and int(old.get("iteration") or 1) == curr_iter
             and (old.get("audit_track") or "") == track
+            and str(old.get("experiment_id") or "") == eff_exp_id
             and not old.get("superseded_by")
         ):
             old["superseded_by"] = audit_id
@@ -1404,8 +1529,8 @@ def advance_stage(
             f"STAGE_ORDER_VIOLATION: 当前处于 {curr_stage} (idx={curr_idx})，仅允许顺序推进至下一阶段，严禁跳级进入 {next_stage}！"
         )
 
-    # 当前阶段出口严审闸门（按当前 research_iteration 隔离，杜绝迭代 #1 的旧 PASS 放行迭代 #2 未审新路线！）
-    curr_iter = int(state.get("research_iteration", 1))
+    # 当前阶段出口严审闸门（按当前 research_iteration 隔离；阶段 4 硬核要求每个活跃实验组都齐备 code_auditor + experiment_auditor 双审 PASS！）
+    curr_iter = int(state.get("research_iteration") or 1)
     if curr_stage in STAGE_ORDER:
         unresolved_vetoes = get_unresolved_stage_vetoes(state, curr_stage, iteration=curr_iter)
         if unresolved_vetoes and not (supreme_override_reason or "").strip():
@@ -1417,14 +1542,43 @@ def advance_stage(
             stage_passes = [
                 a for a in state.get("audits", [])
                 if _infer_audit_stage(a) == curr_stage
-                and int(a.get("iteration", 1)) == curr_iter
+                and int(a.get("iteration") or 1) == curr_iter
                 and a.get("verdict") == "PASS"
             ]
+            expected_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
             if not stage_passes:
-                expected_auditors = STAGE_AUDITOR_ROLES.get(curr_stage, ())
                 raise RuntimeError(
                     f"STAGE_EXIT_AUDIT_PASS_REQUIRED: 阶段 {curr_stage}（迭代 #{curr_iter}）尚未取得本轮独立审核官 {list(expected_auditors)} 的 PASS 放行单，严禁推进至 {next_stage}！"
                 )
+            # 对要求双审的阶段（如阶段 4 必须同时具备 code_auditor + experiment_auditor）逐角色核验，杜绝单审或篡改 JSON 漏网！
+            passed_roles = {_infer_auditor_role_id(a) for a in stage_passes if _infer_auditor_role_id(a)}
+            missing_roles = [r for r in expected_auditors if r not in passed_roles]
+            if missing_roles:
+                raise RuntimeError(
+                    f"STAGE_EXIT_DUAL_AUDIT_INCOMPLETE: 阶段 {curr_stage}（迭代 #{curr_iter}）缺少必审角色 {missing_roles} 的 PASS 放行单（严禁单审蒙混进入 {next_stage}）！"
+                )
+            if curr_stage == "EXP_EXECUTION":
+                iter_exps = [
+                    e for e in state.get("experiments", [])
+                    if int(e.get("iteration") or 1) == curr_iter
+                ]
+                active_exps = [e for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
+                if iter_exps and not active_exps:
+                    raise RuntimeError(
+                        f"STAGE4_NO_SURVIVING_EXPERIMENTS: 阶段 4（迭代 #{curr_iter}）全部 {len(iter_exps)} 个实验组均已斩杀，无存活实证分支，请调用 rewind_stage() 科学回退至阶段 2/3，严禁空手推进至阶段 5！"
+                    )
+                for exp in active_exps:
+                    eid = exp.get("exp_id", "")
+                    exp_pass_roles = {
+                        _infer_auditor_role_id(a)
+                        for a in stage_passes
+                        if str(a.get("experiment_id") or "") == eid and _infer_auditor_role_id(a)
+                    }
+                    missing_exp_roles = [r for r in expected_auditors if r not in exp_pass_roles]
+                    if missing_exp_roles:
+                        raise RuntimeError(
+                            f"STAGE4_EXPERIMENT_AUDIT_INCOMPLETE: 阶段 4 活跃实验组 {eid} 缺少 {missing_exp_roles} 的 PASS 放行单，严禁带未审实验进入阶段 5！"
+                        )
         if (supreme_override_reason or "").strip():
             append_log(
                 state,
@@ -1493,6 +1647,86 @@ def advance_stage(
     return state, sorted(set(cids_to_kill))
 
 
+def conclude_research(
+    state: dict[str, Any],
+    *,
+    approved_by: str = "最高权限用户（你）",
+    summary: str = "",
+    final_deliverables: Optional[list[str]] = None,
+    supreme_override_reason: str = "",
+) -> dict[str, Any]:
+    """
+    阶段 5 终审结题闸门（严格落实 xq_result_verifier 前后双闸）：
+    1. 必须处于阶段 5 (VERIFY_CONCLUDE) 且全局未冻结；
+    2. 本迭代阶段 5 未闭环 VETO_BLOCKER 必须清零；
+    3. 必须同时具备 xq_result_verifier 签发的第一闸（RESULT_VERIFICATION PASS）与第二闸（FINAL_MANUSCRIPT_AUDIT PASS），
+       除非最高权限用户显式填写 supreme_override_reason 特批；
+    4. 标记 stage_gate.status='CONCLUDED'、记日志并原子落盘最终检查点。
+    """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁结题！")
+    if state.get("research_stage") != "VERIFY_CONCLUDE":
+        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 5 (VERIFY_CONCLUDE) 结题！")
+
+    curr_iter = int(state.get("research_iteration") or 1)
+    if not (supreme_override_reason or "").strip():
+        vetoes = get_unresolved_stage_vetoes(state, "VERIFY_CONCLUDE", iteration=curr_iter)
+        if vetoes:
+            raise RuntimeError(
+                f"STAGE5_VETO_UNRESOLVED: 阶段 5 存在未闭环 VETO_BLOCKER {[a.get('audit_id') for a in vetoes]}，严禁结题！"
+            )
+        s5_passes = [
+            a for a in state.get("audits", [])
+            if _infer_audit_stage(a) == "VERIFY_CONCLUDE"
+            and int(a.get("iteration") or 1) == curr_iter
+            and a.get("verdict") == "PASS"
+            and a.get("auditor_role_id") == "result_verifier"
+        ]
+        pass_types = {str(a.get("audit_type") or "").upper() for a in s5_passes}
+        missing_gates = [g for g in ("RESULT_VERIFICATION", "FINAL_MANUSCRIPT_AUDIT") if g not in pass_types]
+        if missing_gates:
+            raise RuntimeError(
+                f"STAGE5_DUAL_GATE_INCOMPLETE: 阶段 5 结题必须同时取得统计与结果验真员 (xq_result_verifier) 的前后双闸 PASS，当前缺少 {missing_gates}！"
+            )
+    else:
+        append_log(
+            state,
+            category="STAGE_GATE",
+            severity="BLOCKER",
+            actor_label=approved_by,
+            target_label="VERIFY_CONCLUDE",
+            action="SUPREME_OVERRIDE_CONCLUDE",
+            detail=f"最高权限用户特批结题：{supreme_override_reason}",
+            verdict="SUPREME_OVERRIDE",
+            evidence_refs=["VERIFY_CONCLUDE"],
+        )
+
+    state["stage_gate"] = {
+        "stage": "VERIFY_CONCLUDE",
+        "next_stage": None,
+        "status": "CONCLUDED",
+        "title": f"阶段 5 (VERIFY_CONCLUDE) 双闸终审通过 · 科研结题（迭代 #{curr_iter}）",
+        "summary": summary or "已完成原始数据独立验真（RESULT_VERIFICATION）与终稿一致性复核（FINAL_MANUSCRIPT_AUDIT）双闸 PASS，正式结题。",
+        "final_deliverables": list(final_deliverables or []),
+        "requested_at": now_ts(),
+        "requested_by": approved_by,
+    }
+    append_log(
+        state,
+        category="STAGE_GATE",
+        severity="MAJOR",
+        actor_label=approved_by,
+        target_label="VERIFY_CONCLUDE",
+        action="RESEARCH_CONCLUDED_DUAL_VERIFIED",
+        detail=f"项目经阶段 5 前后双闸 PASS 正式结题：{summary or '双闸零缺陷通过'}。",
+        verdict="CONCLUDED",
+        evidence_refs=list(final_deliverables or []),
+    )
+    create_checkpoint(state, label=f"阶段 5 双闸结题（迭代 #{curr_iter}）", trigger="RESEARCH_CONCLUDED")
+    save_state(state)
+    return state
+
+
 def rewind_stage(
     state: dict[str, Any],
     target_stage: str,
@@ -1517,6 +1751,10 @@ def rewind_stage(
     5. 先写 stage_rewinds 再原子落盘检查点 CP-XXX，确保快照与账本 100% 一致！
     """
     ensure_dirs()
+    if state.get("global_frozen") and not unfreeze:
+        raise RuntimeError(
+            f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），请先解冻或显式传入 unfreeze=True 再执行科学阶段回退！"
+        )
     curr_stage = state.get("research_stage", "IDLE")
     if target_stage not in STAGE_ORDER:
         raise ValueError(f"INVALID_REWIND_TARGET: {target_stage} 必须是 {STAGE_ORDER} 之一")
@@ -1687,7 +1925,7 @@ def rewind_stage(
         )
 
     # 先写入 stage_rewinds 再落盘 checkpoint，确保 CP-XXX.json 快照完整包含本次回退记录！
-    next_cp_seq = max((int(c.get("seq", 0)) for c in state.get("checkpoints", [])), default=0) + 1
+    next_cp_seq = max((int(c.get("seq") or 0) for c in state.get("checkpoints", [])), default=0) + 1
     next_cp_id = f"CP-{next_cp_seq:03d}"
     rewind_rec = {
         "rewind_id": rewind_id,
@@ -1742,9 +1980,32 @@ def upsert_agent(
         )
 
     stage = state.get("research_stage", "IDLE")
-    iter_no = int(state.get("research_iteration", 1))
+    iter_no = int(state.get("research_iteration") or 1)
     meta = ROLE_META[role_id]
     existing = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
+
+    # 强制会话身份隔离：严禁子 Agent 复用外层守护壳 router_conversation_id，也严禁两个不同活跃角色共享同一 conversation_id 假装独立双审！
+    clean_cid = str(conversation_id or "").strip()
+    if clean_cid:
+        router_cid = str(state.get("router_conversation_id") or "").strip()
+        if router_cid and clean_cid == router_cid:
+            raise ValueError(
+                f"ROUTER_CONVERSATION_ISOLATION_VIOLATION: 子 Agent {agent_id} ({role_id}) 严禁复用外层极简守护壳会话 ID ({router_cid})，必须通过 invoke_subagent 创建独立后台会话！"
+            )
+        dup_holder = next(
+            (
+                a for a in state.get("agents", [])
+                if a.get("agent_id") != agent_id
+                and str(a.get("conversation_id") or "").strip() == clean_cid
+                and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")
+                and a.get("live_state") not in ("killed", "archived")
+            ),
+            None,
+        )
+        if dup_holder is not None:
+            raise ValueError(
+                f"DUPLICATE_CONVERSATION_ID_VIOLATION: 会话 ID {clean_cid} 已被活跃节点 {dup_holder['agent_id']} ({dup_holder['role_id']}) 占用，严禁两个角色复用同一真实子会话伪装独立审稿！"
+            )
 
     # 严格单例锁（唯一独立科研主管绝不允许并存两个活跃实例，必须经 complete_agent_rotation 换代！）
     if existing is None and role_id in SINGLETON_ROLES:
@@ -1925,13 +2186,37 @@ def record_dispatch_started(
     ag = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
     if not ag:
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
+    if ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or ag.get("live_state") in ("killed", "archived"):
+        raise RuntimeError(
+            f"AGENT_INACTIVE_OR_KILLED: 节点 {agent_id} 状态为 {ag.get('status')}/{ag.get('live_state')}，已终止或归档，严禁向死节点派活！"
+        )
 
     curr_stage = state.get("research_stage", "IDLE")
+    curr_iter = int(state.get("research_iteration") or 1)
     allowed = STAGE_ALLOWED_ROLES.get(curr_stage, GOVERNANCE_ROLES)
     if ag.get("role_id") not in allowed:
         raise RuntimeError(
             f"STAGE_ROLE_ISOLATION_VIOLATION: 节点 {agent_id} ({ag.get('role_id')}) 不属于当前阶段 {curr_stage}，严禁继续派活！请先调用 sanitize_stage_agents() 清理旧阶段残留节点。"
         )
+
+    # 阶段 5 铁律硬锁：未获 xq_result_verifier 第一闸 (RESULT_VERIFICATION PASS 且无更新 VETO) 前，严禁派发 xq_paper_writer 撰写论文结论！
+    if curr_stage == "VERIFY_CONCLUDE" and ag.get("role_id") == "paper_writer" and not is_handoff_draft_task:
+        has_gate1_pass = any(
+            _infer_audit_stage(a) == "VERIFY_CONCLUDE"
+            and int(a.get("iteration") or 1) == curr_iter
+            and a.get("verdict") == "PASS"
+            and _infer_auditor_role_id(a) == "result_verifier"
+            and str(a.get("audit_type") or "").upper() == "RESULT_VERIFICATION"
+            for a in state.get("audits", [])
+        )
+        gate1_revoked = any(
+            str(v.get("audit_type") or "").upper() == "RESULT_VERIFICATION"
+            for v in get_unresolved_stage_vetoes(state, "VERIFY_CONCLUDE", iteration=curr_iter)
+        )
+        if not has_gate1_pass or gate1_revoked:
+            raise RuntimeError(
+                "STAGE5_VERIFIER_GATE1_REQUIRED: 阶段 5 尚未取得统计与结果验真员 (xq_result_verifier) 的有效第一闸 RESULT_VERIFICATION PASS（或后续被新 VETO 推翻），严禁提前派发顶会论文编纂员 (xq_paper_writer) 成文！"
+            )
 
     threshold = float(ag.get("handoff_threshold_pct", 70))
     ctx_pct = float(ag.get("context_pct", 0.0))
@@ -2213,6 +2498,8 @@ def audit_runtime_handoff(
     1. 严禁自审 + 强制要求审核员为专职 handoff_auditor（仅当交接审核员自身满 70% 换代时，允许对等新代 handoff_auditor 或 chief_director 代审以破除死锁）；
     2. 真实映射 outgoing.tasks 并自动注入当前未闭环 VETO_BLOCKER 与历史斩杀 kill_id 到 G6 红线校验，杜绝“零任务死代码”或漏交高危项蒙混过关！
     """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁入库新论文！")
     import sys
 
     if str(BASE_DIR) not in sys.path:
@@ -2432,12 +2719,39 @@ def complete_agent_rotation(
     arch_label = "学术档案与沉淀编纂员 + 极简守护层"
     if archivist_agent_id:
         arch_ag = next((a for a in state.get("agents", []) if a["agent_id"] == archivist_agent_id), None)
-        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe":
-            raise PermissionError(f"ARCHIVIST_SCRIBE_REQUIRED: archivist_agent_id={archivist_agent_id!r} 不是在岗的 xq_archivist_scribe！")
+        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or arch_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or arch_ag.get("live_state") in ("killed", "archived"):
+            raise PermissionError(f"ARCHIVIST_SCRIBE_REQUIRED: archivist_agent_id={archivist_agent_id!r} 不是在岗活跃的 xq_archivist_scribe！")
         arch_label = display_name(arch_ag)
 
-    old_cid = out_ag.get("conversation_id", "")
-    next_gen = int(out_ag.get("generation", 1)) + 1
+    old_cid = str(out_ag.get("conversation_id") or "").strip()
+    inc_cid_clean = str(incoming_conversation_id or "").strip()
+    router_cid = str(state.get("router_conversation_id") or "").strip()
+    # 原子性预校验（严禁在修改 state 或落盘 vault 后才报错，并彻底堵死复用旧代 conversation_id 假换代！）
+    if inc_cid_clean:
+        if old_cid and inc_cid_clean == old_cid:
+            raise ValueError(
+                f"ROTATION_REUSED_OLD_CONVERSATION_ID: 新代 {incoming_agent_id} 严禁复用旧代即将退役的 conversation_id ({old_cid})，必须通过 invoke_subagent 启动全新独立后台会话！"
+            )
+        if router_cid and inc_cid_clean == router_cid:
+            raise ValueError(
+                f"ROUTER_CONVERSATION_ISOLATION_VIOLATION: 新代 {incoming_agent_id} 严禁复用外层守护壳会话 ID ({router_cid})！"
+            )
+        dup_holder = next(
+            (
+                a for a in state.get("agents", [])
+                if str(a.get("conversation_id") or "").strip() == inc_cid_clean
+                and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")
+                and a.get("live_state") not in ("killed", "archived")
+            ),
+            None,
+        )
+        if dup_holder is not None:
+            raise ValueError(
+                f"DUPLICATE_CONVERSATION_ID_VIOLATION: 会话 ID {inc_cid_clean} 已被活跃节点 {dup_holder['agent_id']} ({dup_holder['role_id']}) 占用，严禁复用！"
+            )
+
+    next_gen = int(out_ag.get("generation") or 1) + 1
+    iter_no = int(state.get("research_iteration") or 1)
 
     # 封存旧代入沉淀库（含 iter 与 handoff_id，彻底杜绝回退后迭代 #2 覆盖迭代 #1 档案！）
     archived = copy.deepcopy(out_ag)
@@ -2446,11 +2760,10 @@ def complete_agent_rotation(
     archived["archived_at"] = now_ts()
     archived["archived_by"] = arch_label
     archived["archived_in_stage"] = state.get("research_stage", "IDLE")
-    archived["archived_in_iteration"] = int(state.get("research_iteration", 1))
+    archived["archived_in_iteration"] = iter_no
     archived["successor_id"] = incoming_agent_id
     archived["handoff_id"] = handoff_id
     archived["life_summary"] = clean_ls
-    iter_no = int(state.get("research_iteration", 1))
     safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{out_ag['agent_id']}_iter{iter_no}_gen{out_ag.get('generation', 1)}_{handoff_id}")
     vault_file = VAULT_DIR / f"{safe_tag}.json"
     _atomic_write_text(vault_file, json.dumps(archived, ensure_ascii=False, indent=2))

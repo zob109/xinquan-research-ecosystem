@@ -1,4 +1,4 @@
-"""Standalone portable verification suite for xinquan-research-ecosystem v12.1."""
+"""Standalone portable verification suite for xinquan-research-ecosystem v12.5."""
 from __future__ import annotations
 
 import hashlib
@@ -841,6 +841,409 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertEqual(len(raw), int(size_str), f"Byte size mismatch for {rel}: actual={len(raw)} vs SKILL.md={size_str}")
             actual_sha = hashlib.sha256(raw).hexdigest()[:12]
             self.assertEqual(actual_sha, expected_sha, f"SHA-256 mismatch for {rel}: actual={actual_sha} vs SKILL.md={expected_sha}")
+
+    def test_v12_5_zero_bypass_security_locks_chronological_veto_stage4_stage5_paper_and_sync(self) -> None:
+        """Full v12.5 red-team regression: auditor RBAC, chronological veto, Stage 4 dual/per-exp/all-killed, Stage 5 dual-gate, cid isolation, anti-fake-rotation, frozen parity, null iter, register_paper, sync manifest."""
+        import copy
+        import importlib.util
+        import shutil
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_dir = pathlib.Path(td)
+            lr.set_base_dir(tmp_dir)
+            st = lr.create_empty_state(
+                project_name="v12.5 零绕过攻防验证",
+                router_conversation_id="conv-router-v125",
+                artifact_dir=str(tmp_dir),
+            )
+            # 1. conversation_id isolation: router cid & duplicate active cid blocked
+            with self.assertRaises(ValueError) as ctx_r:
+                lr.upsert_agent(st, agent_id="AGT-CHIEF-BAD", role_id="chief_director", conversation_id="conv-router-v125")
+            self.assertIn("ROUTER_CONVERSATION_ISOLATION_VIOLATION", str(ctx_r.exception))
+
+            lr.upsert_agent(st, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="conv-chief-1")
+            with self.assertRaises(ValueError) as ctx_d:
+                lr.upsert_agent(st, agent_id="AGT-ARCH-DUP", role_id="archivist_scribe", conversation_id="conv-chief-1")
+            self.assertIn("DUPLICATE_CONVERSATION_ID_VIOLATION", str(ctx_d.exception))
+
+            # 2. register_paper grounding + deduplication
+            pdf_path = tmp_dir / "papers" / "2501.00099.pdf"
+            pdf_path.parent.mkdir(parents=True, exist_ok=True)
+            pdf_bytes = b"%PDF-1.7\n1 0 obj << /Title (v12.5 Paper) >> endobj\n"
+            pdf_path.write_bytes(pdf_bytes)
+            pdf_sha = hashlib.sha256(pdf_bytes).hexdigest()
+
+            with self.assertRaises(ValueError) as ctx_pf:
+                lr.register_paper(
+                    st,
+                    {
+                        "paper_id": "P-BAD",
+                        "arxiv_id": "2501.00099",
+                        "title": "Fake Paper",
+                        "local_path": str(pdf_path),
+                        "sha256": "0" * 64,
+                        "size_bytes": len(pdf_bytes),
+                        "fetch_status": "VERIFIED_LOCAL",
+                        "acceptance_status": "ACCEPTED",
+                        "accepted_venue": "ICML 2025",
+                    },
+                )
+            self.assertIn("PAPER_GROUNDING_FAILED", str(ctx_pf.exception))
+
+            lr.register_paper(
+                st,
+                {
+                    "paper_id": "P-01",
+                    "arxiv_id": "2501.00099v1",
+                    "title": "Grounded Paper v1",
+                    "authors": ["Alice", "Bob"],
+                    "local_path": str(pdf_path),
+                    "sha256": pdf_sha,
+                    "size_bytes": len(pdf_bytes),
+                    "fetch_status": "VERIFIED_LOCAL",
+                    "acceptance_status": "ACCEPTED",
+                    "accepted_venue": "ICML 2025",
+                    "acceptance_evidence": "arXiv comment: Accepted to ICML 2025",
+                },
+            )
+            lr.register_paper(
+                st,
+                {
+                    "paper_id": "P-01",
+                    "arxiv_id": "2501.00099v2",
+                    "title": "Grounded Paper v2",
+                    "authors": ["Alice", "Bob"],
+                    "local_path": str(pdf_path),
+                    "sha256": pdf_sha,
+                    "size_bytes": len(pdf_bytes),
+                    "fetch_status": "VERIFIED_LOCAL",
+                    "acceptance_status": "ACCEPTED",
+                    "accepted_venue": "ICML 2025",
+                    "acceptance_evidence": "arXiv comment: Accepted to ICML 2025",
+                },
+            )
+            self.assertEqual(len(st["papers"]), 1)
+            self.assertEqual(st["papers"][0]["title"], "Grounded Paper v2")
+
+            # 3. Advance IDLE -> SURVEY -> IDEA_DESIGN -> test non-auditor forged PASS, invalid verdict, and chronological PASS->VETO!
+            st, _ = lr.advance_stage(st, "SURVEY")
+            lr.upsert_agent(st, agent_id="AGT-BASE-1", role_id="baseline_inspector", conversation_id="conv-base-1")
+            lr.register_audit(
+                st,
+                audit_id="AUD-S1-PASS",
+                auditor_agent_id="AGT-BASE-1",
+                target_subject="Survey",
+                audit_type="PAPER_GROUNDING",
+                verdict="PASS",
+                summary="Survey verified",
+            )
+            st, _ = lr.advance_stage(st, "IDEA_DESIGN")
+            lr.upsert_agent(st, agent_id="AGT-TH-1", role_id="theory_architect", conversation_id="conv-th-1")
+            lr.upsert_agent(st, agent_id="AGT-RT-1", role_id="idea_redteam_reviewer", conversation_id="conv-rt-1")
+
+            # Author forging PASS blocked
+            with self.assertRaises(PermissionError) as ctx_rbac:
+                lr.register_audit(
+                    st,
+                    audit_id="AUD-S2-FAKE",
+                    auditor_agent_id="AGT-TH-1",
+                    target_subject="My own idea",
+                    audit_type="IDEA_REDTEAM",
+                    verdict="PASS",
+                    summary="Self-forged pass",
+                )
+            self.assertIn("AUDITOR_ROLE_REQUIRED_FOR_STAGE", str(ctx_rbac.exception))
+
+            # Arbitrary verdict blocked
+            with self.assertRaises(ValueError) as ctx_v:
+                lr.register_audit(
+                    st,
+                    audit_id="AUD-S2-BAD-V",
+                    auditor_agent_id="AGT-RT-1",
+                    target_subject="Idea",
+                    audit_type="IDEA_REDTEAM",
+                    verdict="LOOKS_OK",
+                    summary="Invalid verdict",
+                )
+            self.assertIn("INVALID_AUDIT_VERDICT", str(ctx_v.exception))
+
+            # Chronological PASS -> newer VETO_BLOCKER MUST NOT be swallowed by older PASS!
+            lr.register_audit(
+                st,
+                audit_id="AUD-S2-P1",
+                auditor_agent_id="AGT-RT-1",
+                target_subject="Idea-A",
+                audit_type="IDEA_REDTEAM",
+                verdict="PASS",
+                summary="Initial pass",
+            )
+            lr.register_audit(
+                st,
+                audit_id="AUD-S2-V2",
+                auditor_agent_id="AGT-RT-1",
+                target_subject="Idea-A",
+                audit_type="IDEA_REDTEAM",
+                verdict="VETO_BLOCKER",
+                summary="Found counterexample later!",
+            )
+            # Also inject JSON null iteration / seq to confirm null-safety
+            st["audits"].append({"audit_id": "AUD-LEGACY-NULL", "stage": "SURVEY", "iteration": None, "verdict": "PASS"})
+            st["checkpoints"].append({"seq": None, "checkpoint_id": "CP-NULL"})
+            unresolved_s2 = lr.get_unresolved_stage_vetoes(st, "IDEA_DESIGN")
+            self.assertEqual([a["audit_id"] for a in unresolved_s2], ["AUD-S2-V2"])
+            with self.assertRaises(RuntimeError) as ctx_s2b:
+                lr.advance_stage(st, "EXP_PLAN")
+            self.assertIn("STAGE_AUDIT_VETO_UNRESOLVED", str(ctx_s2b.exception))
+
+            # Newer PASS supersedes AUD-S2-V2
+            lr.register_audit(
+                st,
+                audit_id="AUD-S2-P3",
+                auditor_agent_id="AGT-RT-1",
+                target_subject="Idea-A",
+                audit_type="IDEA_REDTEAM",
+                verdict="PASS",
+                summary="Counterexample fixed",
+            )
+            st, _ = lr.advance_stage(st, "EXP_PLAN")
+
+            # 4. Stage 3 -> Stage 4 dual-audit & per-experiment isolation & partial-kill & all-killed
+            lr.upsert_agent(st, agent_id="AGT-FA-1", role_id="plan_fairness_auditor", conversation_id="conv-fa-1")
+            lr.register_audit(
+                st,
+                audit_id="AUD-S3-PASS",
+                auditor_agent_id="AGT-FA-1",
+                target_subject="Exp Plan",
+                audit_type="PLAN_FAIRNESS",
+                verdict="PASS",
+                summary="Fair plan",
+            )
+            st, _ = lr.advance_stage(st, "EXP_EXECUTION")
+            lr.register_experiment(st, exp_id="EXP-1", name="Branch 1", idea_id="IDEA-1")
+            lr.register_experiment(st, exp_id="EXP-2", name="Branch 2", idea_id="IDEA-2")
+            lr.upsert_agent(st, agent_id="AGT-CA-1", role_id="code_auditor", experiment_id="EXP-1", conversation_id="conv-ca-1")
+            lr.upsert_agent(st, agent_id="AGT-EA-1", role_id="experiment_auditor", experiment_id="EXP-1", conversation_id="conv-ea-1")
+            lr.upsert_agent(st, agent_id="AGT-CA-2", role_id="code_auditor", experiment_id="EXP-2", conversation_id="conv-ca-2")
+            lr.upsert_agent(st, agent_id="AGT-EA-2", role_id="experiment_auditor", experiment_id="EXP-2", conversation_id="conv-ea-2")
+
+            # EXP-1 VETO + EXP-2 code PASS must NOT clear EXP-1 VETO!
+            lr.register_audit(
+                st,
+                audit_id="AUD-E1-CODE-VETO",
+                auditor_agent_id="AGT-CA-1",
+                target_subject="EXP-1 code",
+                audit_type="CODE_AUDIT",
+                verdict="VETO_BLOCKER",
+                summary="Leakage in EXP-1",
+            )
+            lr.register_audit(
+                st,
+                audit_id="AUD-E2-CODE-PASS",
+                auditor_agent_id="AGT-CA-2",
+                target_subject="EXP-2 code",
+                audit_type="CODE_AUDIT",
+                verdict="PASS",
+                summary="EXP-2 code clean",
+            )
+            self.assertEqual([a["audit_id"] for a in lr.get_unresolved_stage_vetoes(st, "EXP_EXECUTION")], ["AUD-E1-CODE-VETO"])
+
+            # Partial branch stop-loss kills EXP-1; its old VETO must no longer deadlock EXP-2!
+            st, _ = lr.kill_experiment(st, "EXP-1", reason="Triggered K1", triggered_by="Chief")
+            self.assertEqual(lr.get_unresolved_stage_vetoes(st, "EXP_EXECUTION"), [])
+
+            # Still blocked because EXP-2 only has code_auditor PASS (missing experiment_auditor)!
+            with self.assertRaises(RuntimeError) as ctx_dual:
+                lr.advance_stage(st, "VERIFY_CONCLUDE")
+            self.assertIn("STAGE_EXIT_DUAL_AUDIT_INCOMPLETE", str(ctx_dual.exception))
+
+            # Test all-killed branch: if EXP-2 is also killed, advancing empty-handed to Stage 5 MUST fail!
+            st_all_killed = copy.deepcopy(st)
+            lr.register_audit(
+                st_all_killed,
+                audit_id="AUD-E2-EXP-PASS-TMP",
+                auditor_agent_id="AGT-EA-2",
+                target_subject="EXP-2",
+                audit_type="EXPERIMENT_AUDIT",
+                verdict="PASS",
+                summary="tmp",
+            )
+            st_all_killed, _ = lr.kill_experiment(st_all_killed, "EXP-2", reason="Triggered K2", triggered_by="Chief")
+            with self.assertRaises(RuntimeError) as ctx_none:
+                lr.advance_stage(st_all_killed, "VERIFY_CONCLUDE")
+            self.assertIn("STAGE4_NO_SURVIVING_EXPERIMENTS", str(ctx_none.exception))
+
+            # Give EXP-2 experiment_auditor PASS -> Stage 4 -> Stage 5 unlocks cleanly!
+            lr.register_audit(
+                st,
+                audit_id="AUD-E2-EXP-PASS",
+                auditor_agent_id="AGT-EA-2",
+                target_subject="EXP-2 metrics",
+                audit_type="EXPERIMENT_AUDIT",
+                verdict="PASS",
+                summary="EXP-2 statistically fair and beating baseline",
+            )
+            st, _ = lr.advance_stage(st, "VERIFY_CONCLUDE")
+
+            # 5. Stage 5 Gate 1 (RESULT_VERIFICATION) lock, revocation, and Gate 2 conclude_research()
+            lr.upsert_agent(st, agent_id="AGT-RV-1", role_id="result_verifier", conversation_id="conv-rv-1")
+            lr.upsert_agent(st, agent_id="AGT-PW-1", role_id="paper_writer", conversation_id="conv-pw-1")
+            with self.assertRaises(RuntimeError) as ctx_g1:
+                lr.record_dispatch_started(
+                    st,
+                    agent_id="AGT-PW-1",
+                    title="Write paper too early",
+                    input_from="Chief",
+                    input_prompt="Draft paper before verification",
+                )
+            self.assertIn("STAGE5_VERIFIER_GATE1_REQUIRED", str(ctx_g1.exception))
+
+            lr.register_audit(
+                st,
+                audit_id="AUD-S5-G1-PASS1",
+                auditor_agent_id="AGT-RV-1",
+                target_subject="Raw logs",
+                audit_type="RESULT_VERIFICATION",
+                verdict="PASS",
+                summary="Gate 1 passed",
+            )
+            lr.record_dispatch_started(
+                st,
+                agent_id="AGT-PW-1",
+                title="Draft paper after Gate 1",
+                input_from="Chief",
+                input_prompt="Draft manuscript from verified logs",
+            )
+            # Gate 1 revoked by newer VETO -> paper_writer locked again!
+            lr.register_audit(
+                st,
+                audit_id="AUD-S5-G1-VETO2",
+                auditor_agent_id="AGT-RV-1",
+                target_subject="Raw logs",
+                audit_type="RESULT_VERIFICATION",
+                verdict="VETO_BLOCKER",
+                summary="Seed-3 outlier discovered",
+            )
+            with self.assertRaises(RuntimeError) as ctx_g1_rev:
+                lr.record_dispatch_started(
+                    st,
+                    agent_id="AGT-PW-1",
+                    title="Keep writing after revoke",
+                    input_from="Chief",
+                    input_prompt="Continue writing",
+                )
+            self.assertIn("STAGE5_VERIFIER_GATE1_REQUIRED", str(ctx_g1_rev.exception))
+
+            # Re-pass Gate 1 -> conclude_research still blocked without Gate 2 FINAL_MANUSCRIPT_AUDIT
+            lr.register_audit(
+                st,
+                audit_id="AUD-S5-G1-PASS3",
+                auditor_agent_id="AGT-RV-1",
+                target_subject="Raw logs",
+                audit_type="RESULT_VERIFICATION",
+                verdict="PASS",
+                summary="Seed-3 verified",
+            )
+            with self.assertRaises(RuntimeError) as ctx_g2:
+                lr.conclude_research(st, summary="Attempt early conclude")
+            self.assertIn("STAGE5_DUAL_GATE_INCOMPLETE", str(ctx_g2.exception))
+
+            lr.register_audit(
+                st,
+                audit_id="AUD-S5-G2-PASS",
+                auditor_agent_id="AGT-RV-1",
+                target_subject="Final manuscript",
+                audit_type="FINAL_MANUSCRIPT_AUDIT",
+                verdict="PASS",
+                summary="Manuscript numbers match raw logs 100%",
+            )
+            lr.conclude_research(st, summary="All Stage 5 dual gates passed", final_deliverables=["paper.pdf"])
+            self.assertEqual(st["stage_gate"]["status"], "CONCLUDED")
+
+            # 6. Anti-fake-rotation & atomicity: complete_agent_rotation reusing old_cid fails WITHOUT corrupting state["agents"]
+            lr.upsert_agent(st, agent_id="AGT-HO-1", role_id="handoff_auditor", conversation_id="conv-ho-1")
+            st["agents"][0]["context_pct"] = 72.0
+            good_pkg = _good_handoff_pkg()
+            ho_res = lr.audit_runtime_handoff(
+                st,
+                handoff_id="HO-CHIEF-V125",
+                outgoing_agent_id="AGT-CHIEF-1",
+                incoming_label="Chief Gen-2",
+                auditor_agent_id="AGT-HO-1",
+                pkg_dict=good_pkg,
+                auto_inject_blockers=False,
+            )
+            self.assertEqual(ho_res["verdict"], "PASS")
+            with self.assertRaises(ValueError) as ctx_fake_rot:
+                lr.complete_agent_rotation(
+                    st,
+                    handoff_id="HO-CHIEF-V125",
+                    outgoing_agent_id="AGT-CHIEF-1",
+                    incoming_agent_id="AGT-CHIEF-2",
+                    incoming_conversation_id="conv-chief-1",  # Reusing old cid!
+                    life_summary=good_pkg["life_summary"],
+                )
+            self.assertIn("ROTATION_REUSED_OLD_CONVERSATION_ID", str(ctx_fake_rot.exception))
+            # Atomicity check: AGT-CHIEF-1 MUST still be intact in state["agents"]!
+            self.assertTrue(any(a["agent_id"] == "AGT-CHIEF-1" for a in st["agents"]))
+
+            # 7. Global frozen parity + dead-agent dispatch lock
+            st, _ = lr.emergency_stop(st, reason="Red-team freeze test")
+            with self.assertRaises(RuntimeError) as ctx_fr1:
+                lr.rewind_stage(st, "IDEA_DESIGN", reason="test", rewind_kind="SCOPE_RESET", unfreeze=False)
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr1.exception))
+            with self.assertRaises(RuntimeError) as ctx_fr2:
+                lr.audit_runtime_handoff(
+                    st,
+                    handoff_id="HO-FRZ",
+                    outgoing_agent_id="AGT-CHIEF-1",
+                    incoming_label="Gen-2",
+                    auditor_agent_id="AGT-HO-1",
+                    pkg_dict=good_pkg,
+                )
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr2.exception))
+            with self.assertRaises(RuntimeError) as ctx_fr3:
+                lr.register_paper(st, st["papers"][0])
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr3.exception))
+            with self.assertRaises(RuntimeError) as ctx_fr4:
+                lr.conclude_research(st, summary="Frozen conclude")
+            self.assertIn("ECOSYSTEM_FROZEN", str(ctx_fr4.exception))
+
+            # Unfreeze flag ONLY (without archiving killed agents) -> dispatching to FROZEN_KILLED agent MUST fail!
+            st_unfrozen = copy.deepcopy(st)
+            st_unfrozen["global_frozen"] = False
+            with self.assertRaises(RuntimeError) as ctx_dead:
+                lr.record_dispatch_started(
+                    st_unfrozen,
+                    agent_id="AGT-RV-1",
+                    title="Revive dead agent",
+                    input_from="Chief",
+                    input_prompt="Wake up",
+                )
+            self.assertIn("AGENT_INACTIVE_OR_KILLED", str(ctx_dead.exception))
+
+            # rewind_stage(..., unfreeze=True) succeeds cleanly even from frozen state
+            st, _ = lr.rewind_stage(st, "IDEA_DESIGN", reason="Clean scope reset", rewind_kind="SCOPE_RESET", unfreeze=True)
+            self.assertFalse(st["global_frozen"])
+            self.assertEqual(st["research_stage"], "IDEA_DESIGN")
+
+            # 8. sync_to_workspace.py manifest verifier
+            spec = importlib.util.spec_from_file_location("sync_to_workspace", REPO_ROOT / "scripts" / "sync_to_workspace.py")
+            sync_mod = importlib.util.module_from_spec(spec)
+            assert spec and spec.loader
+            spec.loader.exec_module(sync_mod)
+            sync_mod.verify_source_against_skill_md(REPO_ROOT)
+
+            tampered = tmp_dir / "tampered_repo"
+            tampered.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(REPO_ROOT / "SKILL.md", tampered / "SKILL.md")
+            for rel in sync_mod.CORE_FILES:
+                dst = tampered / rel
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(REPO_ROOT / rel, dst)
+            (tampered / "models.py").write_bytes(b"# tampered\n")
+            with self.assertRaises(RuntimeError) as ctx_mm:
+                sync_mod.verify_source_against_skill_md(tampered)
+            self.assertIn("SKILL_MANIFEST_MISMATCH", str(ctx_mm.exception))
 
 
 if __name__ == "__main__":

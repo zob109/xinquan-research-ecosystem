@@ -1,8 +1,8 @@
-# 心泉科研生态系统 v12.4（Xinquan Research Ecosystem）
+# 心泉科研生态系统 v12.5（Xinquan Research Ecosystem）
 
-Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 六道运行时代码硬锁（含防绕开交接审核员与波次退役必经沉淀编纂员） + 新会话零残留自动清旧接管 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」** 科研生态系统：
+Antigravity 原生 **「极简守护层 + 同级平铺可 70% 真实换代科研主管 `Gen-N` + 五阶段严格专职隔离 15 角色子 Agent 群 + 零绕过全链路运行时硬锁（含阶段审稿官防伪造 PASS、阶段 4 逐实验组双审与全斩杀拦路、阶段 5 前后双闸与结题闸门 `conclude_research`、真实会话 ID 隔离与防假换代、论文物理验真入库 `register_paper` 与 `sync_to_workspace` SHA-256 原子同步预检） + 新会话零残留自动清旧接管 + 实验失败斩杀安全阶段回退与灰阶可折叠探索分支」** 科研生态系统：
 
-- **五阶段 15 角色严格专职隔离 + 六道运行时硬锁（代码级强制，彻底零混用、零绕审、零模板灌水）**：
+- **五阶段 15 角色严格专职隔离 + 零绕过运行时硬锁（代码级强制，零混用、零自签、零绕审、零假换代）**：
   - **跨阶段治理（3 角色）**：`xq_chief_session`（唯一独立科研主管 `xhigh` · 单例硬锁）、`xq_handoff_auditor`（10 闸 6 红线换代审核员 · 代码硬锁防偷开 `Gen-2`/同岗替代，并破除自身换代死锁）、`xq_archivist_scribe`（学术档案与沉淀编纂员 · `retire_completed_agent()` 波次完工封存与斩杀尸检必经编纂官，大屏未唤醒时显示灰阶待命态）
   - **阶段 1 `SURVEY`（3 角色）**：`xq_literature_scout`（专项文献调研员）+ `xq_survey_synthesizer`（前沿综述综合员）↔ `xq_baseline_inspector`（文献与基线纠察员）
   - **阶段 2 `IDEA_DESIGN`（2 角色）**：`xq_theory_architect`（理论与 Idea 架构师）↔ `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 授权调用 `paper_fetcher.py` 落盘撞车反证论文）

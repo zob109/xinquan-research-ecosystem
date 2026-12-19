@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import pathlib
+import re
 import shutil
 
 CORE_FILES = [
@@ -27,6 +29,27 @@ def sha256_prefix(p: pathlib.Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()[:12]
 
 
+def verify_source_against_skill_md(repo_root: pathlib.Path) -> None:
+    skill_md = repo_root / "SKILL.md"
+    if not skill_md.is_file():
+        return
+    rows = re.findall(
+        r"\|\s*`([^`]+)`\s*\|[^|]+\|\s*(\d+)\s*\|\s*`([0-9a-f]{12})`\s*\|",
+        skill_md.read_text(encoding="utf-8"),
+    )
+    manifest = {rel: (int(sz), sha) for rel, sz, sha in rows}
+    for rel in CORE_FILES:
+        if rel in manifest:
+            src = repo_root / rel
+            exp_sz, exp_sha = manifest[rel]
+            raw = src.read_bytes()
+            act_sha = hashlib.sha256(raw).hexdigest()[:12]
+            if len(raw) != exp_sz or act_sha != exp_sha:
+                raise RuntimeError(
+                    f"SKILL_MANIFEST_MISMATCH: {rel} 源文件 ({len(raw)} B, {act_sha}) 与 SKILL.md 声明 ({exp_sz} B, {exp_sha}) 不一致！"
+                )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Sync Xinquan Research Ecosystem framework files into a workspace.")
     parser.add_argument(
@@ -34,9 +57,17 @@ def main() -> None:
         default="/home/antigravity/xinquan_research_ecosystem",
         help="Target workspace runtime directory (default: /home/antigravity/xinquan_research_ecosystem)",
     )
+    parser.add_argument(
+        "--skip-manifest-check",
+        action="store_true",
+        help="Skip verifying source files against SKILL.md SHA-256 table before syncing",
+    )
     args = parser.parse_args()
 
     repo_root = pathlib.Path(__file__).resolve().parent.parent
+    if not args.skip_manifest_check:
+        verify_source_against_skill_md(repo_root)
+
     target_root = pathlib.Path(args.target).resolve()
     (target_root / "assets").mkdir(parents=True, exist_ok=True)
     (target_root / "references").mkdir(parents=True, exist_ok=True)
@@ -44,7 +75,9 @@ def main() -> None:
     for rel in CORE_FILES:
         src = repo_root / rel
         dst = target_root / rel
-        shutil.copy2(src, dst)
+        tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
+        shutil.copy2(src, tmp)
+        os.replace(tmp, dst)
         assert sha256_prefix(src) == sha256_prefix(dst)
         print(f"[SYNCED] {rel:34s} {dst.stat().st_size:6d} B  sha256={sha256_prefix(dst)}")
 

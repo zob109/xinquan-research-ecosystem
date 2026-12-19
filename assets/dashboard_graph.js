@@ -2,7 +2,11 @@
     "use strict";
 
     // 由 Antigravity 主会话真实写入的生态状态（零假模拟、零外部 API Key！）
-    const STATE = __REAL_STATE_JSON__;
+    const STATE = __REAL_STATE_JSON__ || {};
+    const asArr = (v) => (Array.isArray(v) ? v : []);
+    const asStr = (v, d = "") => (v == null ? d : String(v));
+    const safeNum = (v, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
+    const tailId = (v, n = 6) => asStr(v).slice(-n);
 
     const STAGE_ORDER = ["SURVEY", "IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"];
     const STAGE_META = {
@@ -18,8 +22,8 @@
       tab: "stage",
       selectedAgentId: null,
       drawerTab: "io",
-      selectedHandoffId: (STATE.handoffs && STATE.handoffs[0]?.handoff_id) || null,
-      selectedVaultId: (STATE.archived_agents && STATE.archived_agents[0]?.agent_id) || null,
+      selectedHandoffId: (asArr(STATE.handoffs)[0]?.handoff_id) || null,
+      selectedVaultId: (asArr(STATE.archived_agents)[0]?.agent_id) || null,
       modal: null,
       netZoom: 0.94,
       netOnlyAlerts: false,
@@ -42,8 +46,9 @@
     const getActiveStageAgents = () => {
       const currStage = STATE.research_stage || "IDLE";
       const allowedRoles = STAGE_ALLOWED_UI[currStage] || STAGE_ALLOWED_UI.IDLE;
-      return (STATE.agents || []).filter(a =>
-        allowedRoles.has(a.role_id)
+      return asArr(STATE.agents).filter(a =>
+        a && typeof a === "object"
+        && allowedRoles.has(a.role_id)
         && a.status !== "ARCHIVED"
         && a.status !== "FROZEN_KILLED"
         && a.live_state !== "killed"
@@ -61,7 +66,12 @@
       }
       return out;
     };
-    const displayName = (ag) => `${ag.role_name}${ag.experiment_id ? ` [${ag.experiment_id}]` : ag.scope_tag ? ` [${ag.scope_tag}]` : ""} Gen-${ag.generation || 1}`;
+    const displayName = (ag) => {
+      if (!ag || typeof ag !== "object") return "未命名 Gen-1";
+      const base = asStr(ag.role_name || ag.role_id || "未命名");
+      const tag = ag.experiment_id ? ` [${asStr(ag.experiment_id)}]` : ag.scope_tag ? ` [${asStr(ag.scope_tag)}]` : "";
+      return `${base}${tag} Gen-${safeNum(ag.generation, 1)}`;
+    };
     const showToast = (msg) => {
       ui.toast = msg;
       renderToast();
@@ -121,14 +131,14 @@
         edges.push({ id: `${from}__${to}__${kind}`, from, to, kind, label, animated });
       };
 
-      const rawAgents = STATE.agents || [];
+      const rawAgents = asArr(STATE.agents).filter(a => a && typeof a === "object");
       const agents = getActiveStageAgents();
       const hiddenLegacyCnt = rawAgents.length - agents.length;
-      const allExps = STATE.experiments || [];
+      const allExps = asArr(STATE.experiments).filter(e => e && typeof e === "object");
       const KILLED_EXP_SET = new Set(["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"]);
       const exps = allExps.filter(e => !KILLED_EXP_SET.has(e.status));
       const killedExps = allExps.filter(e => KILLED_EXP_SET.has(e.status));
-      const activeExpIds = new Set(exps.map(e => e.exp_id));
+      const activeExpIds = new Set(exps.map(e => asStr(e.exp_id)));
       const scouts = agents.filter(a => a.role_id === "literature_scout");
       const stageSpecialistOrder = [
         "survey_synthesizer", "baseline_inspector",
@@ -154,10 +164,10 @@
       addEdge("NODE_USER", "NODE_GUARDIAN", "command", "主聊天框直达", true);
 
       const chief = agents.find(a => a.role_id === "chief_director");
-      const chiefNodeId = chief ? chief.agent_id : "NODE_CHIEF_IDLE";
+      const chiefNodeId = chief ? asStr(chief.agent_id) : "NODE_CHIEF_IDLE";
       if (chief) {
-        addNode({ id: chief.agent_id, kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${chief.conversation_id.slice(-6)}` : "独立子会话", r: 30, baseX: cx, baseY: 294, ctx: chief.context_pct || 0, live_state: chief.live_state });
-        addEdge("NODE_GUARDIAN", chief.agent_id, "command", "70%可真换代", true);
+        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: 294, ctx: safeNum(chief.context_pct, 0), live_state: asStr(chief.live_state, "idle") });
+        addEdge("NODE_GUARDIAN", asStr(chief.agent_id), "command", "70%可真换代", true);
       } else {
         addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: 294, ctx: 0 });
         addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", !STATE.global_frozen);
@@ -177,8 +187,9 @@
       const t2StartX = t2.length === 1 ? cx : (t2.length === 2 ? cx - t2Span : cx - ((t2.length - 1) * t2Span) / 2);
       t2.forEach((ag, i) => {
         const bx = t2.length === 1 ? cx : (t2.length === 2 ? (i === 0 ? cx - t2Span : cx + t2Span) : t2StartX + i * t2Span);
-        addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 24, baseX: bx, baseY: 438, ctx: ag.context_pct || 0, live_state: ag.live_state });
-        addEdge(chiefNodeId, ag.agent_id, "command", roleCmdLabel[ag.role_id] || "专职调度", true);
+        const agId = asStr(ag.agent_id);
+        addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 24, baseX: bx, baseY: 438, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+        addEdge(chiefNodeId, agId, "command", roleCmdLabel[ag.role_id] || "专职调度", true);
       });
       const pairLinks = [
         ["survey_synthesizer", "baseline_inspector", "综述↔纠察"],
@@ -197,28 +208,29 @@
       const bsAg = t2.find(a => a.role_id === "baseline_inspector");
       if (!synAg && thAg && bsAg) addEdge(thAg.agent_id, bsAg.agent_id, "peer", "综述↔纠察", false);
 
-      const paperCnt = (STATE.papers || []).length;
+      const paperCnt = asArr(STATE.papers).length;
       if (bsAg || scouts.length || paperCnt) {
-        const rightMostT2X = t2.length ? Math.max(...t2.map(a => byId[a.agent_id].baseX)) : cx + 180;
+        const rightMostT2X = t2.length ? Math.max(...t2.map(a => byId[asStr(a.agent_id)]?.baseX ?? cx)) : cx + 180;
         const anchorX = Math.min(canvasW - 95, rightMostT2X + 195);
         addNode({ id: "NODE_PAPER_VAULT", kind: "papers", role_id: "paper_vault", title: `论文实证库(${paperCnt}篇)`, effort: "", subtag: "磁盘 SHA-256", r: 22, baseX: anchorX, baseY: 438, ctx: 0 });
-        if (bsAg) addEdge("NODE_PAPER_VAULT", bsAg.agent_id, "paper", `实拉${paperCnt}篇`, true);
+        if (bsAg) addEdge("NODE_PAPER_VAULT", asStr(bsAg.agent_id), "paper", `实拉${paperCnt}篇`, true);
         else if (!t2.length && !scouts.length) addEdge(chiefNodeId, "NODE_PAPER_VAULT", "paper", `已沉淀${paperCnt}篇`, false);
       }
 
       if (scouts.length) {
         const startX = cx - ((scouts.length - 1) * scoutStep) / 2;
         scouts.forEach((sc, i) => {
+          const scId = asStr(sc.agent_id);
           addNode({
-            id: sc.agent_id, kind: "agent", agent: sc, role_id: "literature_scout",
+            id: scId, kind: "agent", agent: sc, role_id: "literature_scout",
             title: displayName(sc), effort: "high",
-            subtag: sc.conversation_id ? `会话:${sc.conversation_id.slice(-6)}` : sc.live_state,
-            r: 22, baseX: startX + i * scoutStep, baseY: 582, ctx: sc.context_pct || 0, live_state: sc.live_state
+            subtag: sc.conversation_id ? `会话:${tailId(sc.conversation_id, 6)}` : asStr(sc.live_state, "idle"),
+            r: 22, baseX: startX + i * scoutStep, baseY: 582, ctx: safeNum(sc.context_pct, 0), live_state: asStr(sc.live_state, "idle")
           });
-          addEdge(chiefNodeId, sc.agent_id, "command", sc.scope_tag || "专项深挖", true);
-          if (byId["NODE_PAPER_VAULT"]) addEdge("NODE_PAPER_VAULT", sc.agent_id, "paper", "", false);
-          if (synAg) addEdge(sc.agent_id, synAg.agent_id, "peer", "", false);
-          else if (thAg) addEdge(sc.agent_id, thAg.agent_id, "peer", "", false);
+          addEdge(chiefNodeId, scId, "command", asStr(sc.scope_tag || "专项深挖"), true);
+          if (byId["NODE_PAPER_VAULT"]) addEdge("NODE_PAPER_VAULT", scId, "paper", "", false);
+          if (synAg) addEdge(scId, asStr(synAg.agent_id), "peer", "", false);
+          else if (thAg) addEdge(scId, asStr(thAg.agent_id), "peer", "", false);
         });
       }
 
@@ -228,30 +240,35 @@
         const startX = cx - (exps.length * colW) / 2 + colW / 2;
         exps.forEach((exp, ei) => {
           const ex = startX + ei * colW;
-          const mems = agents.filter(a => a.experiment_id === exp.exp_id);
+          const expId = asStr(exp.exp_id);
+          const mems = agents.filter(a => asStr(a.experiment_id) === expId);
           const engs = mems.filter(a => a.role_id === "research_engineer");
           const cAuds = mems.filter(a => a.role_id === "code_auditor");
           const eAuds = mems.filter(a => a.role_id === "experiment_auditor");
           const vers = mems.filter(a => a.role_id === "result_verifier");
           const cH = vers.length ? 350 : 234;
-          clusters.push({ exp_id: exp.exp_id, name: exp.name, status: exp.status, killed: false, x: ex - colW * 0.46, y: expBaseY - 40, w: colW * 0.92, h: cH });
+          clusters.push({ exp_id: expId, name: asStr(exp.name || expId), status: asStr(exp.status), killed: false, x: ex - colW * 0.46, y: expBaseY - 40, w: colW * 0.92, h: cH });
           maxExpBottomY = Math.max(maxExpBottomY, expBaseY - 40 + cH);
           engs.forEach(ag => {
-            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex, baseY: expBaseY + 14, ctx: ag.context_pct || 0, live_state: ag.live_state });
-            addEdge(chiefNodeId, ag.agent_id, "command", exp.exp_id, true);
+            const agId = asStr(ag.agent_id);
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex, baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addEdge(chiefNodeId, agId, "command", expId, true);
           });
           const audY = engs.length ? expBaseY + 128 : expBaseY + 44;
           cAuds.forEach(ag => {
-            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex - 82, baseY: audY, ctx: ag.context_pct || 0, live_state: ag.live_state });
-            engs.forEach(en => addEdge(en.agent_id, ag.agent_id, "audit", "代码送审", true));
+            const agId = asStr(ag.agent_id);
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex - 82, baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", "代码送审", true));
           });
           eAuds.forEach(ag => {
-            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex + 82, baseY: audY, ctx: ag.context_pct || 0, live_state: ag.live_state });
-            engs.forEach(en => addEdge(en.agent_id, ag.agent_id, "audit", "公平送审", false));
+            const agId = asStr(ag.agent_id);
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex + 82, baseY: audY, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", "公平送审", false));
           });
           vers.forEach(ag => {
-            addNode({ id: ag.agent_id, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${ag.conversation_id.slice(-6)}` : ag.live_state, r: 22, baseX: ex, baseY: audY + 114, ctx: ag.context_pct || 0, live_state: ag.live_state });
-            addEdge(ag.agent_id, chiefNodeId, "feedback", "验真回传", false);
+            const agId = asStr(ag.agent_id);
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ex, baseY: audY + 114, ctx: safeNum(ag.context_pct, 0), live_state: asStr(ag.live_state, "idle") });
+            addEdge(agId, chiefNodeId, "feedback", "验真回传", false);
           });
         });
       }
@@ -263,25 +280,26 @@
         killedExps.forEach((kexp, ki) => {
           const kx = kStartX + ki * killedColW;
           const kH = 128;
+          const kExpId = asStr(kexp.exp_id || `KILLED-${ki + 1}`);
           clusters.push({
-            exp_id: kexp.exp_id,
-            name: kexp.name || kexp.exp_id,
-            status: kexp.status,
-            kill_reason: kexp.kill_reason || "",
+            exp_id: kExpId,
+            name: asStr(kexp.name || kExpId),
+            status: asStr(kexp.status),
+            kill_reason: asStr(kexp.kill_reason),
             killed: true,
             x: kx - killedColW * 0.45,
             y: kBaseY - 34,
             w: killedColW * 0.9,
             h: kH
           });
-          const knodeId = `NODE_KILLED_EXP_${kexp.exp_id}`;
+          const knodeId = `NODE_KILLED_EXP_${kExpId}`;
           addNode({
             id: knodeId,
             kind: "killed_exp",
             role_id: "killed_branch",
-            title: `${kexp.exp_id} · 已斩杀`,
+            title: `${kExpId} · 已斩杀`,
             effort: "",
-            subtag: (kexp.idea_id || kexp.name || "点击看尸检").slice(0, 12),
+            subtag: asStr(kexp.idea_id || kexp.name || "点击看尸检").slice(0, 12),
             r: 20,
             baseX: kx,
             baseY: kBaseY + 18,
@@ -297,21 +315,21 @@
       const hoAud = agents.find(a => a.role_id === "handoff_auditor");
       const arch = agents.find(a => a.role_id === "archivist_scribe");
       const hoX = Math.max(250, cx - 190), archX = Math.min(canvasW - 150, cx + 190);
-      const killedCnt = (STATE.killed_ideas || []).length;
-      const archCnt = (STATE.archived_agents || []).length + hiddenLegacyCnt;
+      const killedCnt = asArr(STATE.killed_ideas).length;
+      const archCnt = asArr(STATE.archived_agents).length + hiddenLegacyCnt;
       const showGovRow = Boolean(chief || hoAud || arch || archCnt || killedCnt || killedExps.length);
       let hoNodeId = "";
       let archNodeId = "";
       if (hoAud) {
-        hoNodeId = hoAud.agent_id;
-        addNode({ id: hoAud.agent_id, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${hoAud.conversation_id.slice(-6)}` : hoAud.live_state, r: 24, baseX: hoX, baseY: bottomY, ctx: hoAud.context_pct || 0, live_state: hoAud.live_state });
+        hoNodeId = asStr(hoAud.agent_id);
+        addNode({ id: hoNodeId, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${tailId(hoAud.conversation_id, 6)}` : asStr(hoAud.live_state, "idle"), r: 24, baseX: hoX, baseY: bottomY, ctx: safeNum(hoAud.context_pct, 0), live_state: asStr(hoAud.live_state, "idle") });
       } else if (showGovRow) {
         hoNodeId = "NODE_HANDOFF_STANDBY";
         addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "待命·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
       if (arch) {
-        archNodeId = arch.agent_id;
-        addNode({ id: arch.agent_id, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${arch.conversation_id.slice(-6)}` : arch.live_state, r: 23, baseX: archX, baseY: bottomY, ctx: arch.context_pct || 0, live_state: arch.live_state });
+        archNodeId = asStr(arch.agent_id);
+        addNode({ id: archNodeId, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${tailId(arch.conversation_id, 6)}` : asStr(arch.live_state, "idle"), r: 23, baseX: archX, baseY: bottomY, ctx: safeNum(arch.context_pct, 0), live_state: asStr(arch.live_state, "idle") });
       } else if (showGovRow) {
         archNodeId = "NODE_ARCHIVIST_STANDBY";
         addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "待命·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
@@ -327,7 +345,7 @@
         else if (hoNodeId) addEdge(hoNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {
           // 默认折叠态：对称对齐在工作交接审核员正下方（hoX），与沉淀库保持充裕间距，绝不压框
-          const kIdsPreview = killedExps.slice(0, 2).map(e => e.exp_id).join("·");
+          const kIdsPreview = killedExps.slice(0, 2).map(e => asStr(e.exp_id)).join("·");
           addNode({
             id: "NODE_KILLED_EXPLORED",
             kind: "killed_exp_group",
@@ -343,7 +361,7 @@
           });
           addEdge("NODE_KILLED_EXPLORED", "NODE_VAULT", "killed", "灰阶探索轨迹", false);
         } else if (killedExps.length && ui.showKilledExps) {
-          killedExps.forEach(kexp => addEdge(`NODE_KILLED_EXP_${kexp.exp_id}`, "NODE_VAULT", "killed", "尸检沉淀", false));
+          killedExps.forEach((kexp, ki) => addEdge(`NODE_KILLED_EXP_${asStr(kexp.exp_id || `KILLED-${ki + 1}`)}`, "NODE_VAULT", "killed", "尸检沉淀", false));
         }
       }
 
@@ -365,6 +383,7 @@
       const visEdges = ui.netOnlyAlerts ? g.edges.filter(e => ["command", "audit"].includes(e.kind)) : g.edges;
       const edgeMarkup = visEdges.map(e => {
         const a = g.byId[e.from], b = g.byId[e.to], st = styles[e.kind] || styles.command;
+        if (!a || !b) return "";
         const dx = b.x - a.x, dy = b.y - a.y, dist = Math.hypot(dx, dy) || 1;
         const sx = a.x + (dx / dist) * (a.r + 5), sy = a.y + (dy / dist) * (a.r + 5);
         const ex = b.x - (dx / dist) * (b.r + 9), ey = b.y - (dy / dist) * (b.r + 9);
@@ -414,8 +433,10 @@
             <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34d399"/></marker>
           </defs>
           ${g.clusters.map(c => {
-            const lbl = c.killed ? `🪦 ${c.exp_id} · ${c.name.slice(0, 10)}` : `${c.exp_id} · ${c.name.slice(0, 14)}`;
-            const badgeW = Math.min(c.w - 20, edgeTextW(lbl));
+            const cname = asStr(c.name || c.exp_id);
+            const cexpId = asStr(c.exp_id);
+            const lbl = c.killed ? `🪦 ${cexpId} · ${cname.slice(0, 10)}` : `${cexpId} · ${cname.slice(0, 14)}`;
+            const badgeW = Math.max(40, Math.min(c.w - 20, edgeTextW(lbl)));
             return `<g opacity="${c.killed ? "0.58" : "1"}"><rect x="${c.x}" y="${c.y}" width="${c.w}" height="${c.h}" rx="18" fill="${c.killed ? "rgba(100,116,139,0.06)" : "rgba(13,148,136,0.06)"}" stroke="${c.killed ? "rgba(148,163,184,0.36)" : "rgba(34,211,238,0.4)"}" stroke-width="1.3" stroke-dasharray="6 4"/><rect x="${c.x + 12}" y="${c.y - 12}" width="${badgeW}" height="22" rx="11" fill="#050e15" stroke="${c.killed ? "rgba(148,163,184,0.45)" : "rgba(34,211,238,0.5)"}" stroke-width="1"/><text x="${c.x + 21}" y="${c.y + 3}" fill="${c.killed ? "#94a3b8" : "#22d3ee"}" font-size="12" font-weight="600" ${c.killed ? 'text-decoration="line-through"' : ""}>${esc(lbl)}</text></g>`;
           }).join("")}
           ${edgeMarkup}
