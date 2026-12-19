@@ -63,7 +63,7 @@ VERDICT_CANONICAL_MAP = {
 _GATE_DEFAULT_KINDS = {"PLAN_REVIEW", "CODE_REVIEW", "CONFIG_REVIEW"}
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
-    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets\.json|token\.json|service[-_]account.*\.json|\.aws/credentials|\.ssh/config|\.?netrc|_netrc|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
+    r"(?:^|/)(?:\.env(?:\..*)?|auth\.json|credentials\.json|secrets?\.(?:json|ya?ml|toml|env|ini|conf)|token\.json|service[-_]account.*\.json|client[-_]secret.*\.json|kubeconfig(?:\..*)?|\.kube/config|\.aws/credentials|\.ssh/config|\.?netrc|_netrc|id_rsa|id_ed25519|id_ecdsa|id_dsa|\.npmrc|\.pypirc|.*\.(?:pem|key|pfx|p12)|\.git/.*)$",
     re.IGNORECASE,
 )
 _MAX_FILE_BYTES = 180_000
@@ -270,6 +270,8 @@ def detect_stale_files(file_hashes: dict[str, str], base_dir: Optional[Path] = N
         p = Path(key)
         if not p.is_absolute() and base_dir is not None:
             p = (base_dir / p).resolve()
+        else:
+            p = p.resolve()
         if not p.is_file():
             stale.append({"path": key, "reason": "DELETED"})
             continue

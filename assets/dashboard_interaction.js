@@ -189,7 +189,8 @@
               <div class="space-y-1">
                 ${(() => {
                   const usedTok = Math.max(0, safeNum(ag.context_used_tokens, 0));
-                  const limTok = safeNum(ag.context_limit_tokens, 512000) || 512000;
+                  const rawLim = safeNum(ag.context_limit_tokens, 512000);
+                  const limTok = rawLim > 0 ? rawLim : 512000;
                   const remTok = Math.max(0, limTok - usedTok);
                   const thPct = safeNum(ag.handoff_threshold_pct, 70);
                   const thTok = Math.round((limTok * thPct) / 100);

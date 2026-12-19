@@ -84,7 +84,7 @@ def main() -> None:
     for rel in CORE_FILES:
         src = repo_root / rel
         dst = target_root / rel
-        tmp = dst.with_name(f".{dst.name}.{os.getpid()}.tmp")
+        tmp = dst.with_name(f".{dst.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
         try:
             shutil.copy2(src, tmp)
             os.replace(tmp, dst)
@@ -95,7 +95,8 @@ def main() -> None:
                 except Exception:
                     pass
             raise
-        assert hashlib.sha256(src.read_bytes()).hexdigest() == hashlib.sha256(dst.read_bytes()).hexdigest()
+        if hashlib.sha256(src.read_bytes()).hexdigest() != hashlib.sha256(dst.read_bytes()).hexdigest():
+            raise RuntimeError(f"SYNC_HASH_MISMATCH: {rel} 同步后 SHA-256 校验失败！")
         print(f"[SYNCED] {rel:34s} {dst.stat().st_size:6d} B  sha256={sha256_prefix(dst)}")
 
     print(f"\nSYNC_COMPLETE -> {target_root} (runtime_state/ untouched)")

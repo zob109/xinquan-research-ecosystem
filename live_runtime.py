@@ -694,7 +694,7 @@ def append_log(
     actor_context_pct: float = 0.0,
     evidence_refs: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    seq = max((int(l.get("seq") or 0) for l in state.get("logs", []) if isinstance(l, dict)), default=0) + 1
+    seq = max((_safe_nonneg_int(l.get("seq"), 0) for l in state.get("logs", []) if isinstance(l, dict)), default=0) + 1
     rec = {
         "seq": seq,
         "log_id": f"LOG-{seq:04d}",
@@ -704,7 +704,7 @@ def append_log(
         "action": action,
         "actor_label": actor_label,
         "target_label": target_label,
-        "actor_context_pct": round(float(actor_context_pct), 1),
+        "actor_context_pct": round(_safe_float(actor_context_pct, 0.0), 1),
         "detail": detail,
         "verdict": verdict,
         "evidence_refs": list(evidence_refs or []),
@@ -715,7 +715,7 @@ def append_log(
 
 def create_checkpoint(state: dict[str, Any], label: str, trigger: str = "TURN_SNAPSHOT") -> dict[str, Any]:
     ensure_dirs()
-    seq = max((int(c.get("seq") or 0) for c in state.get("checkpoints", []) if isinstance(c, dict)), default=0) + 1
+    seq = max((_safe_nonneg_int(c.get("seq"), 0) for c in state.get("checkpoints", []) if isinstance(c, dict)), default=0) + 1
     cp_id = f"CP-{seq:03d}"
     snap = copy.deepcopy({k: v for k, v in state.items() if k != "checkpoints"})
     cp_file = CHECKPOINTS_DIR / f"{cp_id}.json"
@@ -828,7 +828,7 @@ def _sync_active_chief_pointers(state: dict[str, Any]) -> None:
     if active_chief:
         state["active_chief_agent_id"] = active_chief["agent_id"]
         state["active_chief_conversation_id"] = active_chief.get("conversation_id", "")
-        state["chief_generation"] = int(active_chief.get("generation") or 1)
+        state["chief_generation"] = max(1, _safe_nonneg_int(active_chief.get("generation"), 1) or 1)
     else:
         state["active_chief_agent_id"] = ""
         state["active_chief_conversation_id"] = ""
@@ -883,7 +883,8 @@ def _archive_agent_to_vault(
     archived["archived_at"] = now_ts()
     archived["archived_by"] = archived_by
     archived["archived_in_stage"] = state.get("research_stage", "IDLE")
-    archived["archived_in_iteration"] = int(state.get("research_iteration") or 1)
+    iter_no = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
+    archived["archived_in_iteration"] = iter_no
     archived["successor_id"] = successor_id
     archived["handoff_id"] = handoff_id
     if life_summary is not None:
@@ -896,13 +897,13 @@ def _archive_agent_to_vault(
                 "defects_intercepted": [],
                 "mistakes_and_reflections": [f"系统阶段/迁移归档：{reason}"],
                 "advice_to_successor": ["严格遵守当前阶段专职角色边界，启动前先核阅沉淀库与已斩杀 Idea 尸检报告。"],
-                "final_context_pct": float(ag.get("context_pct") or 0.0),
-                "total_tasks_handled": len(ag.get("io_records") or []),
+                "final_context_pct": _safe_float(ag.get("context_pct"), 0.0),
+                "total_tasks_handled": len(ag.get("io_records") if isinstance(ag.get("io_records"), list) else []),
                 "total_audits_or_vetoes": 0,
             },
         )
-    iter_no = int(state.get("research_iteration") or 1)
-    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ag['agent_id']}_iter{iter_no}_gen{ag.get('generation') or 1}_{handoff_id}")
+    ag_gen = max(1, _safe_nonneg_int(ag.get("generation"), 1) or 1)
+    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ag['agent_id']}_iter{iter_no}_gen{ag_gen}_{handoff_id}")
     vf = VAULT_DIR / f"{safe_tag}.json"
     _atomic_write_text(vf, json.dumps(archived, ensure_ascii=False, indent=2))
     archived["vault_file"] = str(vf)
@@ -930,7 +931,7 @@ def retire_completed_agent(
     """
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行常规结项退役！")
-    ag = next((a for a in state.get("agents", []) if a["agent_id"] == agent_id), None)
+    ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == agent_id), None)
     if not ag:
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
     if ag.get("role_id") == "chief_director":
@@ -948,7 +949,7 @@ def retire_completed_agent(
 
     arch_label = "极简守护层（人工特批直归档）"
     if require_archivist or archivist_agent_id:
-        arch_ag = next((a for a in state.get("agents", []) if a["agent_id"] == archivist_agent_id), None)
+        arch_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == archivist_agent_id), None)
         if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or arch_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or arch_ag.get("live_state") in ("killed", "archived"):
             raise PermissionError(
                 f"ARCHIVIST_SCRIBE_REQUIRED: 完工节点封存入沉淀库必须由在岗活跃的「学术档案与沉淀编纂员」(xq_archivist_scribe) 核验编纂（当前 archivist_agent_id={archivist_agent_id!r} 无效或已停止）！"
@@ -966,7 +967,7 @@ def retire_completed_agent(
         life_summary=clean_ls,
         archived_by=arch_label,
     )
-    state["agents"] = [a for a in state.get("agents", []) if a["agent_id"] != agent_id]
+    state["agents"] = [a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") != agent_id]
     append_log(
         state,
         category="ARCHIVE",
@@ -1402,14 +1403,14 @@ def register_experiment(
     clean_exp_id = str(exp_id or "").strip()
     if not clean_exp_id:
         raise ValueError("INVALID_EXPERIMENT_ID: exp_id 不能为空或纯空白！")
-    if any(e.get("exp_id") == clean_exp_id for e in state.get("experiments", [])):
+    if any(isinstance(e, dict) and e.get("exp_id") == clean_exp_id for e in state.get("experiments", [])):
         raise ValueError(f"DUPLICATE_EXPERIMENT_ID: 实验组 {clean_exp_id} 已存在！")
     exp = {
         "exp_id": clean_exp_id,
         "name": name,
         "idea_id": idea_id,
         "milestone": milestone,
-        "iteration": int(state.get("research_iteration") or 1),
+        "iteration": max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1),
         "purpose": purpose,
         "hypothesis": hypothesis,
         "eval_protocol": eval_protocol,
@@ -2637,9 +2638,9 @@ def upsert_agent(
     if not clean_agent_id:
         raise ValueError("INVALID_AGENT_ID: agent_id 不能为空或纯空白！")
     agent_id = clean_agent_id
-    if isinstance(generation, bool) or int(generation) < 1:
+    if isinstance(generation, bool) or not isinstance(generation, int) or generation < 1:
         raise ValueError(f"INVALID_GENERATION: generation 必须为 >= 1 的整数（当前 {generation!r}）！")
-    if context_limit_tokens is not None and (isinstance(context_limit_tokens, bool) or int(context_limit_tokens or 0) <= 0):
+    if context_limit_tokens is not None and (isinstance(context_limit_tokens, bool) or not isinstance(context_limit_tokens, int) or context_limit_tokens <= 0):
         raise ValueError(f"INVALID_CONTEXT_LIMIT_TOKENS: context_limit_tokens 必须大于 0（当前 {context_limit_tokens!r}）！")
     experiment_id = str(experiment_id or "").strip()
     scope_tag = str(scope_tag or "").strip()
@@ -2649,7 +2650,7 @@ def upsert_agent(
         )
 
     stage = state.get("research_stage", "IDLE")
-    iter_no = int(state.get("research_iteration") or 1)
+    iter_no = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     meta = ROLE_META[role_id]
     existing = next((a for a in state["agents"] if isinstance(a, dict) and a.get("agent_id") == agent_id), None)
     if str(live_state or "").strip().lower() in ("killed", "archived") and not allow_frozen:
@@ -2759,7 +2760,9 @@ def upsert_agent(
             for h in state.get("handoffs", [])
             if isinstance(h, dict)
             and h.get("role_id") == role_id
-            and h.get("audit_history")
+            and isinstance(h.get("audit_history"), list)
+            and h["audit_history"]
+            and isinstance(h["audit_history"][-1], dict)
             and h["audit_history"][-1].get("verdict") == "PASS"
         }
         unconsumed_handoffs = {
@@ -2791,7 +2794,7 @@ def upsert_agent(
                 and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
                 and (a.get("scope_tag") or "") == (scope_tag or "")
                 and (a.get("experiment_id") or "") == (experiment_id or "")
-                and float(a.get("context_pct") or 0.0) >= float(a.get("handoff_threshold_pct") or 70)
+                and _safe_float(a.get("context_pct"), 0.0) >= (_safe_float(a.get("handoff_threshold_pct"), 70.0) or 70.0)
                 and (
                     str(a.get("handoff_id") or "") not in all_passed_handoffs
                     or all_passed_handoffs[str(a.get("handoff_id") or "")].get("outgoing_agent_id") != a.get("agent_id")
@@ -2897,7 +2900,7 @@ def upsert_agent(
     if role_id == "chief_director":
         state["active_chief_agent_id"] = ag["agent_id"]
         state["active_chief_conversation_id"] = ag.get("conversation_id", "")
-        state["chief_generation"] = int(ag.get("generation") or 1)
+        state["chief_generation"] = max(1, _safe_nonneg_int(ag.get("generation"), 1) or 1)
     return ag
 
 
@@ -2958,8 +2961,8 @@ def record_dispatch_started(
                 "STAGE5_VERIFIER_GATE1_REQUIRED: 阶段 5 尚未取得统计与结果验真员 (xq_result_verifier) 的有效第一闸 RESULT_VERIFICATION PASS（或后续被新 VETO 推翻），严禁提前派发顶会论文编纂员 (xq_paper_writer) 成文！"
             )
 
-    threshold = float(ag.get("handoff_threshold_pct") or 70)
-    ctx_pct = float(ag.get("context_pct") or 0.0)
+    threshold = _safe_float(ag.get("handoff_threshold_pct"), 70.0) or 70.0
+    ctx_pct = _safe_float(ag.get("context_pct"), 0.0)
     ag_status = str(ag.get("status") or "ACTIVE")
     if ag_status == "PAUSED_BY_USER" and not is_handoff_draft_task:
         raise RuntimeError(
@@ -3296,13 +3299,13 @@ def audit_runtime_handoff(
     from handoff_auditor import audit_handoff_package
     from models import AgentInstance, AgentStatus, AgentTask, HandoffPackage, LifeSummary, LifeTrajectoryEvent
 
-    out_ag = next((a for a in state["agents"] if a["agent_id"] == outgoing_agent_id), None)
+    out_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == outgoing_agent_id), None)
     retroactive_from_vault = False
     if not out_ag:
         # 破除死锁：支持对已退役入沉淀库的前任补审 10 闸交接包，让后续合规接棒永远可解！
-        out_ag = next((a for a in state.get("archived_agents", []) if a["agent_id"] == outgoing_agent_id), None)
+        out_ag = next((a for a in state.get("archived_agents", []) if isinstance(a, dict) and a.get("agent_id") == outgoing_agent_id), None)
         retroactive_from_vault = out_ag is not None
-    aud_ag = next((a for a in state["agents"] if a["agent_id"] == auditor_agent_id), None)
+    aud_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == auditor_agent_id), None)
     if not out_ag or not aud_ag:
         raise ValueError("OUTGOING_OR_AUDITOR_AGENT_NOT_FOUND")
     if aud_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or aud_ag.get("live_state") in ("killed", "archived"):
@@ -3342,8 +3345,10 @@ def audit_runtime_handoff(
         for t in (traj_raw if isinstance(traj_raw, list) else [])
         if isinstance(t, dict)
     ]
+    if isinstance(review_round, bool) or not isinstance(review_round, int) or review_round < 1:
+        raise ValueError(f"INVALID_REVIEW_ROUND: review_round 必须为 >= 1 的整数（当前 {review_round!r}）！")
     pkg_obj = HandoffPackage(
-        revision=int(review_round),
+        revision=review_round,
         verified_facts=list(pkg_dict.get("verified_facts") or []) if isinstance(pkg_dict.get("verified_facts"), list) else [],
         disputed_or_unverified=list(pkg_dict.get("disputed_or_unverified") or []) if isinstance(pkg_dict.get("disputed_or_unverified"), list) else [],
         open_hypotheses=list(pkg_dict.get("open_hypotheses") or []) if isinstance(pkg_dict.get("open_hypotheses"), list) else [],
@@ -3398,6 +3403,8 @@ def audit_runtime_handoff(
                 eff_blockers.append(aid)
         if out_ag.get("role_id") == "chief_director" or curr_stage in ("IDEA_DESIGN", "EXP_PLAN", "EXP_EXECUTION", "VERIFY_CONCLUDE"):
             for pm in state.get("killed_ideas", []):
+                if not isinstance(pm, dict):
+                    continue
                 kid = str(pm.get("kill_id") or "").strip()
                 if kid and kid not in eff_blockers:
                     eff_blockers.append(kid)
@@ -3493,12 +3500,18 @@ def complete_agent_rotation(
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行换代！")
     ho = next((h for h in state["handoffs"] if isinstance(h, dict) and h.get("handoff_id") == handoff_id), None)
-    if not ho or not ho.get("audit_history") or ho["audit_history"][-1].get("verdict") != "PASS":
+    if (
+        not ho
+        or not isinstance(ho.get("audit_history"), list)
+        or not ho["audit_history"]
+        or not isinstance(ho["audit_history"][-1], dict)
+        or ho["audit_history"][-1].get("verdict") != "PASS"
+    ):
         raise PermissionError(f"HANDOFF_NOT_APPROVED: 交接单 {handoff_id} 尚未通过工作交接审核员 10 闸 PASS 放行，严禁交接换代！")
     if ho.get("status") == "APPROVED_TRANSFERRED":
         raise PermissionError(f"HANDOFF_ALREADY_CONSUMED: 交接单 {handoff_id} 已完成换代消费，严禁重复重放！")
 
-    out_ag = next((a for a in state["agents"] if a["agent_id"] == outgoing_agent_id), None)
+    out_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == outgoing_agent_id), None)
     if not out_ag:
         raise ValueError(f"OUTGOING_AGENT_NOT_FOUND: {outgoing_agent_id}")
     if out_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or out_ag.get("live_state") in ("killed", "archived"):
@@ -3541,7 +3554,7 @@ def complete_agent_rotation(
             f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {out_ag['role_id']} 缺少 experiment_id，严禁半提交换代！"
         )
     # 原子性预校验（严禁在修改 state 或落盘 vault 后才报错，并彻底堵死复用旧代 conversation_id 或撞车其他活跃节点 ID；允许原地复用 outgoing_agent_id 槽位升级 Gen-(N+1)！）
-    if incoming_agent_id != outgoing_agent_id and any(a.get("agent_id") == incoming_agent_id for a in state.get("agents", [])):
+    if incoming_agent_id != outgoing_agent_id and any(isinstance(a, dict) and a.get("agent_id") == incoming_agent_id for a in state.get("agents", [])):
         raise ValueError(
             f"DUPLICATE_AGENT_ID_VIOLATION: 新代节点 ID {incoming_agent_id} 已被其他活跃节点占用，严禁覆盖现有节点！"
         )
@@ -3557,7 +3570,7 @@ def complete_agent_rotation(
         dup_holder = next(
             (
                 a for a in state.get("agents", [])
-                if str(a.get("conversation_id") or "").strip() == inc_cid_clean
+                if isinstance(a, dict) and str(a.get("conversation_id") or "").strip() == inc_cid_clean
                 and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")
                 and a.get("live_state") not in ("killed", "archived")
             ),
@@ -3568,7 +3581,7 @@ def complete_agent_rotation(
                 f"DUPLICATE_CONVERSATION_ID_VIOLATION: 会话 ID {inc_cid_clean} 已被活跃节点 {dup_holder['agent_id']} ({dup_holder['role_id']}) 占用，严禁复用！"
             )
         arch_holder = next(
-            (a for a in state.get("archived_agents", []) if str(a.get("conversation_id") or "").strip() == inc_cid_clean),
+            (a for a in state.get("archived_agents", []) if isinstance(a, dict) and str(a.get("conversation_id") or "").strip() == inc_cid_clean),
             None,
         )
         if arch_holder is not None:
@@ -3576,8 +3589,9 @@ def complete_agent_rotation(
                 f"RETIRED_CONVERSATION_ID_REUSE_VIOLATION: 会话 ID {inc_cid_clean} 属于已退役归档节点 {arch_holder['agent_id']}，严禁换代复用旧会话！"
             )
 
-    next_gen = int(out_ag.get("generation") or 1) + 1
-    iter_no = int(state.get("research_iteration") or 1)
+    out_gen = max(1, _safe_nonneg_int(out_ag.get("generation"), 1) or 1)
+    next_gen = out_gen + 1
+    iter_no = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
 
     # 封存旧代入沉淀库（含 iter 与 handoff_id，彻底杜绝回退后迭代 #2 覆盖迭代 #1 档案！）
     archived = copy.deepcopy(out_ag)
@@ -3590,7 +3604,7 @@ def complete_agent_rotation(
     archived["successor_id"] = incoming_agent_id
     archived["handoff_id"] = handoff_id
     archived["life_summary"] = clean_ls
-    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{out_ag['agent_id']}_iter{iter_no}_gen{out_ag.get('generation', 1)}_{handoff_id}")
+    safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{out_ag['agent_id']}_iter{iter_no}_gen{out_gen}_{handoff_id}")
     vault_file = VAULT_DIR / f"{safe_tag}.json"
     _atomic_write_text(vault_file, json.dumps(archived, ensure_ascii=False, indent=2))
     archived["vault_file"] = str(vault_file)
@@ -3598,7 +3612,7 @@ def complete_agent_rotation(
 
     # 移除旧代、同级激活新代（所有其他同级下属节点原封不动存活！）
     out_ctx_limit = _safe_nonneg_int(out_ag.get("context_limit_tokens"), 0) or resolve_context_limit_tokens(out_ag.get("model", ""))
-    state["agents"] = [a for a in state["agents"] if a["agent_id"] != outgoing_agent_id]
+    state["agents"] = [a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") != outgoing_agent_id]
     inc_ag = upsert_agent(
         state,
         agent_id=incoming_agent_id,

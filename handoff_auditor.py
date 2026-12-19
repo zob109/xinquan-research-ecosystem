@@ -121,10 +121,10 @@ def _detect_vague_terms(pkg: HandoffPackage) -> list[str]:
         + _flatten_strings(_as_seq(pkg.inter_agent_commitments))
         + _flatten_strings(_as_seq(pkg.unresolved_blockers))
         + traj_parts
-        + _flatten_strings(getattr(ls, "core_contributions", []) if ls is not None else [])
-        + _flatten_strings(getattr(ls, "defects_intercepted", []) if ls is not None else [])
-        + _flatten_strings(getattr(ls, "mistakes_and_reflections", []) if ls is not None else [])
-        + _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else [])
+        + _flatten_strings(ls.get("core_contributions", []) if isinstance(ls, dict) else (getattr(ls, "core_contributions", []) if ls is not None else []))
+        + _flatten_strings(ls.get("defects_intercepted", []) if isinstance(ls, dict) else (getattr(ls, "defects_intercepted", []) if ls is not None else []))
+        + _flatten_strings(ls.get("mistakes_and_reflections", []) if isinstance(ls, dict) else (getattr(ls, "mistakes_and_reflections", []) if ls is not None else []))
+        + _flatten_strings(ls.get("advice_to_successor", []) if isinstance(ls, dict) else (getattr(ls, "advice_to_successor", []) if ls is not None else []))
     )
     full_text = _INVISIBLE_CHARS_RE.sub("", unicodedata.normalize("NFKC", "\n".join(blob_parts)))
     full_norm = " ".join(full_text.lower().split())
@@ -297,7 +297,12 @@ def audit_handoff_package(
     missing_blockers = [b for b in sorted(expected_set) if not _contains_exact_id(b, declared_blob)]
     if missing_blockers:
         g6_issues.append(f"遗漏未闭环高危项：{'; '.join(missing_blockers)}")
-    active_task_ids = [t.task_id for t in out_tasks if t is not None and getattr(t, "status", "") in ("IN_PROGRESS", "BLOCKED_AUDIT", "QUEUED")]
+    active_task_ids = [
+        str((t.get("task_id") if isinstance(t, dict) else getattr(t, "task_id", "")) or "").strip()
+        for t in out_tasks
+        if t is not None and str((t.get("status") if isinstance(t, dict) else getattr(t, "status", "")) or "") in ("IN_PROGRESS", "BLOCKED_AUDIT", "QUEUED")
+    ]
+    active_task_ids = [tid for tid in active_task_ids if tid]
     all_handoff_text = "\n".join(_flatten_strings({
         "bp": bp,
         "commit": commitments,
@@ -384,9 +389,9 @@ def audit_handoff_package(
     # G10 (6分, 重要): 人生总结 Life Summary 反思与忠告深度
     ls = pkg.life_summary
     g10_issues: list[str] = []
-    cc_valid = [s for s in _flatten_strings(getattr(ls, "core_contributions", []) if ls is not None else []) if s.strip()]
-    mr_valid = [s for s in _flatten_strings(getattr(ls, "mistakes_and_reflections", []) if ls is not None else []) if s.strip()]
-    ad_valid = [s for s in _flatten_strings(getattr(ls, "advice_to_successor", []) if ls is not None else []) if s.strip()]
+    cc_valid = [s for s in _flatten_strings(ls.get("core_contributions", []) if isinstance(ls, dict) else (getattr(ls, "core_contributions", []) if ls is not None else [])) if s.strip()]
+    mr_valid = [s for s in _flatten_strings(ls.get("mistakes_and_reflections", []) if isinstance(ls, dict) else (getattr(ls, "mistakes_and_reflections", []) if ls is not None else [])) if s.strip()]
+    ad_valid = [s for s in _flatten_strings(ls.get("advice_to_successor", []) if isinstance(ls, dict) else (getattr(ls, "advice_to_successor", []) if ls is not None else [])) if s.strip()]
     if len(cc_valid) < 1:
         g10_issues.append("人生总结缺少核心贡献清单")
     if len(mr_valid) < 1:

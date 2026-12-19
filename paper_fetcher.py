@@ -247,10 +247,18 @@ def archive_verified_paper_local(
             indent=2,
         ).encode("utf-8")
 
-    tmp_path = f"{local_path}.{os.getpid()}.tmp"
-    with open(tmp_path, "wb") as f:
-        f.write(payload)
-    os.replace(tmp_path, local_path)
+    tmp_path = f"{local_path}.{os.getpid()}.{os.urandom(4).hex()}.tmp"
+    try:
+        with open(tmp_path, "wb") as f:
+            f.write(payload)
+        os.replace(tmp_path, local_path)
+    except Exception:
+        if os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
 
     digest = sha256_bytes(payload)
     return FetchedPaper(
@@ -408,7 +416,9 @@ def fetch_arxiv_acceptance_batch(arxiv_ids: list[str], timeout: int = 20, batch_
     if not clean_ids:
         return {}
     out: dict[str, dict[str, str]] = {}
-    step = max(1, int(batch_size))
+    if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError(f"INVALID_BATCH_SIZE: batch_size 必须为 >= 1 的整数（当前 {batch_size!r}）！")
+    step = batch_size
     for i in range(0, len(clean_ids), step):
         chunk = clean_ids[i : i + step]
         api_url = f"https://export.arxiv.org/api/query?id_list={','.join(chunk)}&max_results={len(chunk)}"

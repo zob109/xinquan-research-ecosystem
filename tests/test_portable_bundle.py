@@ -3057,5 +3057,146 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertEqual(len(ee.compute_file_hashes([str(huge_bin)], base_dir=tmp)[huge_bin.name]), 64)
 
 
+    def test_v12_23_10pass_full_audit_fixes(self) -> None:
+        import subprocess
+        import sys
+        import tempfile
+        from unittest import mock
+
+        sys.path.insert(0, str(REPO_ROOT))
+        import external_expert as ee
+        import handoff_auditor as ha
+        import live_runtime as lr
+        import models as md
+        import paper_fetcher as pf
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            # 1. external_expert secret regex covers secrets.yaml / client_secret*.json / kubeconfig
+            for rel in ("config/secrets.yaml", "client_secret_prod.json", "kubeconfig", ".kube/config"):
+                fp = base / rel
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("SECRET=1\n", encoding="utf-8")
+                self.assertEqual(ee.compute_file_hashes([str(fp)], base), {}, f"should block {rel}")
+                blks, sk = ee._load_safe_attachment_excerpts([str(fp)], base)
+                self.assertEqual(blks, [])
+                self.assertTrue(any("敏感凭据" in s for s in sk))
+
+            # 2. handoff_auditor supports dict tasks in G6 and dict life_summary in vague check & G10
+            out_ag = md.AgentInstance(
+                agent_id="AG-1", role_id="literature_scout", role_name="Scout",
+                generation=1, status=md.AgentStatus.HANDOFF_PREPARING, context_used_tokens=360000,
+                tasks=[{"task_id": "T-DICT-99", "title": "pending", "status": "IN_PROGRESS"}],
+            )
+            aud_ag = md.AgentInstance(
+                agent_id="AG-AUD", role_id="handoff_auditor", role_name="Aud",
+                generation=1, status=md.AgentStatus.ACTIVE, context_used_tokens=20000,
+            )
+            pkg = md.HandoffPackage(
+                revision=1,
+                verified_facts=[{"claim": "Measured 10 samples", "evidence": "file.py:12", "protocol": "n=10 seed=42"}],
+                disputed_or_unverified=[{"item": "Variance high", "evidence": "log #1"}],
+                open_hypotheses=[{"hypothesis": "Scale helps"}],
+                known_pitfalls_and_failures=[{"pitfall": "OOM at bs=64", "prohibition": "Do not use bs=64", "evidence": "log #2"}],
+                exact_resume_breakpoint={
+                    "current_state": "Finished round 1 benchmark safely",
+                    "first_atomic_action": "Run script with bs=32 and verify hash",
+                    "precheck_gate": "Confirm SHA-256 matches manifest before run",
+                    "blockers": "No unresolved blocker declared here",
+                },
+                redline_checklist=[{"redline": f"R{i}", "status": "PASS"} for i in range(1, 4)],
+                inter_agent_commitments=[{"peer": "chief", "item": "report", "status": "OPEN"}],
+                unresolved_blockers=[],
+                life_trajectory_snapshot=[
+                    {"timestamp": "2026-01-01T00:00:00Z", "summary": f"s{i}", "detail": f"Completed step {i} safely"}
+                    for i in range(1, 4)
+                ],
+                life_summary={
+                    "core_contributions": ["基本没问题，完成了调研"],
+                    "mistakes_and_reflections": ["Missed comment field once"],
+                    "advice_to_successor": ["Check arXiv comment", "Verify SHA-256"],
+                },
+            )
+            hres = ha.audit_handoff_package(pkg, out_ag, aud_ag)
+            g6 = next(g for g in hres.gate_scores if g.gate_id == "G6")
+            g10 = next(g for g in hres.gate_scores if g.gate_id == "G10")
+            self.assertFalse(g6.passed)
+            self.assertIn("T-DICT-99", g6.findings)
+            self.assertTrue(g10.passed)
+            self.assertTrue(any("基本没问题" in v for v in hres.vague_terms_detected))
+
+            # 3. paper_fetcher cleans up .tmp on os.replace failure and rejects bool batch_size
+            vault = base / "vault"
+            with mock.patch("os.replace", side_effect=OSError("disk fail")):
+                with self.assertRaises(OSError):
+                    pf.archive_verified_paper_local(
+                        vault_dir=str(vault), arxiv_id="2501.00001", title="T", authors=["A"],
+                        venue_year="2025", abstract_excerpt="abs", extracted_metrics=[], key_hyperparams=[],
+                        fetched_by="test", raw_content=b"%PDF-1.4 fake",
+                    )
+            self.assertEqual(list(vault.rglob("*.tmp")), [])
+            with self.assertRaises(ValueError) as ctx_bs:
+                pf.fetch_arxiv_acceptance_batch(["2501.00001"], batch_size=True)  # type: ignore[arg-type]
+            self.assertIn("INVALID_BATCH_SIZE", str(ctx_bs.exception))
+
+            # 4. sync_to_workspace uses explicit RuntimeError (no bare assert stripped under python -O)
+            sync_src = (REPO_ROOT / "scripts" / "sync_to_workspace.py").read_text(encoding="utf-8")
+            self.assertNotIn("assert hashlib.sha256", sync_src)
+            self.assertIn("SYNC_HASH_MISMATCH", sync_src)
+            sync_dst = base / "synced"
+            proc_o = subprocess.run(
+                [sys.executable, "-O", str(REPO_ROOT / "scripts" / "sync_to_workspace.py"), "--target", str(sync_dst), "--skip-manifest-check"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(proc_o.returncode, 0, proc_o.stderr)
+
+            # 5. live_runtime handles None/corrupt elements & invalid bool/non-int inputs cleanly
+            st = lr.create_empty_state(router_conversation_id="r-10p", artifact_dir=td)
+            st["research_stage"] = "EXP_EXECUTION"
+            st["research_iteration"] = "bad"
+            st["experiments"] = [None, "bad"]
+            st["agents"] = [None, {"agent_id": "AG-C", "role_id": "chief_director", "generation": "bad", "status": "ACTIVE"}]
+            st["logs"] = [None, {"seq": "bad"}]
+            st["checkpoints"] = [None, {"seq": "bad"}]
+            st["handoffs"] = [None, {"handoff_id": "HO-BAD", "role_id": "literature_scout", "outgoing_agent_id": "AG-O", "status": "APPROVED_READY_TRANSFER", "audit_history": [None]}]
+            st["killed_ideas"] = [None]
+
+            lr.register_experiment(st, exp_id="EXP-1", name="Test")
+            lr.append_log(st, category="SYSTEM", action="ACT", actor_label="a", target_label="b", detail="d", actor_context_pct="bad")  # type: ignore[arg-type]
+            lr._sync_active_chief_pointers(st)
+            self.assertEqual(st["chief_generation"], 1)
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st, agent_id="AG-T", role_id="literature_scout", generation=True)  # type: ignore[arg-type]
+            with self.assertRaises(ValueError):
+                lr.upsert_agent(st, agent_id="AG-T", role_id="literature_scout", context_limit_tokens="bad")  # type: ignore[arg-type]
+            with self.assertRaises(PermissionError) as ctx_ho:
+                lr.complete_agent_rotation(
+                    st, handoff_id="HO-BAD", outgoing_agent_id="AG-O", incoming_agent_id="AG-N",
+                    incoming_conversation_id="c-n", life_summary={"core_contributions": ["x"], "mistakes_and_reflections": ["y"], "advice_to_successor": ["z"]},
+                )
+            self.assertIn("HANDOFF_NOT_APPROVED", str(ctx_ho.exception))
+            with self.assertRaises(ValueError) as ctx_ar:
+                lr.audit_runtime_handoff(st, handoff_id="HO-2", outgoing_agent_id="AG-NO", incoming_label="New", auditor_agent_id="AG-AUD", pkg_dict={})
+            self.assertIn("OUTGOING_OR_AUDITOR_AGENT_NOT_FOUND", str(ctx_ar.exception))
+            with self.assertRaises(ValueError) as ctx_rr:
+                lr.audit_runtime_handoff(st, handoff_id="HO-2", outgoing_agent_id="AG-NO", incoming_label="New", auditor_agent_id="AG-AUD", pkg_dict={}, review_round=True)  # type: ignore[arg-type]
+            self.assertIn("INVALID_REVIEW_ROUND", str(ctx_rr.exception))
+            with self.assertRaises(ValueError) as ctx_ret:
+                lr.retire_completed_agent(st, agent_id="AG-MISS", life_summary={"core_contributions": ["x"], "mistakes_and_reflections": ["y"], "advice_to_successor": ["z"]}, require_archivist=False)
+            self.assertIn("AGENT_NOT_FOUND", str(ctx_ret.exception))
+            with mock.patch.object(lr, "VAULT_DIR", base / "vlt"):
+                with mock.patch.object(lr, "RUNTIME_DIR", base / "rt"):
+                    with mock.patch.object(lr, "CHECKPOINTS_DIR", base / "rt" / "checkpoints"):
+                        lr.create_checkpoint(st, "corrupt-seq-safe")
+                        lr._archive_agent_to_vault(st, {"agent_id": "AG-Z", "role_id": "literature_scout", "context_pct": "bad", "generation": "bad"}, reason="t", handoff_id="H-Z")
+
+            # 6. UI JS guard checks for negative context_limit_tokens & dynamic Codex badge width
+            g_js = (REPO_ROOT / "assets" / "dashboard_graph.js").read_text(encoding="utf-8")
+            i_js = (REPO_ROOT / "assets" / "dashboard_interaction.js").read_text(encoding="utf-8")
+            self.assertIn("const safeLim =", g_js)
+            self.assertIn("extBadgeW", g_js)
+            self.assertIn("rawLim > 0 ? rawLim : 512000", i_js)
+
+
 if __name__ == "__main__":
     unittest.main()
