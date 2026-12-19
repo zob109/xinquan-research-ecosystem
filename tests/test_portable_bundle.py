@@ -379,14 +379,14 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertEqual(cp_snap["stage_rewinds"][0]["checkpoint_id"], last_cp["checkpoint_id"])
 
             # Anti-amnesia dispatch gate in Stage 2: dispatching without postmortem reference MUST fail!
-            lr.upsert_agent(state, agent_id="AGT-TH-2", role_id="theory_architect", conversation_id="cid-th-2", generation=2)
+            lr.upsert_agent(state, agent_id="AGT-TH-ITER2", role_id="theory_architect", conversation_id="cid-th-2", generation=1)
             with self.assertRaises(RuntimeError) as ctx_amnesia:
-                lr.record_dispatch_started(state, agent_id="AGT-TH-2", title="提出新 Idea", input_from="主管", input_prompt="再想一个新的低比特优化器")
+                lr.record_dispatch_started(state, agent_id="AGT-TH-ITER2", title="提出新 Idea", input_from="主管", input_prompt="再想一个新的低比特优化器")
             self.assertIn("POSTMORTEM_INJECTION_REQUIRED", str(ctx_amnesia.exception))
 
             # Passing active postmortem refs unlocks dispatch cleanly!
             lr.record_dispatch_started(
-                state, agent_id="AGT-TH-2", title="带尸检提出新 Idea", input_from="主管",
+                state, agent_id="AGT-TH-ITER2", title="带尸检提出新 Idea", input_from="主管",
                 input_prompt="基于既有尸检设计绕开离群层发散的新方案",
                 context_refs=lr.get_active_postmortem_refs(state),
             )
@@ -537,6 +537,161 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             # 4. Dashboard JS defense-in-depth stage filter present
             html = pathlib.Path(lr.render_dashboard(restored)).read_text(encoding="utf-8")
             self.assertIn("STAGE_ALLOWED_UI", html)
+
+    def test_v12_3_governance_hard_locks_retire_archivist_and_anti_bypass(self) -> None:
+        """Verify Gen-2 handoff lock, Gen-1 disguise replacement lock, replay lock, and mandatory archivist retirement."""
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            state = lr.create_empty_state(router_conversation_id="router-gov", artifact_dir=td)
+            lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-c1")
+            state, _ = lr.advance_stage(state, "SURVEY")
+            lr.upsert_agent(state, agent_id="AGT-BASE-1", role_id="baseline_inspector", conversation_id="cid-b1")
+            lr.upsert_agent(state, agent_id="AGT-SCOUT-T1", role_id="literature_scout", scope_tag="Track1-FP4", conversation_id="cid-s1")
+
+            # 1. Cannot sneak Gen-2 without handoff_auditor PASS
+            with self.assertRaises(PermissionError) as ctx_g2:
+                lr.upsert_agent(state, agent_id="AGT-BASE-2", role_id="baseline_inspector", generation=2, conversation_id="cid-b2")
+            self.assertIn("HANDOFF_AUDIT_REQUIRED_FOR_NEXT_GEN", str(ctx_g2.exception))
+
+            # 2. retire_completed_agent requires real archivist_scribe & real non-boilerplate life_summary
+            real_ls = _good_handoff_pkg()["life_summary"]
+            with self.assertRaises(PermissionError) as ctx_arch:
+                lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-CHIEF-1")
+            self.assertIn("ARCHIVIST_SCRIBE_REQUIRED", str(ctx_arch.exception))
+
+            lr.upsert_agent(state, agent_id="AGT-ARCH-1", role_id="archivist_scribe", conversation_id="cid-arch1")
+            with self.assertRaises(ValueError) as ctx_boiler:
+                lr.retire_completed_agent(
+                    state, agent_id="AGT-BASE-1", archivist_agent_id="AGT-ARCH-1",
+                    life_summary={"core_contributions": ["done"], "mistakes_and_reflections": ["阶段切换/回退自动归档：stub"], "advice_to_successor": ["ok"]},
+                )
+            self.assertIn("LIFE_SUMMARY_BOILERPLATE_FORBIDDEN", str(ctx_boiler.exception))
+
+            # Simulate baseline_inspector retiring at 100% WITHOUT handoff audit -> then trying to disguise Gen-2 as generation=1 MUST fail!
+            next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
+            state, killed_b1 = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", reason="Wave 1B 结项")
+            self.assertEqual(killed_b1, "cid-b1")
+            self.assertIn("学术档案与沉淀编纂员", state["archived_agents"][0]["archived_by"])
+            with self.assertRaises(PermissionError) as ctx_disguise:
+                lr.upsert_agent(state, agent_id="AGT-BASE-FAKEG1", role_id="baseline_inspector", generation=1, conversation_id="cid-b2")
+            self.assertIn("HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT", str(ctx_disguise.exception))
+
+            # Meanwhile a scout on a DIFFERENT scope_tag ("Track2-ICLR2027") is allowed even after Track1-FP4 retired at 100%!
+            next(a for a in state["agents"] if a["agent_id"] == "AGT-SCOUT-T1")["context_pct"] = 100.0
+            state, _ = lr.retire_completed_agent(state, agent_id="AGT-SCOUT-T1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+            lr.upsert_agent(state, agent_id="AGT-SCOUT-T2", role_id="literature_scout", scope_tag="Track2-ICLR2027", conversation_id="cid-s2")
+
+            # 3. Handoff replay & target mismatch blocked in complete_agent_rotation!
+            lr.upsert_agent(state, agent_id="AGT-HO-1", role_id="handoff_auditor", conversation_id="cid-ho1")
+            res = lr.audit_runtime_handoff(
+                state, handoff_id="HO-REPLAY-1", outgoing_agent_id="AGT-SCOUT-T2", incoming_label="Gen-2",
+                auditor_agent_id="AGT-HO-1", pkg_dict=_good_handoff_pkg(), review_round=1,
+            )
+            self.assertEqual(res["verdict"], "PASS")
+            with self.assertRaises(PermissionError) as ctx_mis:
+                lr.complete_agent_rotation(
+                    state, handoff_id="HO-REPLAY-1", outgoing_agent_id="AGT-CHIEF-1",
+                    incoming_agent_id="AGT-CHIEF-2", incoming_conversation_id="cid-c2", life_summary=real_ls,
+                )
+            self.assertIn("HANDOFF_TARGET_MISMATCH", str(ctx_mis.exception))
+
+            lr.complete_agent_rotation(
+                state, handoff_id="HO-REPLAY-1", outgoing_agent_id="AGT-SCOUT-T2",
+                incoming_agent_id="AGT-SCOUT-T2-G2", incoming_conversation_id="cid-s2-g2",
+                life_summary=real_ls, archivist_agent_id="AGT-ARCH-1",
+            )
+            with self.assertRaises(PermissionError) as ctx_rep:
+                lr.complete_agent_rotation(
+                    state, handoff_id="HO-REPLAY-1", outgoing_agent_id="AGT-SCOUT-T2-G2",
+                    incoming_agent_id="AGT-SCOUT-T2-G3", incoming_conversation_id="cid-s2-g3", life_summary=real_ls,
+                )
+            self.assertIn("HANDOFF_ALREADY_CONSUMED", str(ctx_rep.exception))
+
+    def test_v12_3_all_line_audit_bugfixes(self) -> None:
+        """Verify all 8 line-by-line audit fixes: dynamic mirror path, script escaping, compaction dedup, latest-25 tools, exact token tracking, null-safe handoff audit, arXiv Error entry, standby governance UI."""
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            state = lr.create_empty_state(project_name="逐行审计回归\u2028测试<!--safe-->", router_conversation_id="router-fix", artifact_dir=td)
+            lr.upsert_agent(state, agent_id="AGT-CHIEF-1", role_id="chief_director", conversation_id="cid-c1")
+
+            # 1. Dynamic mirror path MUST write to td/web/index.html, NEVER pollute REPO_ROOT/web!
+            out_html = lr.render_dashboard(state)
+            self.assertTrue((pathlib.Path(td) / "web" / "index.html").is_file())
+            self.assertFalse((REPO_ROOT / "web").exists())
+            html_txt = pathlib.Path(out_html).read_text(encoding="utf-8")
+            self.assertNotIn("\u2028", html_txt)
+            self.assertIn("NODE_HANDOFF_STANDBY", html_txt)
+            self.assertIn("NODE_ARCHIVIST_STANDBY", html_txt)
+            self.assertIn("已停止/失联", html_txt)
+
+            # 2. Compaction alert dedup + exact_api token non-double-counting + latest 25 tools
+            tf = pathlib.Path(td) / "t.jsonl"
+            tf.write_text(
+                "\n".join([
+                    json.dumps({"step_index": 1, "type": "PLANNER_RESPONSE", "input_tokens": 30000, "cache_read_tokens": 20000, "output_tokens": 500, "tool_calls": [{"name": f"tool_{i}", "args": {}} for i in range(30)]}),
+                    json.dumps({"step_index": 2, "type": "PLANNER_RESPONSE", "input_tokens": 5000, "cache_read_tokens": 10000, "output_tokens": 360, "tool_calls": [{"name": "tool_latest", "args": {}}]}),
+                ]) + "\n",
+                encoding="utf-8",
+            )
+            state["agents"][0]["transcript_uri"] = str(tf)
+            lr.sync_live_states(state, [{"conversationId": "cid-c1", "state": "idle"}])
+            lr.sync_live_states(state, [{"conversationId": "cid-c1", "state": "idle"}])
+            comp_logs = [l for l in state["logs"] if l["action"] == "COMPACTION_LEAK_DETECTED"]
+            self.assertEqual(len(comp_logs), 1)
+
+            # track_session_tokens must NOT double-count when exact_api exists
+            tk = lr.track_session_tokens(state, agent_id="AGT-CHIEF-1", input_text="x" * 20000, output_text="y" * 20000)
+            self.assertEqual(tk["context_used_tokens"], 15360)
+
+            # record_agent_io preserves latest 25 tools (including tool_latest!)
+            io_rec = lr.record_agent_io(
+                state, agent_id="AGT-CHIEF-1", title="测工具截断", input_from="用户", input_prompt="p",
+                output_to="用户", output_verdict="OK", output_summary="ok", output_deliverable="ok",
+            )
+            self.assertEqual(io_rec["tool_calls_snapshot"][-1]["tool"], "tool_latest")
+            self.assertEqual(len(io_rec["tool_calls_snapshot"]), 25)
+
+            # 3. resume_ecosystem clears stale active_chief pointers
+            state, _ = lr.emergency_stop(state, reason="急停测试")
+            self.assertEqual(state["active_chief_agent_id"], "")
+            state = lr.resume_ecosystem(state)
+            self.assertEqual(state["active_chief_agent_id"], "")
+
+            # 4. handoff_auditor null-safe handling (no AttributeError on JSON None fields!)
+            import handoff_auditor as ha
+            from models import AgentInstance, AgentStatus, HandoffPackage, LifeSummary
+            null_pkg = HandoffPackage(
+                revision=1,
+                verified_facts=[{"claim": None, "evidence": None, "protocol": None}],  # type: ignore[list-item]
+                disputed_or_unverified=[{"item": None, "risk": None, "evidence": None}],  # type: ignore[list-item]
+                open_hypotheses=[{"hypothesis": None, "falsification_plan": None}],  # type: ignore[list-item]
+                known_pitfalls_and_failures=[{"pitfall": None, "evidence": None, "prohibition": None}],  # type: ignore[list-item]
+                exact_resume_breakpoint={"current_state": None, "first_atomic_action": None, "precheck_gate": None, "blockers": None},  # type: ignore[dict-item]
+                redline_checklist=[{"redline": None, "status": None}],  # type: ignore[list-item]
+                inter_agent_commitments=[{"peer": None, "item": None, "status": None}],  # type: ignore[list-item]
+                unresolved_blockers=[],
+                life_trajectory_snapshot=[],
+                life_summary=LifeSummary([], [], [], [], 70.0, 0, 0),
+            )
+            res_null = ha.audit_handoff_package(
+                null_pkg,
+                outgoing=AgentInstance("A1", "chief_director", "主管", 1, AgentStatus.HANDOFF_AUDITING, 90000),
+                auditor=AgentInstance("A2", "handoff_auditor", "审稿", 1, AgentStatus.ACTIVE, 1000),
+            )
+            self.assertEqual(res_null.verdict.value, "REJECT")
+
+            # 5. paper_fetcher rejects arXiv <title>Error</title> entries
+            err_xml = (
+                b'<?xml version="1.0" encoding="UTF-8"?>'
+                b'<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/api/errors</id><title>Error</title></entry></feed>'
+            )
+            class _FakeErr(io.BytesIO):
+                def __enter__(self): return self
+                def __exit__(self, *args): self.close()
+            with mock.patch("urllib.request.urlopen", return_value=_FakeErr(err_xml)):
+                with self.assertRaises(ValueError) as ctx_err:
+                    pf.fetch_paper_from_arxiv(arxiv_id="9999.99999", vault_dir=td, fetched_by="test", download_pdf=False)
+                self.assertIn("PAPER_NOT_FOUND_ON_ARXIV", str(ctx_err.exception))
 
     def test_skill_md_sha256_manifest_parity(self) -> None:
         """Ensure all 9 core files match exact byte sizes and SHA-256 prefixes declared in SKILL.md."""

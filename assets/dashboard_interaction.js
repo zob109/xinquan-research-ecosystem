@@ -8,11 +8,14 @@
       const tools = ag.tool_calls || [];
       const isRun = ag.live_state === "running";
       const isErr = ag.live_state === "errored" || ag.live_state === "killed";
+      const isStopped = ag.live_state === "stopped";
       const statePill = isRun
         ? `<span class="pill pill-cyan mono"><span class="live-dot-pulse" style="background:#22d3ee"></span>正在干活 (running)</span>`
         : isErr
           ? `<span class="pill pill-rose mono">⛔ ${esc(ag.live_state)}</span>`
-          : `<span class="pill pill-emerald mono">✓ 已交付 (${esc(ag.live_state || "idle")})</span>`;
+          : isStopped
+            ? `<span class="pill pill-amber mono">⏸ 已停止/失联 (stopped)</span>`
+            : `<span class="pill pill-emerald mono">✓ 已交付 (${esc(ag.live_state || "idle")})</span>`;
 
       let tabBody = "";
       if (ui.drawerTab === "io") {
@@ -102,7 +105,7 @@
               <div><h3 class="text-sm font-semibold xq-teal">⏳ 真实磁盘时间节点快照（共 ${cps.length} 个）</h3><p class="xq-muted">点击任意节点复制回溯命令发往左侧主聊天框，即可还原磁盘状态并终止该节点之后派生的全部后台子会话。</p></div>
               <button class="btn py-1 px-2" data-close-modal="1">✕</button>
             </div>
-            <div class="space-y-2">${[...cps].reverse().map(c => `<div class="xq-sub p-2.5 flex flex-wrap justify-between items-center gap-2"><div><span class="mono font-semibold xq-cyan">${esc(c.checkpoint_id)}</span> <span class="font-medium">${esc(c.label)}</span><div class="mono xq-muted">${esc(c.timestamp)} · ${c.summary_counts?.agents ?? 0}会话 · ${c.summary_counts?.papers ?? 0}论文</div></div><button class="btn btn-amber-soft py-1 px-2" data-copy-cmd="回溯到时间节点 ${esc(c.checkpoint_id)}">⏪ 复制回溯命令</button></div>`).join("") || `<div class="xq-muted text-center p-4">暂无快照。</div>`}</div>
+            <div class="space-y-2">${[...cps].reverse().map(c => `<div class="xq-sub p-2.5 flex flex-wrap justify-between items-center gap-2"><div><span class="mono font-semibold xq-cyan">${esc(c.checkpoint_id)}</span> <span class="font-medium">${esc(c.label)}</span><div class="mono xq-muted">${esc(c.timestamp)} · ${c.summary_counts?.agents ?? 0}会话 · ${c.summary_counts?.papers ?? 0}论文 · ${c.summary_counts?.archived ?? 0}沉淀${c.summary_counts?.killed_ideas ? ` · ${c.summary_counts.killed_ideas}斩杀` : ""}</div></div><button class="btn btn-amber-soft py-1 px-2" data-copy-cmd="回溯到时间节点 ${esc(c.checkpoint_id)}">⏪ 复制回溯命令</button></div>`).join("") || `<div class="xq-muted text-center p-4">暂无快照。</div>`}</div>
           </div>
         </div>`;
     }
@@ -114,7 +117,7 @@
 
     function renderFull() {
       const tabs = [
-        ["stage", "🕸 真实多会话生态", `${(STATE.agents || []).length}会话`],
+        ["stage", "🕸 真实多会话生态", `${getActiveStageAgents().length}会话`],
         ["papers", "📚 论文实证库", `${(STATE.papers || []).length}篇`],
         ["audits", "🛡 严审台账", `${(STATE.audits || []).length}`],
         ["handoffs", "🔄 70%交接监管", `${(STATE.handoffs || []).length}`],
@@ -184,6 +187,10 @@
             if (kind === "agent") { ui.selectedAgentId = nid; ui.drawerTab = "io"; renderFull(); }
             else if (kind === "papers") { ui.tab = "papers"; renderFull(); }
             else if (kind === "vault") { ui.tab = "vault"; renderFull(); }
+            else if (kind === "standby_gov") {
+              if (nid === "NODE_HANDOFF_STANDBY") { ui.tab = "handoffs"; renderFull(); showToast("工作交接审核员当前待命：任意节点达 70% 换代或同岗开 Gen-2 时硬锁唤醒执行 10 闸 6 红线严审"); }
+              else { ui.tab = "vault"; renderFull(); showToast("学术档案与沉淀编纂员当前待命：波次完工退役封存、换代归档或 Idea 斩杀尸检时实时唤醒编纂"); }
+            }
             else if (kind === "killed_exp_group") { ui.showKilledExps = true; renderFull(); showToast("已展开灰阶历史探索分支，点击任意已斩杀分支可直达沉淀库尸检档案"); }
             else if (kind === "killed_exp") { ui.tab = "vault"; renderFull(); showToast("已跳转沉淀库查看该斩杀分支的完整《斩杀尸检报告》"); }
           });

@@ -17,7 +17,6 @@ import hashlib
 import json
 import os
 import re
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -173,9 +172,9 @@ ROLE_META = {
         "subagent_type": "xq_archivist_scribe",
         "owner_stage": "ALL_STAGES",
         "stage_label": "全阶段治理",
-        "tag": "沉淀与斩杀档案 · high",
+        "tag": "波次封存与斩杀尸检 · high",
         "effort": "high",
-        "mission": "封存退役智能体人生轨迹与人生总结入沉淀库，并在实验触发 Kill Gate 斩杀 Idea 回退阶段时编纂不可篡改的《斩杀尸检报告》防止失忆重踩旧坑。",
+        "mission": "核验并编纂退役波次智能体的真实人生轨迹与人生总结入沉淀库（拒绝空洞占位模板），并在实验触发 Kill Gate 斩杀 Idea 回退阶段时编纂不可篡改的《斩杀尸检报告》防止失忆重踩旧坑。",
     },
     # ── 阶段 1 · SURVEY（文献与基线调研，3 专职角色）──
     "literature_scout": {
@@ -486,7 +485,7 @@ def create_empty_state(
 ) -> dict[str, Any]:
     ensure_dirs()
     state: dict[str, Any] = {
-        "version": "v12.2_strict_stage_isolated_auto_clean",
+        "version": "v12.3_strict_stage_isolated_full_governance",
         "engine_mode": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
         "project_id": mk_id("PROJ"),
         "project_name": project_name,
@@ -670,6 +669,57 @@ def rollback_checkpoint(
     return restored, cids_to_kill
 
 
+def _sync_active_chief_pointers(state: dict[str, Any]) -> None:
+    """保持 state['active_chief_*'] 与当前活跃池中唯一科研主管严格同步，避免残留已归档/已急停指针。"""
+    active_chief = next(
+        (
+            a for a in state.get("agents", [])
+            if a.get("role_id") == "chief_director"
+            and a.get("status") not in ("ARCHIVED", "FROZEN_KILLED")
+            and a.get("live_state") != "killed"
+        ),
+        None,
+    )
+    if active_chief:
+        state["active_chief_agent_id"] = active_chief["agent_id"]
+        state["active_chief_conversation_id"] = active_chief.get("conversation_id", "")
+        state["chief_generation"] = int(active_chief.get("generation", 1))
+    else:
+        state["active_chief_agent_id"] = ""
+        state["active_chief_conversation_id"] = ""
+
+
+def _validate_real_life_summary(life_summary: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """校验归档人生总结必须为真实有内容的沉淀（严禁空字段或占位模板灌水入沉淀库）。"""
+    if not isinstance(life_summary, dict):
+        raise ValueError("LIFE_SUMMARY_INCOMPLETE: 必须提供结构化 life_summary 字典！")
+    cc = [str(x).strip() for x in (life_summary.get("core_contributions") or []) if str(x).strip()]
+    mr = [str(x).strip() for x in (life_summary.get("mistakes_and_reflections") or []) if str(x).strip()]
+    ad = [str(x).strip() for x in (life_summary.get("advice_to_successor") or []) if str(x).strip()]
+    di = [str(x).strip() for x in (life_summary.get("defects_intercepted") or []) if str(x).strip()]
+    missing = []
+    if not cc:
+        missing.append("core_contributions")
+    if not mr:
+        missing.append("mistakes_and_reflections")
+    if not ad:
+        missing.append("advice_to_successor")
+    if missing:
+        raise ValueError(f"LIFE_SUMMARY_INCOMPLETE: 人生总结缺少真实必填项 {missing}，严禁空模板入沉淀库！")
+    joined = "\n".join(cc + mr + ad)
+    if "阶段切换/回退自动归档" in joined:
+        raise ValueError("LIFE_SUMMARY_BOILERPLATE_FORBIDDEN: 严禁使用系统自动占位模板充当真实人生总结！")
+    return {
+        "core_contributions": cc,
+        "defects_intercepted": di,
+        "mistakes_and_reflections": mr,
+        "advice_to_successor": ad,
+        "final_context_pct": float(life_summary.get("final_context_pct") or 0.0),
+        "total_tasks_handled": int(life_summary.get("total_tasks_handled") or 0),
+        "total_audits_or_vetoes": int(life_summary.get("total_audits_or_vetoes") or 0),
+    }
+
+
 def _archive_agent_to_vault(
     state: dict[str, Any],
     ag: dict[str, Any],
@@ -677,27 +727,35 @@ def _archive_agent_to_vault(
     reason: str,
     handoff_id: str,
     successor_id: str = "",
+    life_summary: Optional[dict[str, Any]] = None,
+    archived_by: str = "系统阶段/治理自动归档",
 ) -> str:
-    """内部辅助：将指定退役/阶段切换智能体无损封存入沉淀库并返回其旧 conversation_id。"""
+    """内部辅助（仅限阶段推进/回退/急停/清理/接管等系统迁移调用；业务完工退役请务必调用公开接口 retire_completed_agent()！）。"""
     ensure_dirs()
     archived = copy.deepcopy(ag)
     archived["status"] = "ARCHIVED"
     archived["live_state"] = "archived"
     archived["archived_at"] = now_ts()
+    archived["archived_by"] = archived_by
+    archived["archived_in_stage"] = state.get("research_stage", "IDLE")
+    archived["archived_in_iteration"] = int(state.get("research_iteration", 1))
     archived["successor_id"] = successor_id
     archived["handoff_id"] = handoff_id
-    archived.setdefault(
-        "life_summary",
-        {
-            "core_contributions": [reason],
-            "defects_intercepted": [],
-            "mistakes_and_reflections": [f"阶段切换/回退自动归档：{reason}"],
-            "advice_to_successor": ["严格遵守当前阶段专职角色边界，绝不跨阶段混用；启动前先核阅沉淀库与已斩杀 Idea 尸检报告。"],
-            "final_context_pct": float(ag.get("context_pct", 0.0)),
-            "total_tasks_handled": len(ag.get("io_records", [])),
-            "total_audits_or_vetoes": 0,
-        },
-    )
+    if life_summary is not None:
+        archived["life_summary"] = copy.deepcopy(life_summary)
+    else:
+        archived.setdefault(
+            "life_summary",
+            {
+                "core_contributions": [reason],
+                "defects_intercepted": [],
+                "mistakes_and_reflections": [f"系统阶段/迁移归档：{reason}"],
+                "advice_to_successor": ["严格遵守当前阶段专职角色边界，启动前先核阅沉淀库与已斩杀 Idea 尸检报告。"],
+                "final_context_pct": float(ag.get("context_pct", 0.0)),
+                "total_tasks_handled": len(ag.get("io_records", [])),
+                "total_audits_or_vetoes": 0,
+            },
+        )
     iter_no = int(state.get("research_iteration", 1))
     safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{ag['agent_id']}_iter{iter_no}_gen{ag.get('generation', 1)}_{handoff_id}")
     vf = VAULT_DIR / f"{safe_tag}.json"
@@ -705,6 +763,75 @@ def _archive_agent_to_vault(
     archived["vault_file"] = str(vf)
     state.setdefault("archived_agents", []).insert(0, archived)
     return str(ag.get("conversation_id") or "")
+
+
+def retire_completed_agent(
+    state: dict[str, Any],
+    *,
+    agent_id: str,
+    life_summary: dict[str, Any],
+    archivist_agent_id: str = "",
+    reason: str = "",
+    handoff_id: str = "",
+    require_archivist: bool = True,
+) -> tuple[dict[str, Any], str]:
+    """
+    正式公开接口：将「一次性完工且不再同型接棒」的在岗子会话经【学术档案与沉淀编纂员】核验编纂真实人生总结后封存入沉淀库。
+    铁律：
+    1. 严禁用来绕过【工作交接审核员】进行同型 Gen-(N+1) 换代（若同阶段同角色随后再开继任者，upsert_agent 会硬拦截要求 10 闸 PASS 交接单！）；
+    2. 强制校验真实非空 life_summary（拒收占位模板）；
+    3. 默认 require_archivist=True，必须由在岗的 xq_archivist_scribe (archivist_agent_id) 核验编纂落盘，彻底杜绝沉淀库灌水！
+    返回 (state, old_conversation_id_to_kill)。
+    """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行常规结项退役！")
+    ag = next((a for a in state.get("agents", []) if a["agent_id"] == agent_id), None)
+    if not ag:
+        raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
+    if ag.get("role_id") == "chief_director":
+        raise PermissionError(
+            "CHIEF_RETIRE_REQUIRES_ROTATION: 唯一独立科研主管严禁直接结项退役，必须经 xq_handoff_auditor 10 闸 PASS 后走 complete_agent_rotation() 换代！"
+        )
+
+    clean_ls = _validate_real_life_summary(life_summary)
+    clean_ls["final_context_pct"] = float(clean_ls.get("final_context_pct") or ag.get("context_pct", 0.0))
+    clean_ls["total_tasks_handled"] = int(clean_ls.get("total_tasks_handled") or len(ag.get("io_records", [])))
+
+    arch_label = "极简守护层（人工特批直归档）"
+    if require_archivist or archivist_agent_id:
+        arch_ag = next((a for a in state.get("agents", []) if a["agent_id"] == archivist_agent_id), None)
+        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe":
+            raise PermissionError(
+                f"ARCHIVIST_SCRIBE_REQUIRED: 完工节点封存入沉淀库必须由在岗的「学术档案与沉淀编纂员」(xq_archivist_scribe) 核验编纂（当前 archivist_agent_id={archivist_agent_id!r} 无效）！"
+            )
+        if arch_ag["agent_id"] == ag["agent_id"]:
+            raise ValueError("ZERO_SELF_ARCHIVE_VIOLATION: 学术档案与沉淀编纂员不得自归档！")
+        arch_label = display_name(arch_ag)
+
+    retire_tag = handoff_id or mk_id("RETIRE")
+    old_cid = _archive_agent_to_vault(
+        state,
+        ag,
+        reason=reason or f"任务 100% 完工结项封存（{retire_tag}）",
+        handoff_id=retire_tag,
+        life_summary=clean_ls,
+        archived_by=arch_label,
+    )
+    state["agents"] = [a for a in state.get("agents", []) if a["agent_id"] != agent_id]
+    append_log(
+        state,
+        category="ARCHIVE",
+        severity="INFO",
+        actor_label=arch_label,
+        target_label=display_name(ag),
+        action="COMPLETED_AGENT_RETIRED_TO_VAULT",
+        actor_context_pct=float(ag.get("context_pct", 0.0)),
+        detail=f"经【{arch_label}】核验编纂真实人生总结，已将完工节点 {display_name(ag)} (ctx={ag.get('context_pct', 0.0)}%) 封存入沉淀库（{retire_tag}）。{reason}",
+        verdict="ARCHIVED",
+        evidence_refs=[retire_tag, ag["agent_id"], old_cid],
+    )
+    save_state(state)
+    return state, old_cid
 
 
 def get_active_postmortem_refs(state: dict[str, Any]) -> list[str]:
@@ -821,6 +948,7 @@ def emergency_stop(
         ag["state_detail"] = f"全局急停冻结：{reason[:60]}"
     state["global_frozen"] = True
     state["freeze_reason"] = reason
+    _sync_active_chief_pointers(state)
     append_log(
         state,
         category="EMERGENCY_STOP",
@@ -863,6 +991,7 @@ def resume_ecosystem(
             else:
                 kept.append(ag)
         state["agents"] = kept
+    _sync_active_chief_pointers(state)
     append_log(
         state,
         category="EMERGENCY_STOP",
@@ -925,7 +1054,8 @@ def sanitize_stage_agents(
         if cid and cid not in protected_cids:
             cids_to_kill.append(cid)
     state["agents"] = kept
-    state["version"] = "v12.2_strict_stage_isolated_auto_clean"
+    _sync_active_chief_pointers(state)
+    state["version"] = "v12.3_strict_stage_isolated_full_governance"
     if archived_ids:
         append_log(
             state,
@@ -991,10 +1121,8 @@ def adopt_workspace_in_new_session(
         archived_ids.append(ag["agent_id"])
 
     state["agents"] = kept
-    if not any(a.get("role_id") == "chief_director" for a in kept):
-        state["active_chief_agent_id"] = ""
-        state["active_chief_conversation_id"] = ""
-    state["version"] = "v12.2_strict_stage_isolated_auto_clean"
+    _sync_active_chief_pointers(state)
+    state["version"] = "v12.3_strict_stage_isolated_full_governance"
 
     append_log(
         state,
@@ -1319,6 +1447,7 @@ def advance_stage(
             if cid and cid not in protected_cids:
                 cids_to_kill.append(cid)
         state["agents"] = kept_agents
+    _sync_active_chief_pointers(state)
 
     state["research_stage"] = next_stage
     state["stage_gate"] = {
@@ -1484,6 +1613,7 @@ def rewind_stage(
             if cid and cid not in protected_cids:
                 cids_to_kill.append(cid)
         state["agents"] = kept_agents
+    _sync_active_chief_pointers(state)
 
     # 4. 切换回目标阶段并递增科研迭代轮次 + 防死循环熔断检测
     state["research_stage"] = target_stage
@@ -1584,6 +1714,7 @@ def upsert_agent(
     model: str = "",
     spawned_by: str = "唯一科研主管",
     context_limit_tokens: int = 128000,
+    handoff_id: str = "",
     allow_legacy_update: bool = False,
     allow_frozen: bool = False,
 ) -> dict[str, Any]:
@@ -1595,6 +1726,7 @@ def upsert_agent(
         )
 
     stage = state.get("research_stage", "IDLE")
+    iter_no = int(state.get("research_iteration", 1))
     meta = ROLE_META[role_id]
     existing = next((a for a in state["agents"] if a["agent_id"] == agent_id), None)
 
@@ -1627,6 +1759,38 @@ def upsert_agent(
         raise ValueError(
             f"STAGE4_EXPERIMENT_ID_REQUIRED: 阶段 4 角色 {role_id} ({meta['role_name']}) 必须绑定具体 experiment_id（1 组里程碑实验配 1 套专属子网）！"
         )
+
+    # 严防绕开【工作交接审核员】直接偷开 Gen-2 或同阶段同岗超 70% 替代节点！
+    if existing is None:
+        approved_handoffs = {
+            h.get("handoff_id"): h
+            for h in state.get("handoffs", [])
+            if h.get("role_id") == role_id
+            and h.get("audit_history")
+            and h["audit_history"][-1].get("verdict") == "PASS"
+        }
+        if int(generation) >= 2:
+            if not handoff_id or handoff_id not in approved_handoffs:
+                raise PermissionError(
+                    f"HANDOFF_AUDIT_REQUIRED_FOR_NEXT_GEN: 创建 {role_id} Gen-{generation} 必须先经专职「工作交接审核员」(xq_handoff_auditor) 执行 10 闸 6 红线严审 PASS 并走 complete_agent_rotation()（或传入对应 PASS 的 handoff_id），严禁绕开交接审核直接换代！"
+                )
+        else:
+            # 封堵伪装 generation=1 替换同阶段同岗满 70% 退役前任的后门（如 INSPECTOR-LOWBIT-S1 超 70% 未审直退后再开一个同岗纠察员）
+            prior_unreviewed_70 = [
+                a for a in state.get("archived_agents", [])
+                if a.get("role_id") == role_id
+                and a.get("archived_in_stage") == stage
+                and int(a.get("archived_in_iteration", -1)) == iter_no
+                and (a.get("scope_tag") or "") == (scope_tag or "")
+                and (a.get("experiment_id") or "") == (experiment_id or "")
+                and float(a.get("context_pct", 0.0)) >= float(a.get("handoff_threshold_pct", 70))
+                and str(a.get("handoff_id") or "") not in approved_handoffs
+            ]
+            if prior_unreviewed_70 and (not handoff_id or handoff_id not in approved_handoffs):
+                prev_ids = [a.get("agent_id") for a in prior_unreviewed_70]
+                raise PermissionError(
+                    f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！请先补办交接审计（或不同细分赛道调研员请显式传入不同 scope_tag）。"
+                )
 
     eff_cid = conversation_id or (existing.get("conversation_id", "") if existing else "")
     eff_transcript = transcript_uri or (existing.get("transcript_uri", "") if existing else "") or resolve_transcript_path(eff_cid)
@@ -1824,7 +1988,8 @@ def sync_live_states(
                         ag["transcript_bytes"] = hv["bytes"]
                         if hv["context_pct"] >= float(ag.get("handoff_threshold_pct", 70)) and ag.get("status") == "ACTIVE":
                             ag["status"] = "HANDOFF_REQUIRED"
-                        if hv.get("compaction_detected"):
+                        if hv.get("compaction_detected") and not ag.get("compaction_alert_logged"):
+                            ag["compaction_alert_logged"] = True
                             append_log(
                                 state,
                                 category="HANDOFF",
@@ -1884,7 +2049,8 @@ def record_agent_io(
             if hv["context_pct"] >= float(ag.get("handoff_threshold_pct", 70)) and ag.get("status") == "ACTIVE":
                 ag["status"] = "HANDOFF_REQUIRED"
     if tool_calls:
-        ag["tool_calls"] = list(ag.get("tool_calls", [])) + list(tool_calls)
+        merged = list(ag.get("tool_calls", [])) + list(tool_calls)
+        ag["tool_calls"] = merged[-25:]
 
     if output_verdict != "IN_PROGRESS":
         ag["live_state"] = "idle"
@@ -1910,7 +2076,7 @@ def record_agent_io(
             "deliverable_body": output_deliverable,
             "artifacts": list(artifacts or []),
         },
-        "tool_calls_snapshot": list(ag.get("tool_calls", []))[:20],
+        "tool_calls_snapshot": list(ag.get("tool_calls", []))[-25:],
     }
     ag["io_records"].insert(0, rec)
     ag["life_trajectory"].append(
@@ -1947,17 +2113,28 @@ def track_session_tokens(
     if not ag:
         raise ValueError(f"AGENT_NOT_FOUND: {agent_id}")
 
-    file_chars = 0
-    for fp in extra_file_paths or []:
-        p = Path(fp)
-        if p.is_file():
-            file_chars += min(p.stat().st_size, 120000)
-
-    delta_chars = len(input_text or "") + len(output_text or "") + file_chars
-    delta_tokens = int(delta_chars / 2.6) + max(0, int(overhead_tokens))
     limit = max(1, int(ag.get("context_limit_tokens", 128000)))
-    ag["context_used_tokens"] = min(limit, int(ag.get("context_used_tokens", 0)) + delta_tokens)
-    ag["context_pct"] = round((ag["context_used_tokens"] / limit) * 100.0, 1)
+    # 优先采收真实 transcript.jsonl 精确 API Token，杜绝在 exact_api 基础上叠加字符估算造成双重计数！
+    tpath = ag.get("transcript_uri") or resolve_transcript_path(str(ag.get("conversation_id") or ""))
+    hv = harvest_transcript(tpath, limit) if tpath else None
+    if hv and hv["found"] and hv.get("token_source") == "exact_api":
+        ag["transcript_uri"] = tpath
+        ag["context_used_tokens"] = hv["estimated_tokens"]
+        ag["context_pct"] = hv["context_pct"]
+        ag["token_source"] = "exact_api"
+        ag["compaction_detected"] = bool(hv.get("compaction_detected", False))
+        ag["tool_calls"] = hv["tool_calls"]
+    else:
+        file_chars = 0
+        for fp in extra_file_paths or []:
+            p = Path(fp)
+            if p.is_file():
+                file_chars += min(p.stat().st_size, 120000)
+
+        delta_chars = len(input_text or "") + len(output_text or "") + file_chars
+        delta_tokens = int(delta_chars / 2.6) + max(0, int(overhead_tokens))
+        ag["context_used_tokens"] = min(limit, int(ag.get("context_used_tokens", 0)) + delta_tokens)
+        ag["context_pct"] = round((ag["context_used_tokens"] / limit) * 100.0, 1)
     threshold = float(ag.get("handoff_threshold_pct", 70))
     needs_handoff = ag["context_pct"] >= threshold
     if needs_handoff and ag.get("status") == "ACTIVE":
@@ -2179,22 +2356,42 @@ def complete_agent_rotation(
     incoming_agent_id: str,
     incoming_conversation_id: str,
     life_summary: dict[str, Any],
+    archivist_agent_id: str = "",
 ) -> str:
     """
     原子完成同型代际换代（特别支持「科研主管 Gen-N → Gen-(N+1)」无感换代且绝不误杀在岗同级下属！）：
-    1. 校验 handoff_id 最新一轮 10 闸严审必须为 PASS；
-    2. 将旧代完整人生轨迹、人生总结与生前 I/O 永久封存入 runtime_state/vault/ 与 state["archived_agents"]；
+    1. 校验全局未冻结、交接单归属本 outgoing_agent_id & role_id、最新一轮 10 闸严审为 PASS、且严禁重放已消费的 APPROVED_TRANSFERRED 交接单；
+    2. 校验真实非空 life_summary（支持可选 archivist_agent_id 核验署名），将旧代永久原子封存入 runtime_state/vault/ 与 state["archived_agents"]；
     3. 激活新代 Gen-(N+1) 接管路由（若是主管，更新 active_chief_* 且保持全部同级科研下属 100% 存活）；
-    4. 返回需要由外层守护层 manage_subagents(kill) 回收的旧代 conversation_id。
+    4. 原子落盘 state.json 并返回需由外层守护层 manage_subagents(kill) 回收的旧代 conversation_id。
     """
     ensure_dirs()
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行换代！")
     ho = next((h for h in state["handoffs"] if h["handoff_id"] == handoff_id), None)
     if not ho or not ho.get("audit_history") or ho["audit_history"][-1].get("verdict") != "PASS":
         raise PermissionError(f"HANDOFF_NOT_APPROVED: 交接单 {handoff_id} 尚未通过工作交接审核员 10 闸 PASS 放行，严禁交接换代！")
+    if ho.get("status") == "APPROVED_TRANSFERRED":
+        raise PermissionError(f"HANDOFF_ALREADY_CONSUMED: 交接单 {handoff_id} 已完成换代消费，严禁重复重放！")
 
     out_ag = next((a for a in state["agents"] if a["agent_id"] == outgoing_agent_id), None)
     if not out_ag:
         raise ValueError(f"OUTGOING_AGENT_NOT_FOUND: {outgoing_agent_id}")
+    if ho.get("outgoing_agent_id") != outgoing_agent_id or ho.get("role_id") != out_ag.get("role_id"):
+        raise PermissionError(
+            f"HANDOFF_TARGET_MISMATCH: 交接单 {handoff_id} 归属 {ho.get('outgoing_agent_id')}/{ho.get('role_id')}，与待换代对象 {outgoing_agent_id}/{out_ag.get('role_id')} 不匹配！"
+        )
+
+    clean_ls = _validate_real_life_summary(life_summary)
+    clean_ls["final_context_pct"] = float(clean_ls.get("final_context_pct") or out_ag.get("context_pct", 70.0))
+    clean_ls["total_tasks_handled"] = int(clean_ls.get("total_tasks_handled") or len(out_ag.get("io_records", [])))
+
+    arch_label = "学术档案与沉淀编纂员 + 极简守护层"
+    if archivist_agent_id:
+        arch_ag = next((a for a in state.get("agents", []) if a["agent_id"] == archivist_agent_id), None)
+        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe":
+            raise PermissionError(f"ARCHIVIST_SCRIBE_REQUIRED: archivist_agent_id={archivist_agent_id!r} 不是在岗的 xq_archivist_scribe！")
+        arch_label = display_name(arch_ag)
 
     old_cid = out_ag.get("conversation_id", "")
     next_gen = int(out_ag.get("generation", 1)) + 1
@@ -2204,9 +2401,12 @@ def complete_agent_rotation(
     archived["status"] = "ARCHIVED"
     archived["live_state"] = "archived"
     archived["archived_at"] = now_ts()
+    archived["archived_by"] = arch_label
+    archived["archived_in_stage"] = state.get("research_stage", "IDLE")
+    archived["archived_in_iteration"] = int(state.get("research_iteration", 1))
     archived["successor_id"] = incoming_agent_id
     archived["handoff_id"] = handoff_id
-    archived["life_summary"] = copy.deepcopy(life_summary)
+    archived["life_summary"] = clean_ls
     iter_no = int(state.get("research_iteration", 1))
     safe_tag = re.sub(r"[^A-Za-z0-9_-]", "_", f"{out_ag['agent_id']}_iter{iter_no}_gen{out_ag.get('generation', 1)}_{handoff_id}")
     vault_file = VAULT_DIR / f"{safe_tag}.json"
@@ -2227,6 +2427,7 @@ def complete_agent_rotation(
         live_state="idle",
         model=out_ag.get("model", state.get("default_model", "Gemini 4 Neon")),
         spawned_by="极简守护层（70% 10闸过审换代）",
+        handoff_id=handoff_id,
     )
     inc_ag["predecessor_id"] = outgoing_agent_id
     inc_ag["handoff_id"] = handoff_id
@@ -2240,7 +2441,7 @@ def complete_agent_rotation(
         state,
         category="ARCHIVE",
         severity="MAJOR",
-        actor_label="学术档案与沉淀编纂员 + 极简守护层",
+        actor_label=arch_label,
         target_label=f"{display_name(out_ag)} → {display_name(inc_ag)}",
         action="ROTATION_TRANSFERRED_AND_ARCHIVED",
         actor_context_pct=out_ag.get("context_pct", 70.0),
@@ -2251,28 +2452,38 @@ def complete_agent_rotation(
         verdict="ARCHIVED",
         evidence_refs=[handoff_id, str(vault_file), old_cid, incoming_conversation_id],
     )
+    save_state(state)
     return old_cid
+
+
+_AUTO_MIRROR = object()
 
 
 def render_dashboard(
     state: dict[str, Any],
     artifact_html_path: Optional[Path | str] = None,
-    mirror_html_path: Optional[Path | str] = WORKSPACE_MIRROR_HTML,
+    mirror_html_path: Any = _AUTO_MIRROR,
 ) -> Path:
     """
     将 100% 真实的 Antigravity 多会话生态 state.json 渲染为侧边栏实时监视大屏：
-    - 保留黑底蓝绿 (#030609 + teal/cyan) 自上而下纯代码 SVG 简笔画生态网络图
-    - 彻底移除假前端聊天框与外部 API Key 弹窗，诚实透明展示真实 Antigravity 会话状态
-    - 点击任意节点直接查看该真实 Subagent 会话的 conversationId、真实输入 Prompt、
-      从 transcript.jsonl 提取的真实工具调用列表与真实产出全文！
+    - 动态解析当前 WORKSPACE_MIRROR_HTML（修复 set_base_dir 后旧默认参数泄漏写错目录的 Bug）；
+    - 转义 </、<!--、U+2028、U+2029，杜绝论文摘要特殊字符破坏内联脚本；
+    - 原子落盘，绝不产生半截 HTML。
     """
     target_path = resolve_artifact_html_path(state=state, artifact_html_path=artifact_html_path)
-    payload_json = json.dumps(state, ensure_ascii=False).replace("</", "<\\/")
+    payload_json = (
+        json.dumps(state, ensure_ascii=False)
+        .replace("</", "<\\/")
+        .replace("<!--", "<\\!--")
+        .replace("\u2028", "\\u2028")
+        .replace("\u2029", "\\u2029")
+    )
     html = load_dashboard_template().replace("__REAL_STATE_JSON__", payload_json)
 
     _atomic_write_text(target_path, html)
-    if mirror_html_path is not None:
-        mirror_path = Path(mirror_html_path)
+    resolved_mirror = WORKSPACE_MIRROR_HTML if mirror_html_path is _AUTO_MIRROR else mirror_html_path
+    if resolved_mirror is not None:
+        mirror_path = Path(resolved_mirror)
         if mirror_path.resolve() != target_path.resolve():
             _atomic_write_text(mirror_path, html)
     return target_path

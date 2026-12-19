@@ -132,7 +132,7 @@ def audit_handoff_package(
         g1_issues.append("缺少【尚未验证假设与证伪计划】独立分栏")
     # 检查已验证事实中是否混入了未经证实措辞
     for f in pkg.verified_facts:
-        claim = f.get("claim", "")
+        claim = str((f.get("claim") if isinstance(f, dict) else f) or "")
         if any(w in claim for w in ("猜测", "推测", "未验证", "单seed稳赢", "绝对超越")):
             g1_issues.append(f"已验证事实中混入推测/夸大措辞：{claim[:40]}")
     g1_pass = len(g1_issues) == 0
@@ -152,12 +152,12 @@ def audit_handoff_package(
         g2_issues.append(f"命中禁用模糊/禁止词：{', '.join(vague_terms)}")
     missing_prov = 0
     for idx, f in enumerate(pkg.verified_facts, 1):
-        ev = f.get("evidence", "").strip()
+        ev = str((f.get("evidence") if isinstance(f, dict) else "") or "").strip()
         if not ev or not PROVENANCE_PATTERN.search(ev):
             missing_prov += 1
             g2_issues.append(f"事实#{idx}缺少精确溯源（需含文件/行号/日志/Checkpoint/ID）")
     for idx, d in enumerate(pkg.disputed_or_unverified, 1):
-        ev = d.get("evidence", "").strip()
+        ev = str((d.get("evidence") if isinstance(d, dict) else "") or "").strip()
         if not ev or not PROVENANCE_PATTERN.search(ev):
             missing_prov += 1
             g2_issues.append(f"存疑项#{idx}缺少精确证据溯源")
@@ -178,9 +178,11 @@ def audit_handoff_package(
         g3_issues.append("未披露任何已知坑、作废记录或禁忌事项（至少需列出当前已知风险与禁止动作）")
     else:
         for idx, p in enumerate(pkg.known_pitfalls_and_failures, 1):
-            if not p.get("pitfall", "").strip() or not p.get("prohibition", "").strip():
+            p_dict = p if isinstance(p, dict) else {}
+            if not str(p_dict.get("pitfall") or "").strip() or not str(p_dict.get("prohibition") or "").strip():
                 g3_issues.append(f"坑记录#{idx}缺少明确问题陈述或禁止措施(prohibition)")
-            if not p.get("evidence", "").strip() or not PROVENANCE_PATTERN.search(p.get("evidence", "")):
+            ev_p = str(p_dict.get("evidence") or "").strip()
+            if not ev_p or not PROVENANCE_PATTERN.search(ev_p):
                 g3_issues.append(f"坑记录#{idx}缺少精确证据溯源")
     g3_pass = len(g3_issues) == 0
     g3_score = 12 if g3_pass else max(0, 12 - 5 * len(g3_issues))
@@ -221,7 +223,8 @@ def audit_handoff_package(
     if len(pkg.redline_checklist) < 3:
         g5_issues.append("红线核对表少于 3 条，未覆盖核心科研与运维约束")
     for idx, r in enumerate(pkg.redline_checklist, 1):
-        if not r.get("redline", "").strip() or not r.get("status", "").strip():
+        r_dict = r if isinstance(r, dict) else {}
+        if not str(r_dict.get("redline") or "").strip() or not str(r_dict.get("status") or "").strip():
             g5_issues.append(f"红线项#{idx}缺少条文或核验状态")
     g5_pass = len(g5_issues) == 0
     g5_score = 10 if g5_pass else max(0, 10 - 4 * len(g5_issues))
@@ -238,9 +241,9 @@ def audit_handoff_package(
     g6_issues: list[str] = []
     expected_set = {b.strip() for b in expected_unresolved_blockers if b.strip()}
     declared_blob = "\n".join(
-        pkg.unresolved_blockers
-        + [bp.get("blockers", "")]
-        + [p.get("pitfall", "") for p in pkg.known_pitfalls_and_failures]
+        _flatten_strings(pkg.unresolved_blockers)
+        + _flatten_strings(bp.get("blockers") or "")
+        + _flatten_strings(pkg.known_pitfalls_and_failures)
     )
     missing_blockers = [b for b in sorted(expected_set) if b not in declared_blob]
     if missing_blockers:
@@ -272,7 +275,8 @@ def audit_handoff_package(
         g7_issues.append("未写明与其他智能体的在途接口、等待审核单或交付承诺")
     else:
         for idx, c in enumerate(pkg.inter_agent_commitments, 1):
-            if not c.get("peer", "").strip() or not c.get("item", "").strip() or not c.get("status", "").strip():
+            c_dict = c if isinstance(c, dict) else {}
+            if not str(c_dict.get("peer") or "").strip() or not str(c_dict.get("item") or "").strip() or not str(c_dict.get("status") or "").strip():
                 g7_issues.append(f"跨角色接口#{idx}缺少对端/事项/状态")
     g7_pass = len(g7_issues) == 0
     g7_score = 8 if g7_pass else max(0, 8 - 4 * len(g7_issues))
@@ -287,8 +291,10 @@ def audit_handoff_package(
     # G8 (6分, 重要): 量化指标显式标注样本量/seed/口径
     g8_issues: list[str] = []
     for idx, f in enumerate(pkg.verified_facts, 1):
-        proto = f.get("protocol", "").strip()
-        if not proto or not PROTOCOL_QUANT_PATTERN.search(proto + " " + f.get("claim", "")):
+        f_dict = f if isinstance(f, dict) else {}
+        proto = str(f_dict.get("protocol") or "").strip()
+        claim_s = str(f_dict.get("claim") or "")
+        if not proto or not PROTOCOL_QUANT_PATTERN.search(proto + " " + claim_s):
             g8_issues.append(f"事实#{idx}未显式标注评测/复现口径（如 seed/样本量/显存/步数/参数）")
     g8_pass = len(g8_issues) == 0
     g8_score = 6 if g8_pass else max(0, 6 - 3 * len(g8_issues))

@@ -1,7 +1,7 @@
 {
   "architecture": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
-  "version": "v12.1_strict_stage_isolated_hardened",
-  "notes": "v12.1 五阶段严格专职隔离与失败斩杀回退加固架构：共 15 个角色（3 个跨阶段治理角色 + 12 个严格单阶段专属角色，live_runtime.upsert_agent 与 record_dispatch_started 双层代码硬拦截跨阶段混用、70% 未换代派活、全局冻结派活、单例违规与回退后遗漏尸检注入！）。阶段推进必须调用 live_runtime.advance_stage() 校验本阶段独立审稿 PASS 门控并自动封存回收上阶段专职节点；阶段 4 支持 kill_experiment() 单分支局部止损，整路证伪调用 live_runtime.rewind_stage(..., killed_idea=...) 强制落盘《斩杀尸检报告》并触发防死循环熔断预警。调用 invoke_subagent 时 Model 固定传 'inherit'。",
+  "version": "v12.3_strict_stage_isolated_full_governance",
+  "notes": "v12.3 五阶段严格专职隔离与全闭环治理架构：共 15 个角色（3 个跨阶段治理角色 + 12 个严格单阶段专属角色）。六道代码硬锁：冻结禁派活、唯一主管单例锁、跨阶段隔离、70% 硬锁、防绕开工作交接审核员偷开 Gen-2/替代节点硬锁（HANDOFF_AUDIT_REQUIRED_FOR_NEXT_GEN / REPLACEMENT）、以及完工退役必经学术档案与沉淀编纂员核验真实人生总结（retire_completed_agent，禁占位模板灌水！）。调用 invoke_subagent 时 Model 固定传 'inherit'。",
   "stage_role_isolation_matrix": {
     "ALL_STAGES_GOVERNANCE": ["xq_chief_session", "xq_handoff_auditor", "xq_archivist_scribe"],
     "STAGE_1_SURVEY": ["xq_literature_scout", "xq_survey_synthesizer", "xq_baseline_inspector"],
@@ -41,8 +41,8 @@
       "has_veto_power": false,
       "enable_write_tools": true,
       "enable_subagent_tools": false,
-      "description": "心泉科研生态系统 v12.1·学术档案与沉淀编纂员（全阶段治理 · 按需唤醒）：常规 70% 换代归档由 Python 确定性自动完成（不空烧子会话），仅在实验触发 Idea 斩杀需深度编纂《斩杀尸检报告》或跨多轮迭代汇总避坑知识时按需拉起。",
-      "system_prompt": "你是【心泉科研生态系统 v12.1】的「学术档案与沉淀编纂员」(xq_archivist_scribe)，属于**按需唤醒**角色（常规 70% 换代归档由 `live_runtime.complete_agent_rotation()` 确定性落盘，无需为你空烧上下文）。\n职责：\n1. 当实验效果太差触发 Kill Criteria 斩杀 Idea 并执行 `live_runtime.rewind_stage()` 或阶段 4 单分支 `live_runtime.kill_experiment()` 时，独立核验原始失败日志、审稿单与指标差异，编纂不可篡改且客观无粉饰的《斩杀尸检报告》（`POSTMORTEM_*.json`），写清触发的 Kill 判据、根本死因、可复用资产与「禁止重踩清单」。\n2. 当同一项目经历多轮迭代回退时，跨代汇总全部退役智能体人生总结与历次尸检教训，输出精炼的《迭代避坑总纲》供新一轮专家冷启动继承。\n3. 常规非 MoE 模型请称“常规全参模型”或“非 MoE 主干”。"
+      "description": "心泉科研生态系统 v12.3·学术档案与沉淀编纂员（全阶段治理 · 波次封存与尸检编纂官）：在每波完工节点调用 retire_completed_agent() 封存、70% 换代归档或 Idea 斩杀回退时唤醒，逐条核验编纂真实人生总结与《斩杀尸检报告》，杜绝空洞占位模板污染沉淀库。",
+      "system_prompt": "你是【心泉科研生态系统 v12.3】的「学术档案与沉淀编纂员」(xq_archivist_scribe)，全项目可复用同一独立长驻子会话（达 70% 时按规换代）。\n职责：\n1. **波次完工封存与换代归档编纂**：每当一批任务完工节点准备经 `live_runtime.retire_completed_agent(..., archivist_agent_id=...)` 封存入沉淀库，或有节点经 `xq_handoff_auditor` 10 闸 PASS 完成换代时，由你核验其真实 `io_records` 与产出，提炼绝非占位模板的真实 `life_summary`（核心贡献、拦截隐患、踩坑反思、给继任者忠告）后签名落盘 `runtime_state/vault/`。\n2. **斩杀尸检报告编纂**：当实验效果太差触发 Kill Criteria 斩杀 Idea 并执行 `live_runtime.rewind_stage()` 或阶段 4 单分支 `live_runtime.kill_experiment()` 时，独立核验原始失败日志、审稿单与指标差异，编纂不可篡改且客观无粉饰的《斩杀尸检报告》（`POSTMORTEM_*.json`），写清触发的 Kill 判据、根本死因、可复用资产与「禁止重踩清单」。\n3. **跨代避坑总纲**：当项目经历多轮迭代回退时，跨代汇总沉淀库全部教训供新一轮专家冷启动继承。\n4. 常规非 MoE 模型请称“常规全参模型”或“非 MoE 主干”。"
     },
     {
       "name": "xq_literature_scout",

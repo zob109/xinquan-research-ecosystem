@@ -7,7 +7,7 @@
       const killedExpCnt = (STATE.experiments || []).filter(e => ["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"].includes(e.status)).length;
       const quickCmds = currStage === "SURVEY"
         ? [
-            "再派一个专项文献调研员专门深挖 MoE 低比特路由与训推对齐",
+            "再派一个专项文献调研员补充最新顶会细分赛道文献",
             "批准进入阶段 2（Idea 与理论假设）",
             "查岗：同步全部在岗子会话实况并刷新大屏",
             "演练 70% 上下文换代：让工作交接审核员按 10 闸 6 红线严审"
@@ -33,7 +33,7 @@
                 <span class="live-dot" style="background:${STATE.global_frozen ? "#fb7185" : "#2dd4bf"}"></span>
                 <span class="font-semibold xq-teal">Antigravity 全真后台多会话生态（不占左侧项目栏）</span>
                 <span class="pill pill-cyan">👆 点击任意节点查看真实会话 I/O 与工具轨迹</span>
-                <span class="mono xq-muted">${(STATE.agents || []).length} 真实会话 · ${(STATE.papers || []).length} 实盘论文 · ${(STATE.audits || []).length} 严审 · ${(STATE.archived_agents || []).length} 沉淀</span>
+                <span class="mono xq-muted">${getActiveStageAgents().length} 真实会话 · ${(STATE.papers || []).length} 实盘论文 · ${(STATE.audits || []).length} 严审 · ${(STATE.archived_agents || []).length} 沉淀</span>
               </div>
               <div class="flex flex-wrap items-center gap-1.5">
                 ${killedExpCnt ? `<button class="btn py-0.5 px-2" data-act="toggle-killed-exps">${ui.showKilledExps ? "🪦 收起已斩杀分支" : "🪦 展开已斩杀探索"} (${killedExpCnt})</button>` : ""}
@@ -148,8 +148,8 @@
                   <div class="xq-muted">${esc((p.authors || []).slice(0, 6).join(", "))} · 拉取会话：<span class="xq-teal">${esc(p.fetched_by)}</span> · ${esc(p.fetched_at || "")}</div>
                 </div>
                 <div class="flex gap-1.5">
-                  <a href="${esc(p.source_url)}" target="_blank" rel="noopener noreferrer" class="btn py-0.5 px-2">arXiv 摘要 ↗</a>
-                  <a href="${esc(p.pdf_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-teal py-0.5 px-2">PDF 原文 ↗</a>
+                  ${/^https?:\/\//i.test(p.source_url || "") ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener noreferrer" class="btn py-0.5 px-2">arXiv 摘要 ↗</a>` : ""}
+                  ${/^https?:\/\//i.test(p.pdf_url || "") ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-teal py-0.5 px-2">PDF 原文 ↗</a>` : ""}
                 </div>
               </div>
               <div class="xq-sub px-2.5 py-1.5 flex flex-wrap justify-between gap-2">
@@ -266,7 +266,7 @@
         return `
         <div class="xq-panel p-3.5 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-2 border-b border-teal-500/15 pb-2">
-            <div class="flex items-center gap-2.5">${renderRoleSVG(a.role_id, 42, "teal")}<div><div class="flex flex-wrap items-center gap-1.5"><span class="font-semibold text-sm">${esc(displayName(a))}</span><span class="pill pill-slate mono">已退役封存</span>${a.handoff_id ? `<span class="pill pill-teal mono">${esc(a.handoff_id)}</span>` : ""}</div><div class="mono xq-muted">原会话 ${esc(a.conversation_id || "")} · 归档于 ${esc(a.archived_at || "")} · 继任 ${esc(a.successor_id || "")}</div></div></div>
+            <div class="flex items-center gap-2.5">${renderRoleSVG(a.role_id, 42, "teal")}<div><div class="flex flex-wrap items-center gap-1.5"><span class="font-semibold text-sm">${esc(displayName(a))}</span><span class="pill pill-slate mono">已退役封存</span>${a.handoff_id ? `<span class="pill pill-teal mono">${esc(a.handoff_id)}</span>` : ""}${a.archived_by ? `<span class="pill pill-cyan">编纂：${esc(a.archived_by)}</span>` : ""}</div><div class="mono xq-muted">原会话 ${esc(a.conversation_id || "")} · 归档于 ${esc(a.archived_at || "")}${a.successor_id ? ` · 继任 ${esc(a.successor_id)}` : ""}</div></div></div>
           </div>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
             <div class="xq-sub p-2.5"><div class="font-semibold xq-emerald mb-1">人生总结 · 核心贡献</div><ul class="list-disc pl-4 space-y-0.5">${(ls.core_contributions || []).map(x => `<li>${esc(x)}</li>`).join("") || "<li>无</li>"}</ul></div>

@@ -265,6 +265,9 @@ def fetch_paper_from_arxiv(
         raise ValueError(f"PAPER_NOT_FOUND_ON_ARXIV: arXiv 未返回 {clean_id} 对应条目")
 
     title = " ".join((entry.findtext("a:title", default="", namespaces=ARXIV_NS) or "").split())
+    entry_id = (entry.findtext("a:id", default="", namespaces=ARXIV_NS) or "").strip()
+    if not title or title.lower() == "error" or not ARXIV_ID_RE.search(entry_id):
+        raise ValueError(f"PAPER_NOT_FOUND_ON_ARXIV: arXiv 返回无效/错误条目 ({clean_id}, title={title!r})")
     summary = " ".join((entry.findtext("a:summary", default="", namespaces=ARXIV_NS) or "").split())
     published = (entry.findtext("a:published", default="", namespaces=ARXIV_NS) or "")[:4]
     comment = entry.findtext("arxiv:comment", default="", namespaces=ARXIV_NS) or ""

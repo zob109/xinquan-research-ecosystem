@@ -31,6 +31,25 @@
       toast: null
     };
 
+    const STAGE_ALLOWED_UI = {
+      IDLE: new Set(["chief_director", "handoff_auditor", "archivist_scribe"]),
+      SURVEY: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "literature_scout", "survey_synthesizer", "baseline_inspector"]),
+      IDEA_DESIGN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "theory_architect", "idea_redteam_reviewer"]),
+      EXP_PLAN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "experiment_designer", "plan_fairness_auditor"]),
+      EXP_EXECUTION: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "research_engineer", "code_auditor", "experiment_auditor"]),
+      VERIFY_CONCLUDE: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "result_verifier", "paper_writer"])
+    };
+    const getActiveStageAgents = () => {
+      const currStage = STATE.research_stage || "IDLE";
+      const allowedRoles = STAGE_ALLOWED_UI[currStage] || STAGE_ALLOWED_UI.IDLE;
+      return (STATE.agents || []).filter(a =>
+        allowedRoles.has(a.role_id)
+        && a.status !== "ARCHIVED"
+        && a.status !== "FROZEN_KILLED"
+        && a.live_state !== "killed"
+      );
+    };
+
     const esc = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
     const displayName = (ag) => `${ag.role_name}${ag.experiment_id ? ` [${ag.experiment_id}]` : ag.scope_tag ? ` [${ag.scope_tag}]` : ""} Gen-${ag.generation || 1}`;
     const showToast = (msg) => {
@@ -92,23 +111,8 @@
         edges.push({ id: `${from}__${to}__${kind}`, from, to, kind, label, animated });
       };
 
-      const STAGE_ALLOWED_UI = {
-        IDLE: new Set(["chief_director", "handoff_auditor", "archivist_scribe"]),
-        SURVEY: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "literature_scout", "survey_synthesizer", "baseline_inspector"]),
-        IDEA_DESIGN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "theory_architect", "idea_redteam_reviewer"]),
-        EXP_PLAN: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "experiment_designer", "plan_fairness_auditor"]),
-        EXP_EXECUTION: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "research_engineer", "code_auditor", "experiment_auditor"]),
-        VERIFY_CONCLUDE: new Set(["chief_director", "handoff_auditor", "archivist_scribe", "result_verifier", "paper_writer"])
-      };
-      const currStage = STATE.research_stage || "IDLE";
-      const allowedRoles = STAGE_ALLOWED_UI[currStage] || STAGE_ALLOWED_UI.IDLE;
       const rawAgents = STATE.agents || [];
-      const agents = rawAgents.filter(a =>
-        allowedRoles.has(a.role_id)
-        && a.status !== "ARCHIVED"
-        && a.status !== "FROZEN_KILLED"
-        && a.live_state !== "killed"
-      );
+      const agents = getActiveStageAgents();
       const hiddenLegacyCnt = rawAgents.length - agents.length;
       const allExps = STATE.experiments || [];
       const KILLED_EXP_SET = new Set(["KILLED_BY_REWIND", "KILLED_BRANCH", "TERMINATED", "ARCHIVED"]);
@@ -283,19 +287,34 @@
       const hoAud = agents.find(a => a.role_id === "handoff_auditor");
       const arch = agents.find(a => a.role_id === "archivist_scribe");
       const hoX = Math.max(250, cx - 190), archX = Math.min(canvasW - 150, cx + 190);
-      if (hoAud) addNode({ id: hoAud.agent_id, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${hoAud.conversation_id.slice(-6)}` : hoAud.live_state, r: 24, baseX: hoX, baseY: bottomY, ctx: hoAud.context_pct || 0, live_state: hoAud.live_state });
-      if (arch) {
-        addNode({ id: arch.agent_id, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${arch.conversation_id.slice(-6)}` : arch.live_state, r: 23, baseX: archX, baseY: bottomY, ctx: arch.context_pct || 0, live_state: arch.live_state });
-        if (hoAud) addEdge(hoAud.agent_id, arch.agent_id, "archive", "10闸过审→沉淀", false);
-      }
       const killedCnt = (STATE.killed_ideas || []).length;
       const archCnt = (STATE.archived_agents || []).length + hiddenLegacyCnt;
-      const hasVault = Boolean(hoAud || arch || archCnt || killedCnt || killedExps.length);
+      const showGovRow = Boolean(chief || hoAud || arch || archCnt || killedCnt || killedExps.length);
+      let hoNodeId = "";
+      let archNodeId = "";
+      if (hoAud) {
+        hoNodeId = hoAud.agent_id;
+        addNode({ id: hoAud.agent_id, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${hoAud.conversation_id.slice(-6)}` : hoAud.live_state, r: 24, baseX: hoX, baseY: bottomY, ctx: hoAud.context_pct || 0, live_state: hoAud.live_state });
+      } else if (showGovRow) {
+        hoNodeId = "NODE_HANDOFF_STANDBY";
+        addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "待命·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
+      }
+      if (arch) {
+        archNodeId = arch.agent_id;
+        addNode({ id: arch.agent_id, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${arch.conversation_id.slice(-6)}` : arch.live_state, r: 23, baseX: archX, baseY: bottomY, ctx: arch.context_pct || 0, live_state: arch.live_state });
+      } else if (showGovRow) {
+        archNodeId = "NODE_ARCHIVIST_STANDBY";
+        addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "待命·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
+      }
+      if (hoNodeId && archNodeId) {
+        addEdge(hoNodeId, archNodeId, (hoAud && arch) ? "archive" : "killed", "10闸过审→沉淀", false);
+      }
+      const hasVault = showGovRow;
       if (hasVault) {
         const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : (killedExps.length ? `归档+${killedExps.length}已探索分支` : (hiddenLegacyCnt ? `含${hiddenLegacyCnt}旧阶段历史` : "人生轨迹+总结"));
         addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 122, ctx: 0 });
-        if (arch) addEdge(arch.agent_id, "NODE_VAULT", "archive", "封存归档", false);
-        else if (hoAud) addEdge(hoAud.agent_id, "NODE_VAULT", "archive", "封存归档", false);
+        if (archNodeId) addEdge(archNodeId, "NODE_VAULT", arch ? "archive" : "killed", "封存归档", false);
+        else if (hoNodeId) addEdge(hoNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {
           // 默认折叠态：在沉淀库左侧展示灰阶胶囊节点，完整体现曾探索并证伪过的方向
           const kIdsPreview = killedExps.slice(0, 2).map(e => e.exp_id).join("·");
