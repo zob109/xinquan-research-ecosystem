@@ -3427,16 +3427,36 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 self.assertIn("SpeedTest", ev_perf)
 
             # Expanded secret regex blocks cloud/infra secrets without false-positiving normal ML files
-            for rel in (".docker/config.json", ".pgpass", "terraform.tfstate", "terraform.tfstate.backup", ".envrc", "secrets/prod.yaml", "config/api_keys.json", "my_secret.yaml", "private_key.txt", "gcloud/application_default_credentials.json"):
+            for rel in (
+                ".docker/config.json", ".pgpass", "terraform.tfstate", "terraform.tfstate.backup", ".envrc",
+                "secrets/prod.yaml", "config/api_keys.json", "my_secret.yaml", "private_key.txt",
+                "gcloud/application_default_credentials.json", "secrets_prod.yaml", "secret_tokens.json",
+                "my_secret_prod.json", "aws_secret.txt", "db_password.env", "github_token.txt",
+                "credentials.toml", "credentials.yaml", ".htpasswd",
+            ):
                 fp = base / rel
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 fp.write_text("S=1\n", encoding="utf-8")
                 self.assertEqual(ee.compute_file_hashes([str(fp)], base), {}, f"should block {rel}")
-            for rel in ("safe_model.py", "tokenizer.json", "model_config.yaml", "key_metrics.md", "train_key_ablation.py", "config/scheduler.yaml"):
+            for rel in ("safe_model.py", "tokenizer.json", "token_stats.json", "model_config.yaml", "key_metrics.md", "train_key_ablation.py", "config/scheduler.yaml"):
                 fp = base / rel
                 fp.parent.mkdir(parents=True, exist_ok=True)
                 fp.write_text("ok=1\n", encoding="utf-8")
                 self.assertEqual(len(ee.compute_file_hashes([str(fp)], base)), 1, f"should allow {rel}")
+
+            # Malformed blocking_issues entries (blank string / dict without description) fail closed to REVISE
+            for bad_bi in (
+                '{"verdict":"APPROVE","blocking_issues":[{"id":"B1"}]}',
+                '{"verdict":"APPROVE","blocking_issues":["   "]}',
+            ):
+                self.assertEqual(ee.parse_structured_review("PERF_OPT_REVIEW", "GATE_REVIEW", bad_bi)["verdict"], "REVISE")
+
+            # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
+            import paper_fetcher as pf
+            self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/2501.00001v2"), "2501.00001v2")
+            for bad_aid in ("2501.00001/../../evil", "2501.00001\\evil", None):
+                with self.assertRaises(ValueError):
+                    pf.normalize_arxiv_id(bad_aid)  # type: ignore[arg-type]
 
                 # 5. UI STAGE_ALLOWED_UI exact parity + 3 new SVG icons
                 g_js = (REPO_ROOT / "assets" / "dashboard_graph.js").read_text(encoding="utf-8")

@@ -77,10 +77,10 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 | :--- | :--- | ---: | :--- |
 | `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33526 | `f8f8f9ace6ec` |
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
-| `paper_fetcher.py` | `paper_fetcher.py` | 23360 | `bf4a9bfb7623` |
+| `paper_fetcher.py` | `paper_fetcher.py` | 23536 | `df4a806a6948` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21956 | `2f4304c7621d` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 50402 | `8d8148b3b89c` |
-| `live_runtime.py` | `live_runtime.py` | 217760 | `d7440722f3e6` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 50742 | `15edfdf9c7d1` |
+| `live_runtime.py` | `live_runtime.py` | 217815 | `d3f3195a5fca` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 56096 | `87e6f4eb3ced` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 36055 | `30e7d2544f4e` |

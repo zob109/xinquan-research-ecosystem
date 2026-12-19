@@ -31,7 +31,9 @@ ARXIV_ID_RE = re.compile(
 
 
 def normalize_arxiv_id(raw: str) -> str:
-    m = ARXIV_ID_RE.search(raw or "")
+    if not isinstance(raw, str) or ".." in raw or "\\" in raw:
+        raise ValueError(f"INVALID_ARXIV_ID: 非法 arXiv 编号（含非法类型或路径穿越字符）：{raw!r}")
+    m = ARXIV_ID_RE.search(raw)
     if not m:
         raise ValueError(f"INVALID_ARXIV_ID: 无法解析合法的 arXiv 编号：{raw!r}")
     return m.group(1)

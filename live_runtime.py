@@ -269,7 +269,7 @@ ROLE_META = {
         "stage_label": "全阶段主控",
         "tag": "唯一独立主管 · 可70%真换代",
         "effort": "xhigh",
-        "mission": "同级平铺架构下的唯一独立科研主管子会话：专注科研战略决策、五阶段门控、失败斩杀回退决策与下属调度令起草；满 70% 经 10 闸 6 红线换代 Gen-(N+1)，回收旧代绝不误杀在岗科研下属。",
+        "mission": "同级平铺架构下的唯一独立科研主管子会话：专注科研战略决策、七阶段门控、失败斩杀回退决策与下属调度令起草；满 70% 经 10 闸 6 红线换代 Gen-(N+1)，回收旧代绝不误杀在岗科研下属。",
     },
     "handoff_auditor": {
         "role_name": "工作交接审核员",
@@ -1296,7 +1296,7 @@ def resume_ecosystem(
 def sanitize_stage_agents(
     state: dict[str, Any],
     *,
-    reason: str = "按 v12.7 五阶段严格隔离清理历史跨阶段残留节点",
+    reason: str = "按 v13.0 七阶段严格隔离清理历史跨阶段残留节点",
     save: bool = True,
 ) -> tuple[dict[str, Any], list[str]]:
     """
@@ -2105,7 +2105,7 @@ def get_external_expert_gate_status(
     check_disk_hashes: bool = True,
 ) -> dict[str, Any]:
     """
-    v12.20 分级 + 靶向 + SHA-256 防偷改 + 防死锁仲裁外援放行闸门状态：
+    v13.0 全阶段 + 靶向 + PERF_OPT 算子锁 + SHA-256 防偷改 + 防死锁仲裁外援放行闸门状态：
     1. 关口分级：`IDLE`/`SURVEY` 为可选（`OPTIONAL`，未送审不阻塞；但若显式正式送审被打回仍拦截）；
        `IDEA_DESIGN` / `EXP_PLAN` / `EXP_EXECUTION` / `VERIFY_CONCLUDE` 为必过硬锁；
     2. 靶向隔离：阶段 4 (`EXP_EXECUTION`) 逐个核验所有存活实验组（`experiment_id`），绝不“审 A 放 B”；
@@ -2265,7 +2265,7 @@ def advance_stage(
     if curr_stage not in STAGE_INDEX:
         raise ValueError(f"INVALID_CURRENT_STAGE: 当前状态阶段 {curr_stage!r} 非法，拒绝推进！")
     if next_stage not in STAGE_ORDER:
-        raise ValueError(f"INVALID_NEXT_STAGE: {next_stage} 不在合法五阶段 {STAGE_ORDER} 中")
+        raise ValueError(f"INVALID_NEXT_STAGE: {next_stage} 不在合法七阶段 {STAGE_ORDER} 中")
     curr_idx = STAGE_INDEX[curr_stage]
     next_idx = STAGE_INDEX[next_stage]
     if next_idx != curr_idx + 1:
@@ -2479,7 +2479,7 @@ def conclude_research(
         missing_gates = [g for g in ("RESULT_VERIFICATION", "FINAL_MANUSCRIPT_AUDIT") if g not in pass_types]
         if missing_gates:
             raise RuntimeError(
-                f"STAGE5_DUAL_GATE_INCOMPLETE: 阶段 5 结题必须同时取得统计与结果验真员 (xq_result_verifier) 的前后双闸 PASS，当前缺少 {missing_gates}！"
+                f"STAGE5_DUAL_GATE_INCOMPLETE: 阶段 7 结题必须同时取得统计与结果验真员 (xq_result_verifier) 的前后双闸 PASS，当前缺少 {missing_gates}！"
             )
         # state["audits"] 按最新在前 (index 0) 存储：终稿二审 FINAL_MANUSCRIPT_AUDIT PASS 必须不早于最新 RESULT_VERIFICATION PASS！
         latest_g1_idx = min(idx for idx, a in s5_iter_audits if str(a.get("audit_type") or "").strip().upper() == "RESULT_VERIFICATION")
@@ -2550,7 +2550,7 @@ def rewind_stage(
 ) -> tuple[dict[str, Any], list[str]]:
     """
     非破坏性「失败斩杀与科学阶段回退」（Idea Kill & Stage Rewind）：
-    当阶段 3 预审/阶段 4 实验/阶段 5 验真触发 Kill Criteria 证实 Idea 不可行或效果太差时，
+    当阶段 3 预审/阶段 4 代码/阶段 5 提速/阶段 6 实验/阶段 7 验真触发 Kill Criteria 证实 Idea 不可行或效果太差时，
     绝不丢失任何已拉取论文、失败实验证据与审计教训，而是：
     1. 强制尸检闸门：凡从阶段 3/4/5 回退至 IDEA_DESIGN 或 SURVEY（除非显式声明 rewind_kind='SCOPE_RESET'），
        必须提供结构化 killed_idea（含 idea_id、失败指标/Kill 判据、root_cause_analysis、do_not_repeat_lessons），

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-心泉科研生态系统 v12.20 — 外援专家（本地 Codex CLI · gpt-6.3-astra / max）只读独立审稿闸门引擎。
+心泉科研生态系统 v13.0 — 外援专家（本地 Codex CLI · `codex --search exec -s read-only` · gpt-6.3-astra / max）只读联网独立审稿闸门引擎。
 
 核心能力：
 1. 双模式彻底解耦：
@@ -87,14 +87,13 @@ _GATE_DEFAULT_KINDS = {
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9._:/-]+$")
 _SECRET_NAME_RE = re.compile(
     r"(?:^|/)(?:"
-    r"\.env(?:\..*)?|\.envrc"
-    r"|auth\.json|credentials\.json|application_default_credentials\.json|token\.json"
-    r"|secrets?\.(?:json|ya?ml|toml|env|ini|conf)"
-    r"|[^/]*[-_]secrets?\.(?:json|ya?ml|toml|env|ini|conf)"
+    r"\.env(?:\..*)?|\.envrc|[^/]*\.env"
+    r"|auth\.json|credentials\.(?:json|ya?ml|toml|ini|conf)|application_default_credentials\.json|token\.json"
+    r"|[^/]*secrets?[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf)"
     r"|secrets?/.*"
-    r"|[^/]*(?:client[-_]secret|service[-_]account|api[-_]?keys?|private[-_]?key)[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf|pem)"
+    r"|[^/]*(?:client[-_]secret|service[-_]account|api[-_]?keys?|private[-_]?key|(?:github|hf|access|auth|refresh)[-_]?tokens?)[^/]*\.(?:json|ya?ml|toml|txt|env|ini|conf|pem)"
     r"|kubeconfig(?:\..*)?|\.kube/config|\.docker/config\.json|\.aws/credentials|\.ssh/config"
-    r"|\.?netrc|_netrc|\.pgpass|\.npmrc|\.pypirc"
+    r"|\.?netrc|_netrc|\.pgpass|\.htpasswd|\.npmrc|\.pypirc"
     r"|terraform\.tfstate(?:\..*)?"
     r"|id_rsa|id_ed25519|id_ecdsa|id_dsa"
     r"|[^/]*\.(?:pem|key|pfx|p12)|\.git/.*"
@@ -663,7 +662,12 @@ def parse_structured_review(
             if not isinstance(raw_bi, list):
                 if str(raw_bi).strip():
                     malformed_gate_field = True
-            elif any(not isinstance(item, (dict, str)) for item in raw_bi):
+            elif any(
+                (not isinstance(item, (dict, str)))
+                or (isinstance(item, str) and not item.strip())
+                or (isinstance(item, dict) and not str(item.get("description") or item.get("issue") or item.get("message") or "").strip())
+                for item in raw_bi
+            ):
                 malformed_gate_field = True
         if raw_ir is not None:
             if not isinstance(raw_ir, list):
