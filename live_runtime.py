@@ -2529,7 +2529,7 @@ def rewind_stage(
 
     # 4. 切换回目标阶段并递增科研迭代轮次 + 防死循环熔断检测
     state["research_stage"] = target_stage
-    state["research_iteration"] = int(state.get("research_iteration") or 1) + 1
+    state["research_iteration"] = (max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)) + 1
     if unfreeze:
         state["global_frozen"] = False
         state["freeze_reason"] = ""
@@ -2788,7 +2788,7 @@ def upsert_agent(
                 if isinstance(a, dict)
                 and a.get("role_id") == role_id
                 and a.get("archived_in_stage") == stage
-                and int(a.get("archived_in_iteration") or -1) == iter_no
+                and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
                 and (a.get("scope_tag") or "") == (scope_tag or "")
                 and (a.get("experiment_id") or "") == (experiment_id or "")
                 and float(a.get("context_pct") or 0.0) >= float(a.get("handoff_threshold_pct") or 70)
@@ -3227,7 +3227,7 @@ def track_session_tokens(
 
         delta_chars = len(input_text or "") + len(output_text or "") + file_chars
         delta_tokens = int(delta_chars / 2.6) + max(0, int(overhead_tokens))
-        ag["context_used_tokens"] = min(limit, int(ag.get("context_used_tokens", 0)) + delta_tokens)
+        ag["context_used_tokens"] = min(limit, _safe_nonneg_int(ag.get("context_used_tokens"), 0) + delta_tokens)
         ag["context_pct"] = round((ag["context_used_tokens"] / limit) * 100.0, 1)
     threshold = float(ag.get("handoff_threshold_pct", 70))
     needs_handoff = ag["context_pct"] >= threshold
@@ -3716,15 +3716,15 @@ def consult_external_expert(
 
     if eff_mode == "GATE_REVIEW":
         if curr_stage == "EXP_EXECUTION" and clean_eid:
-            matched_exp = next(
-                (
-                    e for e in state.get("experiments", [])
-                    if isinstance(e, dict)
-                    and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
-                    and str(e.get("exp_id") or "").strip() == clean_eid
-                ),
-                None,
-            )
+            iter_exps = [
+                e for e in state.get("experiments", [])
+                if isinstance(e, dict)
+                and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
+                and str(e.get("exp_id") or "").strip()
+            ]
+            if iter_exps and not any(str(e.get("exp_id") or "").strip() == clean_eid for e in iter_exps):
+                raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {clean_eid} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
+            matched_exp = next((e for e in iter_exps if str(e.get("exp_id") or "").strip() == clean_eid), None)
             if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
                 raise RuntimeError(
                     f"EXPERIMENT_ALREADY_KILLED: 实验组 {clean_eid} 状态为 {matched_exp.get('status')}，严禁对已斩杀分支发起正式外援放行审核（自由复盘请传 mode='DISCUSSION'）！"
@@ -3907,6 +3907,8 @@ def resolve_external_arbitration(
                     f"ARBITRATION_EXPERIMENT_ID_REQUIRED: 阶段 4 存在活跃实验组 {active_exps}，仲裁必须显式指定 experiment_id，严禁空目标误写！"
                 )
         else:
+            if iter_exps and not any(str(e.get("exp_id") or "").strip() == clean_eid for e in iter_exps):
+                raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {clean_eid} 未在当前阶段 4 迭代 #{target_iter} 注册！")
             matched_exp = next((e for e in iter_exps if str(e.get("exp_id") or "").strip() == clean_eid), None)
             if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
                 raise RuntimeError(

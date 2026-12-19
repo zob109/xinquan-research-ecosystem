@@ -3042,6 +3042,20 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 lr.resolve_external_arbitration(st_k, decision="ACCEPT_APPROVE", experiment_id="EXP-K", reason="revive")
             self.assertIn("EXPERIMENT_ALREADY_KILLED", str(ctx_ka.exception))
 
+            # 8. Pass-5 fixes: unregistered experiment_id blocked in Stage 4 consult & arbitration; streaming attachment read caps huge files
+            with self.assertRaises(ValueError) as ctx_unreg_c:
+                lr.consult_external_expert(st_k, kind="CODE_REVIEW", experiment_id="EXP-TYPO", title="t", question="q", codex_bin="c", runner=_mk_runner('{"verdict":"APPROVE"}'))
+            self.assertIn("EXPERIMENT_NOT_REGISTERED", str(ctx_unreg_c.exception))
+            with self.assertRaises(ValueError) as ctx_unreg_a:
+                lr.resolve_external_arbitration(st_k, decision="ACCEPT_APPROVE", experiment_id="EXP-TYPO", reason="typo")
+            self.assertIn("EXPERIMENT_NOT_REGISTERED", str(ctx_unreg_a.exception))
+            huge_bin = tmp / "fake_ckpt.pt"
+            huge_bin.write_bytes(b"\x00" * 4096)
+            blks_h, sk_h = ee._load_safe_attachment_excerpts([str(huge_bin)], base_dir=tmp)
+            self.assertEqual(blks_h, [])
+            self.assertTrue(any("二进制" in s for s in sk_h))
+            self.assertEqual(len(ee.compute_file_hashes([str(huge_bin)], base_dir=tmp)[huge_bin.name]), 64)
+
 
 if __name__ == "__main__":
     unittest.main()

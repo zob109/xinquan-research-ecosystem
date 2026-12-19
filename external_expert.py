@@ -226,8 +226,16 @@ def _canonical_file_key(resolved_path: Path, base_dir: Optional[Path]) -> str:
     return resolved_path.resolve().as_posix()
 
 
+def _sha256_file_stream(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def compute_file_hashes(attached_files: list[str], base_dir: Optional[Path] = None) -> dict[str, str]:
-    """计算全部非敏感、已存在附件的精确 SHA-256 指纹，用于过审后防偷改检测（STALE）。"""
+    """流式计算全部非敏感、已存在附件的精确 SHA-256 指纹（防超大权重文件 OOM），用于 STALE 防偷改检测。"""
     hashes: dict[str, str] = {}
     for raw_fp in attached_files:
         fp_str = str(raw_fp or "").strip()
@@ -244,7 +252,7 @@ def compute_file_hashes(attached_files: list[str], base_dir: Optional[Path] = No
         if not p.is_file() or p.name == "state.json":
             continue
         try:
-            digest = hashlib.sha256(p.read_bytes()).hexdigest()
+            digest = _sha256_file_stream(p)
         except Exception:
             continue
         hashes[_canonical_file_key(p, base_dir)] = digest
@@ -252,7 +260,7 @@ def compute_file_hashes(attached_files: list[str], base_dir: Optional[Path] = No
 
 
 def detect_stale_files(file_hashes: dict[str, str], base_dir: Optional[Path] = None) -> list[dict[str, str]]:
-    """对比当前磁盘 SHA-256 与送审时指纹，返回已修改或已删除的文件清单。"""
+    """对比当前磁盘流式 SHA-256 与送审时指纹，返回已修改或已删除的文件清单。"""
     if not isinstance(file_hashes, dict) or not file_hashes:
         return []
     stale: list[dict[str, str]] = []
@@ -266,7 +274,7 @@ def detect_stale_files(file_hashes: dict[str, str], base_dir: Optional[Path] = N
             stale.append({"path": key, "reason": "DELETED"})
             continue
         try:
-            new_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+            new_sha = _sha256_file_stream(p)
         except Exception:
             stale.append({"path": key, "reason": "UNREADABLE"})
             continue
@@ -317,18 +325,22 @@ def _load_safe_attachment_excerpts(attached_files: list[str], base_dir: Optional
         if total_used >= _MAX_TOTAL_ATTACH_BYTES:
             skipped.append(f"{fp_str} (超出总附件上限 {_MAX_TOTAL_ATTACH_BYTES} B)")
             continue
+        limit = min(_MAX_FILE_BYTES, _MAX_TOTAL_ATTACH_BYTES - total_used)
         try:
-            raw = p.read_bytes()
+            with p.open("rb") as fh:
+                head = fh.read(min(2048, limit + 1))
+                if b"\x00" in head:
+                    skipped.append(f"{fp_str} (二进制文件未内联，请在只读沙箱中按需检查)")
+                    continue
+                rem = max(0, limit + 1 - len(head))
+                raw = head + (fh.read(rem) if rem else b"")
         except Exception as exc:
             skipped.append(f"{fp_str} (读取失败: {exc})")
             continue
-        if b"\x00" in raw[:2048]:
-            skipped.append(f"{fp_str} (二进制文件未内联，请在只读沙箱中按需检查)")
-            continue
-        limit = min(_MAX_FILE_BYTES, _MAX_TOTAL_ATTACH_BYTES - total_used)
         truncated = len(raw) > limit
-        txt = raw[:limit].decode("utf-8", errors="replace")
-        total_used += min(len(raw), limit)
+        chunk = raw[:limit]
+        txt = chunk.decode("utf-8", errors="replace")
+        total_used += len(chunk)
         note = " [已截断]" if truncated else ""
         blocks.append(f"### 附件：{p}{note}\n```\n{txt}\n```")
     return blocks, skipped
