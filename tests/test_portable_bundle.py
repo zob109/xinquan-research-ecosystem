@@ -3352,26 +3352,63 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 st, _ = lr.advance_stage(st, "EXP_EXECUTION")
                 self.assertIn("iter1#EXP-1", st["perf_locked_hashes"])
 
-                # Approve Stage 6 run config
+                # 4. Early PERF_LOCK_MODIFIED detection BEFORE any RUN_AUDIT_REVIEW is called!
+                kernel_f.write_text("def fused_op(x):\n    return x * 123  # EARLY TAMPER\n", encoding="utf-8")
+                early_stale = lr.get_external_expert_gate_status(st)
+                self.assertEqual(early_stale["status"], "STALE")
+                self.assertFalse(early_stale["approved"])
+                self.assertTrue(any("PERF_LOCK_MODIFIED" in sf["reason"] for sf in early_stale["stale_files"]))
+
+                # Empty experiment_id blocked in PER_EXPERIMENT_STAGES GATE_REVIEW
+                with self.assertRaises(ValueError) as ctx_eid:
+                    lr.consult_external_expert(
+                        st, kind="RUN_AUDIT_REVIEW", experiment_id="", title="missing eid", question="q",
+                        workdir=str(base), codex_bin="c", runner=_mk_runner('{"verdict":"APPROVE"}'),
+                    )
+                self.assertIn("EXTERNAL_EXPERIMENT_ID_REQUIRED", str(ctx_eid.exception))
+
+                # Non-bool enable_web_search rejected in all entry points + offline note in prompt
+                for bad_ws in ("false", 1, None):
+                    with self.assertRaises(ValueError) as ctx_ws1:
+                        ee.build_codex_command(codex_bin="c", model="gpt-6.3-astra", effort="max", workdir=base, output_file=base / "o.txt", enable_web_search=bad_ws)  # type: ignore[arg-type]
+                    self.assertIn("INVALID_WEB_SEARCH_FLAG", str(ctx_ws1.exception))
+                    with self.assertRaises(ValueError) as ctx_ws2:
+                        lr.consult_external_expert(st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", title="t", question="q", enable_web_search=bad_ws, workdir=str(base), codex_bin="c", runner=_mk_runner('{"verdict":"APPROVE"}'))  # type: ignore[arg-type]
+                    self.assertIn("INVALID_WEB_SEARCH_FLAG", str(ctx_ws2.exception))
+                off_p, _ = ee.build_expert_prompt(kind="SURVEY_REVIEW", title="t", question="q", enable_web_search=False)
+                self.assertIn("--no-web-search", off_p)
+
+                # Approve Stage 6 run config -> tampering with PERF_OPT kernel file STILL flips gate to STALE!
+                kernel_f.write_text("def fused_op(x):\n    return x * 2\n", encoding="utf-8")
                 lr.consult_external_expert(
                     st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", title="run gate", question="ok?",
                     attached_files=[str(run_cfg)], workdir=str(base), codex_bin="c",
                     runner=_mk_runner('{"verdict":"APPROVE","summary":"ok"}'),
                 )
                 self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
-
-                # Tampering with PERF_OPT kernel file in Stage 6 flips gate to STALE with PERF_LOCK_MODIFIED!
                 kernel_f.write_text("def fused_op(x):\n    return x * 999  # TAMPERED\n", encoding="utf-8")
                 tampered_gate = lr.get_external_expert_gate_status(st)
                 self.assertEqual(tampered_gate["status"], "STALE")
                 self.assertFalse(tampered_gate["approved"])
                 self.assertTrue(any("PERF_LOCK_MODIFIED" in sf["reason"] for sf in tampered_gate["stale_files"]))
 
-                # Rewinding EXP_EXECUTION -> PERF_OPT preserves active experiment group (not killed!)
+                # Rewinding EXP_EXECUTION -> PERF_OPT preserves active experiment group AND carries iteration forward (no split-brain!)
                 st, _ = lr.rewind_stage(st, "PERF_OPT", reason="kernel regression, re-tune")
+                self.assertEqual(st["research_iteration"], 2)
                 self.assertEqual(st["experiments"][0]["status"], "DESIGNING")
+                self.assertEqual(st["experiments"][0]["iteration"], 2)
+                self.assertEqual(st["experiments"][0]["first_iteration"], 1)
+                self.assertEqual(st["experiments"][0]["carried_from_iteration"], 1)
+                # Carried experiment MUST be re-audited in iter=2 (cannot sneak back into EXP_EXECUTION!)
+                with self.assertRaises(RuntimeError) as ctx_reaud:
+                    lr.advance_stage(st, "EXP_EXECUTION")
+                self.assertIn("STAGE_EXIT_AUDIT_PASS_REQUIRED", str(ctx_reaud.exception))
+                # build_stage_evidence_pack includes exp metadata in PERF_OPT too
+                ev_perf, _ = lr.build_stage_evidence_pack(st, "PERF_OPT", base, experiment_id="EXP-1")
+                self.assertIn("EXP-1", ev_perf)
+                self.assertIn("SpeedTest", ev_perf)
 
-                # 4. UI STAGE_ALLOWED_UI exact parity + 3 new SVG icons
+                # 5. UI STAGE_ALLOWED_UI exact parity + 3 new SVG icons
                 g_js = (REPO_ROOT / "assets" / "dashboard_graph.js").read_text(encoding="utf-8")
                 for role in ("perf_kernel_engineer", "perf_equiv_auditor", "exp_runner"):
                     self.assertIn(f"{role}:", g_js)

@@ -1914,6 +1914,37 @@ def _internal_audit_snapshot(state: dict[str, Any], stage: str, iteration: int, 
     return "PENDING"
 
 
+def _check_perf_lock_stale(
+    state: dict[str, Any],
+    target_stage: str,
+    target_iter: int,
+    exp_id: str,
+    *,
+    seen_paths: Optional[set[str]] = None,
+) -> list[dict[str, str]]:
+    if target_stage != "EXP_EXECUTION" or not exp_id:
+        return []
+    import sys
+
+    if str(BASE_DIR) not in sys.path:
+        sys.path.insert(0, str(BASE_DIR))
+    from external_expert import detect_stale_files
+
+    locked_map = state.get("perf_locked_hashes") if isinstance(state.get("perf_locked_hashes"), dict) else {}
+    lock_entry = locked_map.get(f"iter{target_iter}#{exp_id}")
+    if not (isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]):
+        return []
+    lock_base = Path(lock_entry["workdir"]) if str(lock_entry.get("workdir") or "").strip() else BASE_DIR
+    seen = seen_paths if seen_paths is not None else set()
+    out: list[dict[str, str]] = []
+    for sf in detect_stale_files(lock_entry["file_hashes"], base_dir=lock_base):
+        sp = str(sf.get("path") or "")
+        if sp not in seen:
+            out.append({"path": sp, "reason": f"PERF_LOCK_{sf.get('reason', 'MODIFIED')}"})
+            seen.add(sp)
+    return out
+
+
 def _evaluate_single_external_target(
     state: dict[str, Any],
     target_stage: str,
@@ -1941,7 +1972,8 @@ def _evaluate_single_external_target(
     internal_st = _internal_audit_snapshot(state, target_stage, target_iter, exp_id)
 
     if not gate_recs:
-        status = "PENDING" if is_mandatory else "OPTIONAL"
+        early_stale = _check_perf_lock_stale(state, target_stage, target_iter, exp_id) if check_disk_hashes else []
+        status = "STALE" if early_stale else ("PENDING" if is_mandatory else "OPTIONAL")
         return {
             "stage": target_stage,
             "iteration": target_iter,
@@ -1949,7 +1981,7 @@ def _evaluate_single_external_target(
             "target_key": target_key,
             "mandatory": is_mandatory,
             "status": status,
-            "approved": not is_mandatory,
+            "approved": False if early_stale else (not is_mandatory),
             "latest_consult_id": "",
             "latest_verdict": "",
             "latest_kind": "",
@@ -1960,7 +1992,7 @@ def _evaluate_single_external_target(
             "open_blocker_count": 0,
             "open_blockers": [],
             "minor_note_count": 0,
-            "stale_files": [],
+            "stale_files": early_stale,
             "conflict_detected": False,
             "arbitration_needed": False,
             "internal_audit_status": internal_st,
@@ -1998,15 +2030,7 @@ def _evaluate_single_external_target(
             stale_files.append(sf)
             seen_stale_paths.add(str(sf.get("path") or ""))
     if check_disk_hashes and target_stage == "EXP_EXECUTION" and exp_id:
-        locked_map = state.get("perf_locked_hashes") if isinstance(state.get("perf_locked_hashes"), dict) else {}
-        lock_entry = locked_map.get(f"iter{target_iter}#{exp_id}")
-        if isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]:
-            lock_base = Path(lock_entry["workdir"]) if str(lock_entry.get("workdir") or "").strip() else BASE_DIR
-            for sf in detect_stale_files(lock_entry["file_hashes"], base_dir=lock_base):
-                sp = str(sf.get("path") or "")
-                if sp not in seen_stale_paths:
-                    stale_files.append({"path": sp, "reason": f"PERF_LOCK_{sf.get('reason', 'MODIFIED')}"})
-                    seen_stale_paths.add(sp)
+        stale_files.extend(_check_perf_lock_stale(state, target_stage, target_iter, exp_id, seen_paths=seen_stale_paths))
 
     conflict_detected = (
         (internal_st == "PASS" and cv in ("REVISE", "REJECT_FATAL"))
@@ -2169,11 +2193,12 @@ def build_stage_evidence_pack(
                 if cand_vf.is_file():
                     auto_files.append(str(cand_vf.resolve()))
 
-    if stage == "EXP_EXECUTION" and experiment_id:
-        locked_map = state.get("perf_locked_hashes") if isinstance(state.get("perf_locked_hashes"), dict) else {}
-        lock_entry = locked_map.get(f"iter{curr_iter}#{experiment_id}")
-        if isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]:
-            lines.append(f"- 阶段 5 `PERF_OPT` 锁定指纹（{len(lock_entry['file_hashes'])} 份，源自 `{lock_entry.get('consult_id', '')}`）：禁止在阶段 6 篡改算子或关停加速！")
+    if stage in PER_EXPERIMENT_STAGES and experiment_id:
+        if stage == "EXP_EXECUTION":
+            locked_map = state.get("perf_locked_hashes") if isinstance(state.get("perf_locked_hashes"), dict) else {}
+            lock_entry = locked_map.get(f"iter{curr_iter}#{experiment_id}")
+            if isinstance(lock_entry, dict) and isinstance(lock_entry.get("file_hashes"), dict) and lock_entry["file_hashes"]:
+                lines.append(f"- 阶段 5 `PERF_OPT` 锁定指纹（{len(lock_entry['file_hashes'])} 份，源自 `{lock_entry.get('consult_id', '')}`）：禁止在阶段 6 篡改算子或关停加速！")
         exp = next((e for e in state.get("experiments", []) if isinstance(e, dict) and e.get("exp_id") == experiment_id), None)
         if exp:
             lines.append(f"- 实验组：`{exp.get('exp_id')}` · {exp.get('name', '')} · milestone=`{exp.get('milestone', '')}` · status=`{exp.get('status', '')}`")
@@ -2425,7 +2450,7 @@ def conclude_research(
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁结题！")
     if state.get("research_stage") != "VERIFY_CONCLUDE":
-        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 5 (VERIFY_CONCLUDE) 结题！")
+        raise RuntimeError(f"STAGE_GATE_BLOCKED: 当前处于 {state.get('research_stage')}，仅允许在阶段 7 (VERIFY_CONCLUDE) 结题！")
 
     curr_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
     if not (supreme_override_reason or "").strip():
@@ -2463,7 +2488,7 @@ def conclude_research(
                 stale_note = f"（已改动文件: {[f['path'] for f in ext_gate['stale_files']]}）" if ext_gate.get("stale_files") else ""
                 arb_note = "（已触发双审冲突/3轮熔断，请调用 resolve_external_arbitration() 裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
-                    f"STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 5 结题尚未取得外援专家 Codex "
+                    f"STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 7 结题尚未取得外援专家 Codex "
                     f"(gpt-6.3-astra / max) 有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，未获 APPROVE 前严禁结题！"
                 )
     else:
@@ -2659,8 +2684,17 @@ def rewind_stage(
     _sync_active_chief_pointers(state)
 
     # 4. 切换回目标阶段并递增科研迭代轮次 + 防死循环熔断检测
+    new_iter = (max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)) + 1
     state["research_stage"] = target_stage
-    state["research_iteration"] = (max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)) + 1
+    state["research_iteration"] = new_iter
+    # 若回退目标仍在 CODE_IMPL/PERF_OPT/EXP_EXECUTION（保留活跃实验组而非斩杀），同步结转其 iteration，避免 split-brain 漏审！
+    if target_idx >= STAGE_INDEX["CODE_IMPL"]:
+        for exp in state.get("experiments", []):
+            if isinstance(exp, dict) and exp.get("status") not in KILLED_EXPERIMENT_STATUSES:
+                prev_e_iter = max(1, _safe_nonneg_int(exp.get("iteration"), 1) or 1)
+                exp.setdefault("first_iteration", prev_e_iter)
+                exp["carried_from_iteration"] = prev_e_iter
+                exp["iteration"] = new_iter
     if unfreeze:
         state["global_frozen"] = False
         state["freeze_reason"] = ""
@@ -3859,21 +3893,30 @@ def consult_external_expert(
     if not isinstance(state.get("external_expert_threads"), dict):
         state["external_expert_threads"] = {}
 
+    if not isinstance(enable_web_search, bool):
+        raise ValueError(f"INVALID_WEB_SEARCH_FLAG: enable_web_search 必须为布尔值（当前 {enable_web_search!r}）！")
     if eff_mode == "GATE_REVIEW":
-        if curr_stage in PER_EXPERIMENT_STAGES and clean_eid:
+        if curr_stage in PER_EXPERIMENT_STAGES:
             iter_exps = [
                 e for e in state.get("experiments", [])
                 if isinstance(e, dict)
                 and (max(1, _safe_nonneg_int(e.get("iteration"), 1) or 1)) == curr_iter
                 and str(e.get("exp_id") or "").strip()
             ]
-            if iter_exps and not any(str(e.get("exp_id") or "").strip() == clean_eid for e in iter_exps):
-                raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {clean_eid} 未在当前阶段 4 迭代 #{curr_iter} 注册！")
-            matched_exp = next((e for e in iter_exps if str(e.get("exp_id") or "").strip() == clean_eid), None)
-            if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
-                raise RuntimeError(
-                    f"EXPERIMENT_ALREADY_KILLED: 实验组 {clean_eid} 状态为 {matched_exp.get('status')}，严禁对已斩杀分支发起正式外援放行审核（自由复盘请传 mode='DISCUSSION'）！"
-                )
+            if not clean_eid:
+                active_exps = [str(e["exp_id"]).strip() for e in iter_exps if e.get("status") not in KILLED_EXPERIMENT_STATUSES]
+                if active_exps:
+                    raise ValueError(
+                        f"EXTERNAL_EXPERIMENT_ID_REQUIRED: 阶段 {curr_stage} 存在活跃实验组 {active_exps}，正式送审必须显式指定 experiment_id（避免误审 STAGE 浪费外援轮次）！"
+                    )
+            else:
+                if iter_exps and not any(str(e.get("exp_id") or "").strip() == clean_eid for e in iter_exps):
+                    raise ValueError(f"EXPERIMENT_NOT_REGISTERED: 实验组 {clean_eid} 未在当前阶段 {curr_stage} 迭代 #{curr_iter} 注册！")
+                matched_exp = next((e for e in iter_exps if str(e.get("exp_id") or "").strip() == clean_eid), None)
+                if matched_exp and matched_exp.get("status") in KILLED_EXPERIMENT_STATUSES:
+                    raise RuntimeError(
+                        f"EXPERIMENT_ALREADY_KILLED: 实验组 {clean_eid} 状态为 {matched_exp.get('status')}，严禁对已斩杀分支发起正式外援放行审核（自由复盘请传 mode='DISCUSSION'）！"
+                    )
         if auto_pack_evidence:
             pack_ctx, auto_files = build_stage_evidence_pack(state, curr_stage, eff_wd, experiment_id=clean_eid)
             if pack_ctx:
@@ -3920,7 +3963,7 @@ def consult_external_expert(
         model=model,
         effort=effort,
         resume_session_id=eff_resume,
-        enable_web_search=bool(enable_web_search),
+        enable_web_search=enable_web_search,
         timeout_sec=timeout_sec,
         codex_bin=codex_bin,
         save_dir=DELIVERABLES_DIR / "external_consults",

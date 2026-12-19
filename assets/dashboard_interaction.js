@@ -75,11 +75,11 @@
               <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="xq-blue font-semibold">🛡 正式送审（挂闸门·绑指纹）：</span>
-                  ${gateKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, mode=GATE_REVIEW, kind=${k}) 自动打包证据并绑定 SHA-256 指纹正式审核，返回结构化 JSON 裁定并刷新大屏">📋 ${lbl}</button>`).join("")}
+                  ${gateKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=GATE_REVIEW, kind=${k}) 自动打包证据并绑定 SHA-256 指纹正式审核，返回结构化 JSON 裁定并刷新大屏">📋 ${lbl}</button>`).join("")}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="xq-cyan font-semibold">💬 自由讨论（永不碰闸门）：</span>
-                  ${chatKinds.map(([k, lbl]) => `<button class="btn py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, mode=DISCUSSION, kind=${k}) 进行自由头脑风暴讨论（不触碰阶段闸门）">💬 ${lbl}</button>`).join("")}
+                  ${chatKinds.map(([k, lbl]) => `<button class="btn py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=DISCUSSION, kind=${k}) 进行实时联网协作讨论（不触碰阶段闸门）">💬 ${lbl}</button>`).join("")}
                 </div>
               </div>
             </div>

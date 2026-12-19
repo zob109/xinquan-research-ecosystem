@@ -79,12 +79,12 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 | `models.py` | `models.py` | 15172 | `8785518c13f1` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23360 | `bf4a9bfb7623` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 21956 | `2f4304c7621d` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 49283 | `26b13a5cddd8` |
-| `live_runtime.py` | `live_runtime.py` | 214331 | `8aebe0c5bad3` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 50064 | `4a12e3285ea3` |
+| `live_runtime.py` | `live_runtime.py` | 216450 | `c80ea4ac0148` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 55881 | `0fddda69f7c0` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 35614 | `30271106b46b` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32037 | `0174871d9df7` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 56096 | `87e6f4eb3ced` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 36055 | `30e7d2544f4e` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32085 | `5fa23255361b` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；

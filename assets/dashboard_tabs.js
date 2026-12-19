@@ -8,11 +8,18 @@
       const extGate = getExternalGateMeta();
       const quickCmds = currStage === "SURVEY"
         ? [
-            "再派一个专项文献调研员补充最新顶会细分赛道文献",
-            "批准进入阶段 2（Idea 与理论假设）",
+            "呼请联网外援 Codex (SURVEY_SEARCH_PLAN) 扩展检索词、强基线与最新顶会清单",
+            "提交综述与论文清单送审 SURVEY_REVIEW（核查遗漏基线与接收状态）",
             "查岗：同步全部在岗子会话实况并刷新大屏",
             "演练 70% 上下文换代：让工作交接审核员按 10 闸 6 红线严审"
           ]
+        : currStage === "CODE_IMPL"
+          ? [
+              "完成 Golden Reference 代码与 2 步健康探针并锁存数值指纹",
+              "送审 CODE_REVIEW（内部 code_auditor + 外援 Codex 双过审）",
+              "批准进入阶段 5 (PERF_OPT) 把训练速度极致压缩",
+              "全局急停并终止全部后台 Subagent"
+            ]
         : currStage === "PERF_OPT"
           ? [
               "运行 Profiler 定位 Top-K 热点算子并呼请外援 Codex (PERF_STRATEGY) 制定算子融合方案",

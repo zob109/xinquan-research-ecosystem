@@ -435,6 +435,7 @@ def build_expert_prompt(
     review_round: int = 1,
     previous_open_issues: Optional[list[dict[str, Any]]] = None,
     changed_files: Optional[list[str]] = None,
+    enable_web_search: bool = DEFAULT_ENABLE_WEB_SEARCH,
 ) -> tuple[str, list[str]]:
     clean_kind = str(kind or "CUSTOM").strip().upper()
     if clean_kind not in ALLOWED_CONSULT_KINDS:
@@ -447,7 +448,11 @@ def build_expert_prompt(
         if eff_mode == "GATE_REVIEW"
         else f"# 外援专家自由讨论（DISCUSSION 沙箱）：{clean_kind} — {title.strip()}"
     )
+    if not isinstance(enable_web_search, bool):
+        raise ValueError(f"INVALID_WEB_SEARCH_FLAG: enable_web_search 必须为布尔值（当前 {enable_web_search!r}）！")
     parts = [header, _KIND_GUIDANCE[clean_kind]]
+    if not enable_web_search:
+        parts.append("（本轮已显式关闭联网 `--no-web-search`，请仅基于本地只读材料与内联附件分析。）")
     if eff_mode == "GATE_REVIEW" and clean_round >= 2:
         inc_lines = ["## 本轮为增量复审（请收敛核销，避免重新发散挑无关旧问题）"]
         if previous_open_issues:
@@ -755,6 +760,8 @@ def build_codex_command(
     safe_effort = str(effort or "").strip().lower()
     if safe_effort not in ALLOWED_EFFORTS:
         raise ValueError(f"INVALID_EFFORT: 非法思考强度 {effort!r}，允许 {ALLOWED_EFFORTS}")
+    if not isinstance(enable_web_search, bool):
+        raise ValueError(f"INVALID_WEB_SEARCH_FLAG: enable_web_search 必须为布尔值（当前 {enable_web_search!r}）！")
     prefix = [codex_bin, "--search"] if enable_web_search else [codex_bin]
     if resume_session_id:
         safe_sid = _validate_safe_arg("SESSION_ID", resume_session_id)
@@ -829,6 +836,8 @@ def run_codex_consultation(
     if clean_timeout <= 0:
         raise ValueError(f"INVALID_TIMEOUT: timeout_sec 必须大于 0（当前 {timeout_sec!r}）！")
 
+    if not isinstance(enable_web_search, bool):
+        raise ValueError(f"INVALID_WEB_SEARCH_FLAG: enable_web_search 必须为布尔值（当前 {enable_web_search!r}）！")
     wd = Path(workdir).resolve()
     if not wd.is_dir():
         raise ValueError(f"INVALID_WORKDIR: 工作目录不存在：{wd}")
@@ -849,6 +858,7 @@ def run_codex_consultation(
         review_round=clean_round,
         previous_open_issues=previous_open_issues,
         changed_files=changed_files,
+        enable_web_search=enable_web_search,
     )
     resolved_bin = codex_bin if (codex_bin and runner is not None) else find_codex_binary(codex_bin)
     consult_id = _mk_consult_id()
@@ -877,7 +887,7 @@ def run_codex_consultation(
             workdir=wd,
             output_file=last_msg_path,
             resume_session_id=session_id,
-            enable_web_search=bool(enable_web_search),
+            enable_web_search=enable_web_search,
         )
         run_fn = runner or subprocess.run
         try:
@@ -951,7 +961,7 @@ def run_codex_consultation(
         "model": str(model).strip(),
         "effort": str(effort).strip().lower(),
         "sandbox": "read-only",
-        "web_search_enabled": bool(enable_web_search),
+        "web_search_enabled": enable_web_search,
         "mode": eff_mode,
         "advisory_only": not is_gate,
         "gate_enforced": is_gate,

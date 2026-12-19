@@ -361,6 +361,9 @@
         ["survey_synthesizer", "baseline_inspector", "综述↔纠察"],
         ["theory_architect", "idea_redteam_reviewer", "理论↔红队"],
         ["experiment_designer", "plan_fairness_auditor", "方案↔预审"],
+        ["research_engineer", "code_auditor", "实现↔代码审"],
+        ["perf_kernel_engineer", "perf_equiv_auditor", "提速↔等价审"],
+        ["exp_runner", "experiment_auditor", "执行↔公平审"],
         ["result_verifier", "paper_writer", "验真↔成文"]
       ];
       pairLinks.forEach(([rA, rB, lbl]) => {
