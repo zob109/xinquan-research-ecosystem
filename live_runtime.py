@@ -230,7 +230,7 @@ EXTERNAL_MANDATORY_STAGES = {
     "VERIFY_CONCLUDE",
 }
 EXTERNAL_OPTIONAL_STAGES = {"IDLE"}
-EXTERNAL_MAX_REVISE_ROUNDS = 3
+EXTERNAL_MAX_REVISE_ROUNDS = 10
 
 # 七阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
@@ -2046,7 +2046,7 @@ def _evaluate_single_external_target(
     if not is_human_arb and cv in ("REVISE", "REJECT_FATAL"):
         if reject_streak >= EXTERNAL_MAX_REVISE_ROUNDS:
             arbitration_needed = True
-        elif conflict_detected and (cv == "REJECT_FATAL" or reject_streak >= 2):
+        elif conflict_detected and cv == "REJECT_FATAL":
             arbitration_needed = True
 
     if cv in ("APPROVE", "ARBITRATION_APPROVED") and lst == "COMPLETED":
@@ -2111,7 +2111,7 @@ def get_external_expert_gate_status(
     2. 靶向隔离：阶段 4/5/6 (`CODE_IMPL` / `PERF_OPT` / `EXP_EXECUTION`) 逐个核验所有存活实验组（`experiment_id`），绝不“审 A 放 B”；
        已斩杀分支不死锁其余存活分支；
     3. 防偷改：自动比对送审时记录的 `file_hashes` 与当前磁盘 SHA-256，任意文件改动或删除即判 `STALE` 失效待重审；
-    4. 防死锁：同一关口连续打回 `>= 3` 轮，或与内部审查官结论冲突（致命打回即升、一般修改第 2 轮升）自动置 `ARBITRATION`；
+    4. 防死锁：同一关口连续返修打回 `>= 10` 轮，或与内部审查官结论发生致命冲突（`REJECT_FATAL`）自动置 `ARBITRATION`；
     5. `DISCUSSION` 自由讨论模式永远不触碰闸门状态；外援常驻免生命周期换代。
     """
     target_stage = str(stage or state.get("research_stage") or "IDLE").strip()
@@ -2331,7 +2331,7 @@ def advance_stage(
                 blocked_exps = [eid for eid, v in (ext_gate.get("per_experiment") or {}).items() if isinstance(v, dict) and not v.get("approved")]
                 exp_note = f" · exp={','.join(blocked_exps)}" if blocked_exps else (f" · exp={ext_gate['experiment_id']}" if ext_gate.get("experiment_id") else "")
                 stale_note = f"（已改动文件: {[f['path'] for f in ext_gate['stale_files']]}）" if ext_gate.get("stale_files") else ""
-                arb_note = "（已触发双审冲突/3轮熔断，请调用 resolve_external_arbitration() 由最高权限用户裁决！）" if ext_gate.get("arbitration_needed") else ""
+                arb_note = f"（已触发致命冲突/{EXTERNAL_MAX_REVISE_ROUNDS}轮返修熔断，请调用 resolve_external_arbitration() 由最高权限用户裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
                     f"STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 {curr_stage}（迭代 #{curr_iter}{exp_note}）"
                     f"尚未取得外援专家 Codex (gpt-6.3-astra / max) 有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，"
@@ -2511,7 +2511,7 @@ def conclude_research(
             if not ext_gate["approved"]:
                 cid_note = f" · {ext_gate['latest_consult_id']}" if ext_gate["latest_consult_id"] else ""
                 stale_note = f"（已改动文件: {[f['path'] for f in ext_gate['stale_files']]}）" if ext_gate.get("stale_files") else ""
-                arb_note = "（已触发双审冲突/3轮熔断，请调用 resolve_external_arbitration() 裁决！）" if ext_gate.get("arbitration_needed") else ""
+                arb_note = f"（已触发致命冲突/{EXTERNAL_MAX_REVISE_ROUNDS}轮返修熔断，请调用 resolve_external_arbitration() 裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
                     f"STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 7 结题尚未取得外援专家 Codex "
                     f"(gpt-6.3-astra / max) 有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，未获 APPROVE 前严禁结题！"
@@ -3899,7 +3899,7 @@ def consult_external_expert(
          同关口 Round>=2 自动 `resume` 续聊并投喂上轮未闭环 `blocking_issues[]` 与变化文件 diff；
        - `DISCUSSION`：纯自由头脑风暴沙箱，永远不触碰/解锁/锁定闸门或线程状态；
     2. 全局急停冻结态硬拦截（ECOSYSTEM_FROZEN）；
-    3. 自动检测与内部审查官冲突及连续 >=3 轮打回仲裁预警（ARBITRATION）。
+    3. 自动检测致命冲突（REJECT_FATAL）及连续 >=10 轮返修打回仲裁预警（ARBITRATION）。
     """
     ensure_dirs()
     if state.get("global_frozen"):
@@ -4112,7 +4112,7 @@ def resolve_external_arbitration(
     resolved_by: str = "最高权限用户（你）",
 ) -> dict[str, Any]:
     """
-    最高权限用户双审冲突 / 3 轮熔断仲裁裁决（严禁 AI 自裁）：
+    最高权限用户致命冲突 / 10 轮返修熔断仲裁裁决（严禁 AI 自裁）：
     - `ACCEPT_APPROVE`：采纳放行（仍绑定最新审查文件 SHA-256，若文件后续又修改则自动 STALE！）；
     - `FORCE_REVISE`：保持闸门锁定，附加用户整改指令；
     - `RECOMMEND_REWIND`：标记建议斩杀分支或调用 rewind_stage() 回退。

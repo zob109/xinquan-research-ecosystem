@@ -35,7 +35,7 @@
         APPROVED: "已获有效认可（APPROVE，且送审文件指纹未变动），可与内部审查官一同放行",
         OPTIONAL: "阶段 0（IDLE）为按需讨论阶段，不阻塞立项",
         STALE: `指纹已过期！过审后检测到 ${extGate.staleFiles.length} 份文件被修改/删除，须重新送审`,
-        ARBITRATION: "已触发双审冲突或连续 ≥3 轮打回熔断，等待最高权限用户拍板仲裁！",
+        ARBITRATION: "已触发致命冲突或连续 ≥10 轮返修打回熔断，等待最高权限用户拍板仲裁！",
         BLOCKED: "致命打回（REJECT_FATAL），建议整改重构或触发 kill_experiment / rewind_stage",
         NEEDS_REVISION: `存在 ${extGate.openBlockerCount || "若干"} 项必改阻塞项（REVISE），修复后自动续聊重审`,
         ERROR: "最近一次审核工具异常（ERROR），请重新发起正式送审",
@@ -57,7 +57,7 @@
                       <span class="pill pill-slate">只读·联网检索</span>
                       <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
                     </div>
-                    <div class="xq-muted">v13.0 蓝色常驻联网审稿闸门：免 70% 生命周期换代 · 阶段 1–7 全必过 + PERF_OPT 算子指纹锁 + SHA-256 防偷改 + 3 轮仲裁熔断（已记录 ${items.length} 次）</div>
+                    <div class="xq-muted">v13.0 蓝色常驻联网审稿闸门：免 70% 生命周期换代 · 阶段 1–7 全必过 + PERF_OPT 算子指纹锁 + SHA-256 防偷改 + 10 轮返修仲裁熔断（已记录 ${items.length} 次）</div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>

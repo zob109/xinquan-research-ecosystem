@@ -1,7 +1,7 @@
 {
   "architecture": "ANTIGRAVITY_SIBLING_POOL_GUARDIAN",
   "version": "v13.0_7stage_perf_opt_web_codex",
-  "notes": "v13.0 七阶段严格专职隔离 + 独立训练速度极致压缩/算子优化阶段 + 全阶段蓝色常驻联网只读外援硬闸门版：18 个内部专职角色（新增 xq_perf_kernel_engineer、xq_perf_equiv_auditor、xq_exp_runner）+ 蓝色常驻联网只读外援 `external_expert.py`（`codex --search exec -s read-only`，`gpt-6.3-astra` / `max`：阶段 1–7 全部必过出口闸门、阶段 4/5/6 逐 exp_id 隔离、PERF_OPT→EXP_EXECUTION 跨阶段 SHA-256 防偷改锁、JSON 三档裁定与防橡皮图章、同关口续聊增量核销、双审冲突/3轮熔断用户仲裁、讨论与送审彻底解耦）。内部角色调用 invoke_subagent 时 Model 固定传 'inherit'。",
+  "notes": "v13.0 七阶段严格专职隔离 + 独立训练速度极致压缩/算子优化阶段 + 全阶段蓝色常驻联网只读外援硬闸门版：18 个内部专职角色（新增 xq_perf_kernel_engineer、xq_perf_equiv_auditor、xq_exp_runner）+ 蓝色常驻联网只读外援 `external_expert.py`（`codex --search exec -s read-only`，`gpt-6.3-astra` / `max`：阶段 1–7 全部必过出口闸门、阶段 4/5/6 逐 exp_id 隔离、PERF_OPT→EXP_EXECUTION 跨阶段 SHA-256 防偷改锁、JSON 三档裁定与防橡皮图章、同关口续聊增量核销、致命冲突/10轮返修熔断用户仲裁、讨论与送审彻底解耦）。内部角色调用 invoke_subagent 时 Model 固定传 'inherit'。",
   "stage_role_isolation_matrix": {
     "ALL_STAGES_GOVERNANCE": ["xq_chief_session", "xq_handoff_auditor", "xq_archivist_scribe"],
     "STAGE_1_SURVEY": ["xq_literature_scout", "xq_survey_synthesizer", "xq_baseline_inspector"],

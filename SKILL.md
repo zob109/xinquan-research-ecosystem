@@ -1,6 +1,6 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`〕 + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 3 轮熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
+description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`〕 + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 10 轮返修熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
 ---
 # 心泉科研生态系统 v13.0（Antigravity 原生 · 七阶段严格专职隔离 + 极致提速算子阶段 + 全阶段联网蓝色外援）
 
@@ -75,16 +75,16 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33569 | `2ba4b04bdf19` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33576 | `dfc4a1ab40e2` |
 | `models.py` | `models.py` | 15362 | `0c1dd053c406` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
-| `live_runtime.py` | `live_runtime.py` | 219759 | `2a329c0a1323` |
+| `live_runtime.py` | `live_runtime.py` | 219812 | `19955fdf6a72` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 57231 | `79db8d10d03a` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 36055 | `30e7d2544f4e` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32847 | `9451c91a8464` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32861 | `6e70f5dd824d` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -181,5 +181,5 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
    - 阶段 4 (`CODE_IMPL`) / 阶段 5 (`PERF_OPT`) / 阶段 6 (`EXP_EXECUTION`) 按存活 `experiment_id` 逐组独立核验；
    - **阶段 5 `PERF_OPT` 极致提速硬标准**：`PERF_OPT_REVIEW` 强制审查 Roofline / MFU / 带宽利用率、融合与自定义算子（Triton/CUDA/Ascend C/Graph/编译/IO 预取）、Golden Reference 数值等价、反作弊计时与基线同等加速，只要仍有明显未榨干速度余量必须裁定 `REVISE`；
    - 从 `PERF_OPT` 推进至 `EXP_EXECUTION` 时自动将各实验组过审算子/代码指纹快照至 `state["perf_locked_hashes"]`，阶段 6 若任一算子或核心代码被修改立即触发 `PERF_LOCK_MODIFIED` **`STALE`** 拦截！
-4. **结构化 JSON 三档裁定 + 防橡皮图章 + 同关口增量续聊 + 3 轮仲裁熔断**：保持 v12.22 全套防绕过硬锁；`fresh_session=True` 仅清空续聊上下文，绝不丢失历史 `OPEN` blocker 与文件移除告警。
+4. **结构化 JSON 三档裁定 + 防橡皮图章 + 同关口增量续聊 + 10 轮返修仲裁熔断**：保持 v12.22 全套防绕过硬锁；`fresh_session=True` 仅清空续聊上下文，绝不丢失历史 `OPEN` blocker 与文件移除告警。
 5. **大屏可视**：主图升级为 7 阶段专职进度条与 18 角色独立 SVG 简笔画（新增 `perf_kernel_engineer`、`perf_equiv_auditor`、`exp_runner`）；点击主管右侧蓝色节点打开抽屉时按当前阶段自动置顶本阶段专属「联网协作讨论」与「正式送审」按钮。

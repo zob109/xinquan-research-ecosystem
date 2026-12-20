@@ -2788,17 +2788,24 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 lr.advance_stage(st, "EXP_PLAN")
             self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[STALE]", str(ctx_stale.exception))
 
-            # 5. Re-review v3 -> 3-round escalation triggers ARBITRATION -> resolve_external_arbitration(ACCEPT_APPROVE) unlocks & STILL detects future tampering!
+            # 5. Re-review -> 10-round revise escalation triggers ARBITRATION (R1..R9 stay NEEDS_REVISION even if internal PASS!)
             st["research_stage"] = "EXP_PLAN"
             st["external_consults"] = []
             st["external_expert_threads"] = {}
-            for rn in (1, 2, 3):
+            lr.upsert_agent(st, agent_id="PF-ARB", role_id="plan_fairness_auditor", conversation_id="cid-pf-arb")
+            lr.register_audit(st, audit_id="AUD-S3-ARB", auditor_agent_id="PF-ARB", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="PASS", summary="ok")
+            for rn in range(1, lr.EXTERNAL_MAX_REVISE_ROUNDS + 1):
                 lr.consult_external_expert(
                     st, kind="PLAN_REVIEW", title=f"S3 R{rn}", question="check",
                     attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
                     runner=_mk_json_runner({"verdict": "REVISE", "summary": f"round {rn}", "blocking_issues": [{"id": f"B{rn}", "description": "d", "status": "OPEN"}]}),
                 )
+                mid_st = lr.get_external_expert_gate_status(st)
+                if rn < lr.EXTERNAL_MAX_REVISE_ROUNDS:
+                    self.assertEqual(mid_st["status"], "NEEDS_REVISION", f"R{rn} must not escalate early")
+                    self.assertFalse(mid_st["arbitration_needed"], f"R{rn} must not request arbitration")
             arb_st = lr.get_external_expert_gate_status(st)
+            self.assertEqual(lr.EXTERNAL_MAX_REVISE_ROUNDS, 10)
             self.assertEqual(arb_st["status"], "ARBITRATION")
             self.assertTrue(arb_st["arbitration_needed"])
             lr.resolve_external_arbitration(st, decision="ACCEPT_APPROVE", reason="用户复核后接受当前版本")
@@ -2904,11 +2911,12 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             )
             self.assertEqual([b["id"] for b in st["external_expert_threads"][tk]["open_issues"]], ["B1"])
 
-            # 4. 3-round escalation -> FORCE_REVISE stays NEEDS_REVISION (does NOT immediately bounce back into ARBITRATION!)
-            lr.consult_external_expert(
-                st, kind="PLAN_REVIEW", title="R3", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
-                runner=_mk_runner('```json\n{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"still"}]}\n```'),
-            )
+            # 4. 10-round escalation -> FORCE_REVISE stays NEEDS_REVISION (does NOT immediately bounce back into ARBITRATION!)
+            for rn in range(3, lr.EXTERNAL_MAX_REVISE_ROUNDS + 1):
+                lr.consult_external_expert(
+                    st, kind="PLAN_REVIEW", title=f"R{rn}", question="q", attached_files=[str(plan_f)], workdir=tmp, codex_bin="c",
+                    runner=_mk_runner('```json\n{"verdict":"REVISE","blocking_issues":[{"id":"B1","description":"still"}]}\n```'),
+                )
             self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "ARBITRATION")
             lr.resolve_external_arbitration(st, decision="FORCE_REVISE", reason="Fix B1 first")
             self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "NEEDS_REVISION")
