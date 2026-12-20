@@ -1989,7 +1989,7 @@ def _resolve_live_log_path(rec: dict[str, Any]) -> str:
     if existing:
         return existing
     cid = str(rec.get("consult_id") or "").strip()
-    if not cid:
+    if not cid or ".." in cid or "/" in cid or "\\" in cid or ":" in cid:
         return ""
     for ref_key in ("report_md_path", "report_json_path"):
         rp = str(rec.get(ref_key) or "").strip()
@@ -2843,28 +2843,35 @@ def advance_stage(
             for s in EXTERNAL_GATE_REQUIRED_SLOTS:
                 _, th = _lookup_external_slot_thread(state, "PERF_OPT", curr_iter, eid, s)
                 th_approved = isinstance(th, dict) and _canonical_external_verdict(str(th.get("last_verdict") or "")) in ("APPROVE", "ARBITRATION_APPROVED")
+                # 若该槽线程存在但最新裁定并非 APPROVE（如已被 FORCE_REVISE / REVISE 撤回），绝不回捞历史旧 APPROVE 锁哈希！
+                if th and not th_approved:
+                    continue
                 s_hashes = dict(th["file_hashes"]) if (th_approved and isinstance(th.get("file_hashes"), dict) and th["file_hashes"]) else {}
                 s_cid = str(th.get("last_consult_id") or "") if th_approved else ""
-                prev_g = next(
+                latest_slot_g = next(
                     (
                         c for c in state.get("external_consults", [])
                         if isinstance(c, dict)
-                        and (
-                            (s_cid and c.get("consult_id") == s_cid)
-                            or (
-                                not s_hashes
-                                and _is_external_gate_record(c)
-                                and str(c.get("stage") or "").strip() == "PERF_OPT"
-                                and (max(1, _safe_nonneg_int(c.get("iteration"), 1) or 1)) == curr_iter
-                                and str(c.get("experiment_id") or "").strip() == eid
-                                and _record_effective_external_slot(c) == s
-                                and _canonical_external_verdict(str(c.get("verdict") or "")) in ("APPROVE", "ARBITRATION_APPROVED")
-                                and str(c.get("status") or "").strip().upper() == "COMPLETED"
-                                and isinstance(c.get("file_hashes"), dict) and c["file_hashes"]
-                            )
-                        )
+                        and _is_external_gate_record(c)
+                        and str(c.get("stage") or "").strip() == "PERF_OPT"
+                        and (max(1, _safe_nonneg_int(c.get("iteration"), 1) or 1)) == curr_iter
+                        and str(c.get("experiment_id") or "").strip() == eid
+                        and _record_effective_external_slot(c) == s
                     ),
                     None,
+                )
+                prev_g = next(
+                    (
+                        c for c in state.get("external_consults", [])
+                        if isinstance(c, dict) and s_cid and c.get("consult_id") == s_cid
+                    ),
+                    latest_slot_g if (
+                        not th
+                        and isinstance(latest_slot_g, dict)
+                        and _canonical_external_verdict(str(latest_slot_g.get("verdict") or "")) in ("APPROVE", "ARBITRATION_APPROVED")
+                        and str(latest_slot_g.get("status") or "").strip().upper() == "COMPLETED"
+                        and isinstance(latest_slot_g.get("file_hashes"), dict) and latest_slot_g["file_hashes"]
+                    ) else None,
                 )
                 if not s_hashes and isinstance(prev_g, dict) and isinstance(prev_g.get("file_hashes"), dict):
                     s_hashes = dict(prev_g["file_hashes"])
@@ -4605,7 +4612,8 @@ def record_external_consult_result(
     curr_stage = str(rec.get("stage") or state.get("research_stage") or "IDLE").strip()
     curr_iter = max(1, _safe_nonneg_int(rec.get("iteration"), state.get("research_iteration", 1)) or 1)
     clean_eid = str(rec.get("experiment_id") or "").strip()
-    resolved_slot = _normalize_external_slot(rec.get("expert_slot", 1))
+    raw_slot = rec.get("expert_slot")
+    resolved_slot = 1 if raw_slot is None else _normalize_external_slot(raw_slot)
     assert resolved_slot is not None
     clean_scope = str(rec.get("shard_scope") or "").strip()
     dropped_files = [str(x) for x in (rec.get("dropped_files") or []) if str(x or "").strip()]
@@ -4691,7 +4699,7 @@ def record_external_consult_result(
         conflict_tag = "（⚠ 与内部审查官存在分歧）" if slot_after["conflict_detected"] else ""
         if gate_after["approved"]:
             gate_note = f"【外援 3/3 全票闸门已解锁·{vote_tag}】{conflict_tag}"
-        elif rec.get("approved"):
+        elif slot_after["approved"]:
             gate_note = f"【本槽 #{resolved_slot} 已认可·等待其余槽位 {vote_tag}】{conflict_tag}"
         elif slot_after["arbitration_needed"]:
             gate_note = f"【触发双审仲裁熔断·等待用户拍板（{vote_tag}）】{conflict_tag}"
@@ -4851,6 +4859,7 @@ def consult_external_expert_parallel(
     for idx, raw_task in enumerate(tasks):
         t = dict(raw_task)
         t.pop("record_to_state", None)
+        t.pop("reserved_slots", None)
         req = _prepare_external_consult_request(state, reserved_slots=auto_reserved, **t)
         slot = req["expert_slot"]
         if req["mode"] == "GATE_REVIEW":
@@ -5140,18 +5149,17 @@ def resolve_external_arbitration(
         }
         state["external_consults"].insert(0, rec)
         clear_external_expert_slot_running(state, expert_slot=s, persist=False)
-        if clean_dec == "ACCEPT_APPROVE":
-            state["external_expert_threads"][target_key] = {
-                "session_id": rec["session_id"],
-                "expert_slot": s,
-                "shard_scope": scope,
-                "round": rec["review_round"],
-                "open_issues": [],
-                "file_hashes": bound_hashes,
-                "last_verdict": verdict,
-                "last_consult_id": rec["consult_id"],
-                "updated_at": now_ts(),
-            }
+        state["external_expert_threads"][target_key] = {
+            "session_id": rec["session_id"],
+            "expert_slot": s,
+            "shard_scope": scope,
+            "round": rec["review_round"],
+            "open_issues": [] if clean_dec == "ACCEPT_APPROVE" else carried_blockers,
+            "file_hashes": bound_hashes,
+            "last_verdict": verdict,
+            "last_consult_id": rec["consult_id"],
+            "updated_at": now_ts(),
+        }
         append_log(
             state,
             category="EXTERNAL_EXPERT",

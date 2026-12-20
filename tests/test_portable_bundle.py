@@ -4031,6 +4031,41 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             g_me = lr.get_external_expert_gate_status(st_me)
             self.assertEqual(g_me["open_blockers"][0]["experiment_id"], "EXP-A")
 
+            # (f) Pass-2 audit regressions:
+            # - _resolve_live_log_path blocks traversal in consult_id
+            self.assertEqual(lr._resolve_live_log_path({"consult_id": "../../secret", "report_md_path": str(base / "r.md")}), "")
+            # - record_external_consult_result accepts explicit expert_slot=None as legacy slot 1
+            st_none = lr.create_empty_state(router_conversation_id="r-none", artifact_dir=td)
+            st_none["research_stage"] = "EXP_PLAN"
+            merged_none = lr.record_external_consult_result(
+                st_none,
+                {"consult_id": "LEG-NONE", "mode": "GATE_REVIEW", "kind": "PLAN_REVIEW", "stage": "EXP_PLAN", "iteration": 1, "expert_slot": None, "status": "COMPLETED", "verdict": "APPROVE", "approved": True, "summary": "ok", "file_hashes": {}},
+                persist=False,
+            )
+            self.assertEqual(merged_none["expert_slot"], 1)
+            # - FORCE_REVISE updates thread last_verdict so PERF_OPT override lock never locks revoked hashes
+            st_rev = lr.create_empty_state(router_conversation_id="r-rev", artifact_dir=td)
+            st_rev["research_stage"] = "PERF_OPT"
+            lr.register_experiment(st_rev, exp_id="EXP-REV", name="RevLock")
+            lr.consult_external_expert(st_rev, kind="PERF_OPT_REVIEW", experiment_id="EXP-REV", expert_slot=1, title="ok", question="q", attached_files=[str(ok_f)], workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "APPROVE", "summary": "ok"}, "99999999-9999-9999-9999-999999999991"))
+            lr.resolve_external_arbitration(st_rev, decision="FORCE_REVISE", experiment_id="EXP-REV", expert_slot=1, reason="rework slot 1")
+            self.assertEqual(st_rev["external_expert_threads"]["PERF_OPT#iter1#EXP-REV#slot1"]["last_verdict"], "REVISE")
+            st_rev, _ = lr.advance_stage(st_rev, "EXP_EXECUTION", supreme_override_reason="skip revoked lock")
+            self.assertNotIn("iter1#EXP-REV", st_rev["perf_locked_hashes"])
+            # - consult_external_expert_parallel ignores stray reserved_slots key safely
+            lr.consult_external_expert_parallel(
+                st_none,
+                [{"kind": "PLAN_REVIEW", "expert_slot": 2, "reserved_slots": {1}, "title": "safe", "question": "q", "workdir": base, "codex_bin": "codex", "runner": _cap_runner({"verdict": "APPROVE", "summary": "ok"}, "99999999-9999-9999-9999-999999999992")}],
+            )
+            # - Conflict (internal VETO_BLOCKER + external APPROVE) logs non-approval note
+            st_conf = lr.create_empty_state(router_conversation_id="r-conf", artifact_dir=td)
+            st_conf["research_stage"] = "EXP_PLAN"
+            lr.upsert_agent(st_conf, agent_id="PFC", role_id="plan_fairness_auditor", conversation_id="cid-pfc")
+            lr.register_audit(st_conf, audit_id="AUD-V", auditor_agent_id="PFC", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="VETO_BLOCKER", summary="veto")
+            rc = lr.consult_external_expert(st_conf, kind="PLAN_REVIEW", expert_slot=1, title="c", question="q", workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "APPROVE", "summary": "approve?"}, "99999999-9999-9999-9999-999999999993"))
+            self.assertTrue(rc["conflict_detected"])
+            self.assertNotIn("已认可·等待其余槽位", st_conf["logs"][-1]["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -328,10 +328,10 @@
           };
           const prio = ["ARBITRATION", "BLOCKED", "CONFLICT", "STALE", "RUNNING", "NEEDS_REVISION", "ERROR", "PENDING", "APPROVED"];
           const st = optionalStages.has(currStage)
-            ? (pss.running_slots.length ? "RUNNING" : "OPTIONAL")
+            ? (pss.running_slots.length ? "RUNNING" : (pss.fatal_slots.length ? ps[String(pss.fatal_slots[0])].status : "OPTIONAL"))
             : (prio.find(x => req.some(s => ps[String(s)].status === x)) || "APPROVED");
           const lead = req.map(s => ps[String(s)]).find(o => o.status === st) || ps["1"];
-          const ok = optionalStages.has(currStage) ? pss.running_slots.length === 0 : (appSlots.length === 3 && !req.some(s => ps[String(s)].conflict_detected));
+          const ok = optionalStages.has(currStage) ? (pss.running_slots.length === 0 && pss.fatal_slots.length === 0) : (appSlots.length === 3 && !req.some(s => ps[String(s)].conflict_detected));
           const lt = lead.latest_consult_id ? (all.find(c => c.consult_id === lead.latest_consult_id) || null) : null;
           return {
             status: st, approved: ok, latest: lt,
@@ -403,7 +403,7 @@
         mandatory: !optionalStages.has(currStage), internalAuditStatus: snap ? asStr(snap.internal_audit_status || "") : "",
       };
       if (status === "RUNNING") return { ...common, badgeText: "⏳审稿中", badgeStroke: "#22d3ee", badgeColor: "#67e8f9", pillCls: "pill-cyan", subLine: "常驻免换代 · 审稿中", edgeLabel: "审稿中", edgeKind: "external" };
-      if (status === "APPROVED") return { ...common, badgeText: "✓3/3全票", badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: "常驻免换代 · 已认可", edgeLabel: "全票放行", edgeKind: "external" };
+      if (status === "APPROVED") return { ...common, badgeText: `✓${safeNum(perSlotStatus.approved_count, 3)}/${safeNum(perSlotStatus.required_count, 3)}全票`, badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: "常驻免换代 · 已认可", edgeLabel: "全票放行", edgeKind: "external" };
       if (status === "STALE") return { ...common, badgeText: "↻过期", badgeStroke: "#fbbf24", badgeColor: "#fde68a", pillCls: "pill-amber", subLine: "常驻免换代 · 已过期", edgeLabel: "已改须重审", edgeKind: "external_pending" };
       if (status === "CONFLICT") return { ...common, badgeText: "⚠冲突", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 双审冲突", edgeLabel: "双审冲突", edgeKind: "external_blocked" };
       if (status === "ARBITRATION") return { ...common, badgeText: "⚖仲裁", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 待仲裁", edgeLabel: "待用户仲裁", edgeKind: "external_blocked" };
