@@ -4065,6 +4065,14 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             rc = lr.consult_external_expert(st_conf, kind="PLAN_REVIEW", expert_slot=1, title="c", question="q", workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "APPROVE", "summary": "approve?"}, "99999999-9999-9999-9999-999999999993"))
             self.assertTrue(rc["conflict_detected"])
             self.assertNotIn("已认可·等待其余槽位", st_conf["logs"][-1]["detail"])
+            # - rollback_checkpoint & resume_ecosystem clear any mid-run ghost RUNNING markers
+            lr.mark_external_expert_slot_running(st_conf, expert_slot=1, stage="EXP_PLAN", mode="GATE_REVIEW", title="mid-run", persist=False)
+            cp_mid = lr.create_checkpoint(st_conf, label="mid-run")
+            st_rb, _ = lr.rollback_checkpoint(st_conf, cp_mid["checkpoint_id"])
+            self.assertEqual(st_rb["external_expert_running"], {})
+            lr.mark_external_expert_slot_running(st_rb, expert_slot=2, stage="EXP_PLAN", mode="GATE_REVIEW", title="ghost", persist=False)
+            st_rs = lr.resume_ecosystem(st_rb, note="clear ghost")
+            self.assertEqual(st_rs["external_expert_running"], {})
 
 
 if __name__ == "__main__":

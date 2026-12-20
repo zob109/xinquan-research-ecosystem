@@ -850,6 +850,8 @@ def rollback_checkpoint(
     if not isinstance(restored, dict):
         raise ValueError(f"CHECKPOINT_CORRUPTED: {cp_file} 根节点不是 JSON 对象！")
     _normalize_state_containers(restored)
+    # 快照若在 Codex 并发运行途中拍下，回溯时必须清理残留 RUNNING 心跳，杜绝幽灵流动蓝线
+    restored["external_expert_running"] = {}
     curr_router_cid = str(state.get("router_conversation_id") or "").strip()
     curr_artifact_dir = str(state.get("artifact_dir") or "").strip()
     new_cids = {a.get("conversation_id") for a in restored.get("agents", []) if isinstance(a, dict) and a.get("conversation_id")}
@@ -1269,6 +1271,7 @@ def resume_ecosystem(
     ensure_dirs()
     state["global_frozen"] = False
     state["freeze_reason"] = ""
+    state["external_expert_running"] = {}
     archived_ids: list[str] = []
     if archive_frozen_agents:
         kept: list[dict[str, Any]] = []
