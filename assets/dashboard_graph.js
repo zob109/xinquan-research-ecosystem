@@ -42,7 +42,8 @@
       logCat: "ALL",
       expandedLogSeq: null,
       nodeOffsets: {},
-      toast: null
+      toast: null,
+      copyFallback: null
     };
 
     const STAGE_ALLOWED_UI = {
@@ -85,16 +86,48 @@
       const tag = ag.experiment_id ? ` [${asStr(ag.experiment_id)}]` : ag.scope_tag ? ` [${asStr(ag.scope_tag)}]` : "";
       return `${base}${tag} Gen-${safeNum(ag.generation, 1)}`;
     };
-    const showToast = (msg) => {
+    const showToast = (msg, sticky = false) => {
       ui.toast = msg;
+      if (!sticky) ui.copyFallback = null;
       renderToast();
-      setTimeout(() => { if (ui.toast === msg) { ui.toast = null; renderToast(); } }, 3200);
+      if (!sticky) setTimeout(() => { if (ui.toast === msg && !ui.copyFallback) { ui.toast = null; renderToast(); } }, 3200);
     };
+    function legacyExecCopy(txt) {
+      if (typeof document === "undefined" || !document.createElement || !document.execCommand) return false;
+      const ta = document.createElement("textarea");
+      ta.value = txt;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0;";
+      document.body.appendChild(ta);
+      let ok = false;
+      try {
+        ta.focus();
+        ta.select();
+        if (typeof ta.setSelectionRange === "function") ta.setSelectionRange(0, txt.length);
+        ok = Boolean(document.execCommand("copy"));
+      } catch (_) {
+        ok = false;
+      } finally {
+        document.body.removeChild(ta);
+      }
+      return ok;
+    }
     function copyText(txt, tip) {
+      const text = asStr(txt);
+      const okMsg = tip || `已复制：${text}`;
+      const succeed = () => showToast(okMsg, false);
+      const failManual = () => {
+        ui.copyFallback = text;
+        showToast("当前预览窗禁用了自动剪贴板，请直接按 Ctrl+C / ⌘C 复制下方指令后再粘贴到左侧：", true);
+      };
+      if (legacyExecCopy(text)) {
+        succeed();
+        return;
+      }
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(txt).then(() => showToast(tip || `已复制：${txt}`)).catch(() => showToast(tip || `请在左侧主聊天框输入：${txt}`));
+        navigator.clipboard.writeText(text).then(succeed).catch(failManual);
       } else {
-        showToast(tip || `请在左侧主聊天框输入：${txt}`);
+        failManual();
       }
     }
 

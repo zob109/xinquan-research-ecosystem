@@ -246,7 +246,19 @@
 
     function renderToast() {
       const el = document.getElementById("toast-slot");
-      if (el) el.innerHTML = ui.toast ? `<div class="toast-bar px-3.5 py-2.5 text-xs font-medium">${esc(ui.toast)}</div>` : "";
+      if (!el) return;
+      if (!ui.toast) { el.innerHTML = ""; return; }
+      const box = ui.copyFallback != null
+        ? `<div class="mt-2 space-y-1.5"><textarea id="toast-copy-box" readonly rows="3" class="xq-input mono">${esc(ui.copyFallback)}</textarea><div class="flex justify-end"><button class="btn py-0.5 px-2" data-close-toast="1">关闭</button></div></div>`
+        : "";
+      el.innerHTML = `<div class="toast-bar px-3.5 py-2.5 text-xs font-medium">${esc(ui.toast)}${box}</div>`;
+      const closeBtn = el.querySelector("[data-close-toast]");
+      if (closeBtn) closeBtn.addEventListener("click", () => { ui.toast = null; ui.copyFallback = null; renderToast(); });
+      const ta = el.querySelector("#toast-copy-box");
+      if (ta) {
+        ta.addEventListener("click", () => { ta.focus(); ta.select(); });
+        try { ta.focus(); ta.select(); } catch (_) {}
+      }
     }
 
     function renderFull() {
