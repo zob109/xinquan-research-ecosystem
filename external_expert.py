@@ -23,6 +23,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -489,6 +490,165 @@ def build_expert_prompt(
     return "\n\n".join(parts), skipped
 
 
+def _format_codex_stream_event(raw_line: str, elapsed_sec: float) -> str:
+    """将 Codex CLI `--json` 单行事件格式化为简洁可读的实时进度行（用于流式打印与实时日志）。"""
+    s = str(raw_line or "").strip()
+    if not s:
+        return ""
+    try:
+        ev = json.loads(s)
+    except Exception:
+        return ""
+    if not isinstance(ev, dict):
+        return ""
+    etype = str(ev.get("type") or "")
+    ts = datetime.now().strftime("%H:%M:%S")
+    prefix = f"[Codex {ts} +{elapsed_sec:6.1f}s]"
+    if etype == "thread.started":
+        return f"{prefix} SESSION_STARTED thread_id={ev.get('thread_id', '')}"
+    if etype == "turn.started":
+        return f"{prefix} TURN_STARTED"
+    if etype in ("item.started", "item.completed") and isinstance(ev.get("item"), dict):
+        item = ev["item"]
+        itype = str(item.get("type") or "")
+        tag = "START" if etype == "item.started" else "DONE"
+        if itype == "reasoning":
+            txt = " ".join(str(item.get("text") or "").split())
+            if not txt:
+                return f"{prefix} THINKING ({tag})" if etype == "item.started" else ""
+            return f"{prefix} THINKING ({tag}): {txt[:180]}"
+        if itype == "web_search":
+            q = item.get("query") or (item.get("action", {}).get("query") if isinstance(item.get("action"), dict) else "") or ""
+            return f"{prefix} WEB_SEARCH ({tag}): {str(q)[:160]}"
+        if itype == "command_execution":
+            cmd_txt = " ".join(str(item.get("command") or "").split())
+            ec = item.get("exit_code")
+            extra = f" exit={ec}" if ec is not None else ""
+            return f"{prefix} EXEC ({tag}{extra}): {cmd_txt[:160]}"
+        if itype == "agent_message":
+            phase = str(item.get("phase") or "")
+            txt = " ".join(str(item.get("text") or "").split())
+            if phase == "final_answer":
+                return f"{prefix} FINAL_ANSWER ({len(txt)} chars): {txt[:160]}"
+            return f"{prefix} PROGRESS: {txt[:200]}"
+        if itype:
+            detail = " ".join(str(item.get("name") or item.get("tool") or item.get("text") or "").split())
+            return f"{prefix} {itype.upper()} ({tag}): {detail[:150]}"
+    if etype == "turn.completed":
+        u = ev.get("usage") if isinstance(ev.get("usage"), dict) else {}
+        return f"{prefix} TURN_COMPLETED in={u.get('input_tokens', 0)} cached={u.get('cached_input_tokens', 0)} out={u.get('output_tokens', 0)}"
+    if etype in ("error", "turn.failed"):
+        msg = ev.get("message") or (ev.get("error", {}).get("message") if isinstance(ev.get("error"), dict) else "")
+        return f"{prefix} {etype.upper()}: {str(msg)[:200]}"
+    return ""
+
+
+def _run_codex_streaming(
+    cmd: list[str],
+    *,
+    prompt: str,
+    cwd: str,
+    timeout: int,
+    live_log_path: Optional[Path] = None,
+    stream_to_stdout: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    """实时逐行消费 Codex CLI `--json` 输出流，避免 subprocess.run(capture_output=True) 憋死无回显。"""
+    t0 = time.monotonic()
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+        shell=False,
+    )
+
+    timed_out = threading.Event()
+
+    def _on_timeout() -> None:
+        timed_out.set()
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+    timer = threading.Timer(float(timeout), _on_timeout)
+    timer.daemon = True
+    timer.start()
+
+    def _feed_stdin() -> None:
+        try:
+            if proc.stdin is not None:
+                proc.stdin.write(prompt)
+                proc.stdin.close()
+        except Exception:
+            pass
+
+    stderr_chunks: list[str] = []
+
+    def _drain_stderr() -> None:
+        try:
+            if proc.stderr is not None:
+                for line in proc.stderr:
+                    stderr_chunks.append(line)
+        except Exception:
+            pass
+
+    t_in = threading.Thread(target=_feed_stdin, daemon=True)
+    t_err = threading.Thread(target=_drain_stderr, daemon=True)
+    t_in.start()
+    t_err.start()
+
+    stdout_lines: list[str] = []
+    log_fh = None
+    try:
+        if live_log_path is not None:
+            live_log_path.parent.mkdir(parents=True, exist_ok=True)
+            log_fh = live_log_path.open("w", encoding="utf-8", buffering=1)
+            header = f"[Codex {datetime.now().strftime('%H:%M:%S')} +   0.0s] LAUNCHED pid={proc.pid} timeout={timeout}s\n"
+            log_fh.write(header)
+            log_fh.flush()
+            if stream_to_stdout:
+                sys.stdout.write(header)
+                sys.stdout.flush()
+        if proc.stdout is not None:
+            for line in proc.stdout:
+                stdout_lines.append(line)
+                fmt = _format_codex_stream_event(line, time.monotonic() - t0)
+                if fmt:
+                    out_line = fmt + "\n"
+                    if stream_to_stdout:
+                        sys.stdout.write(out_line)
+                        sys.stdout.flush()
+                    if log_fh is not None:
+                        log_fh.write(out_line)
+                        log_fh.flush()
+        proc.wait()
+    finally:
+        timer.cancel()
+        t_in.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+        if log_fh is not None:
+            try:
+                log_fh.close()
+            except Exception:
+                pass
+
+    if timed_out.is_set():
+        raise subprocess.TimeoutExpired(cmd=cmd, timeout=timeout, output="".join(stdout_lines), stderr="".join(stderr_chunks))
+
+    return subprocess.CompletedProcess(
+        args=cmd,
+        returncode=proc.returncode if proc.returncode is not None else -1,
+        stdout="".join(stdout_lines),
+        stderr="".join(stderr_chunks),
+    )
+
+
 def parse_codex_jsonl(stdout: str) -> dict[str, Any]:
     """解析 Codex CLI `--json` 输出事件流（兼容 thread.started / item.completed / turn.completed / error）。"""
     session_id = ""
@@ -918,19 +1078,29 @@ def run_codex_consultation(
             resume_session_id=session_id,
             enable_web_search=enable_web_search,
         )
-        run_fn = runner or subprocess.run
+        live_log_path = (Path(save_dir) / f"{consult_id}_live.log") if save_dir is not None else None
         try:
-            proc = run_fn(
-                cmd,
-                input=prompt,
-                cwd=str(wd),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=clean_timeout,
-                shell=False,
-            )
+            if runner is not None:
+                proc = runner(
+                    cmd,
+                    input=prompt,
+                    cwd=str(wd),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=clean_timeout,
+                    shell=False,
+                )
+            else:
+                proc = _run_codex_streaming(
+                    cmd,
+                    prompt=prompt,
+                    cwd=str(wd),
+                    timeout=clean_timeout,
+                    live_log_path=live_log_path,
+                    stream_to_stdout=True,
+                )
             parsed = parse_codex_jsonl(proc.stdout or "")
             if parsed["session_id"]:
                 session_id = parsed["session_id"]
