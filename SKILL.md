@@ -82,7 +82,7 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
 | `live_runtime.py` | `live_runtime.py` | 225208 | `a6c1c1514e86` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 62974 | `6bc466aba1bf` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 63147 | `03a9195157aa` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52251 | `18886541ccab` |
 | `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 37142 | `2d33ce357251` |
 

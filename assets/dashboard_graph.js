@@ -346,9 +346,11 @@
       );
       const cx = canvasW / 2;
 
+      const isRunning = (ag) => Boolean(ag && typeof ag === "object" && asStr(ag.live_state) === "running");
+      const anyRunning = agents.some(isRunning);
       addNode({ id: "NODE_USER", kind: "user", role_id: "user_supreme", title: "最高权限用户（你）", effort: "", subtag: "主聊天框发令", r: 22, baseX: cx, baseY: 42, ctx: 0 });
       addNode({ id: "NODE_GUARDIAN", kind: "guardian", role_id: "router_guardian", title: "极简守护与换代外壳", effort: "", subtag: "同级平铺·防误杀", r: 22, baseX: cx, baseY: 158, ctx: 0 });
-      addEdge("NODE_USER", "NODE_GUARDIAN", "command", "主聊天框直达", true);
+      addEdge("NODE_USER", "NODE_GUARDIAN", "command", "主聊天框直达", anyRunning);
 
       const extGate = getExternalGateMeta();
       const extCnt = extGate.totalCount;
@@ -358,10 +360,10 @@
       const chiefY = 308;
       if (chief) {
         addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: chiefY, ctx: safeNum(chief.context_pct, 0), ctx_used: safeNum(chief.context_used_tokens, 0), ctx_limit: safeLim(chief.context_limit_tokens), live_state: asStr(chief.live_state, "idle") });
-        addEdge("NODE_GUARDIAN", asStr(chief.agent_id), "command", "70%可真换代", true);
+        addEdge("NODE_GUARDIAN", asStr(chief.agent_id), "command", "70%可真换代", isRunning(chief));
       } else {
         addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: chiefY, ctx: 0 });
-        addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", !STATE.global_frozen);
+        addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", false);
       }
 
       const allExtConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
@@ -405,7 +407,7 @@
         });
         const chiefNode = byId[chiefNodeId];
         if (slot === 1) {
-          addEdge(chiefNodeId, nid, extGate.edgeKind, extGate.edgeLabel, !extGate.approved, {
+          addEdge(chiefNodeId, nid, extGate.edgeKind, extGate.edgeLabel, false, {
             customPath: `M ${chiefNode.x + chiefNode.r + 5} ${chiefY} L ${nx - 34} ${chiefY}`,
             labelX: cx + 92,
             labelY: chiefY,
@@ -440,7 +442,7 @@
         const bx = t2.length === 1 ? cx : (t2.length === 2 ? (i === 0 ? cx - t2Span : cx + t2Span) : t2StartX + i * t2Span);
         const agId = asStr(ag.agent_id);
         addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 24, baseX: bx, baseY: 450, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
-        addEdge(chiefNodeId, agId, "command", hasOwn(roleCmdLabel, ag.role_id) ? roleCmdLabel[ag.role_id] : "专职调度", true);
+        addEdge(chiefNodeId, agId, "command", hasOwn(roleCmdLabel, ag.role_id) ? roleCmdLabel[ag.role_id] : "专职调度", isRunning(ag));
       });
       const pairLinks = [
         ["survey_synthesizer", "baseline_inspector", "综述↔纠察"],
@@ -467,7 +469,7 @@
         const rightMostT2X = t2.length ? Math.max(...t2.map(a => byId[asStr(a.agent_id)]?.baseX ?? cx)) : cx + 180;
         const anchorX = Math.min(canvasW - 102, rightMostT2X + 210);
         addNode({ id: "NODE_PAPER_VAULT", kind: "papers", role_id: "paper_vault", title: `论文实证库(${paperCnt}篇)`, effort: "", subtag: "磁盘 SHA-256", r: 22, baseX: anchorX, baseY: 450, ctx: 0 });
-        if (bsAg) addEdge("NODE_PAPER_VAULT", asStr(bsAg.agent_id), "paper", `实拉${paperCnt}篇`, true);
+        if (bsAg) addEdge("NODE_PAPER_VAULT", asStr(bsAg.agent_id), "paper", `实拉${paperCnt}篇`, isRunning(bsAg));
         else if (!t2.length && !scouts.length) addEdge(chiefNodeId, "NODE_PAPER_VAULT", "paper", `已沉淀${paperCnt}篇`, false);
       }
 
@@ -481,7 +483,7 @@
             subtag: sc.conversation_id ? `会话:${tailId(sc.conversation_id, 6)}` : asStr(sc.live_state, "idle"),
             r: 22, baseX: startX + i * scoutStep, baseY: 594, ctx: safeNum(sc.context_pct, 0), ctx_used: safeNum(sc.context_used_tokens, 0), ctx_limit: safeLim(sc.context_limit_tokens), live_state: asStr(sc.live_state, "idle")
           });
-          addEdge(chiefNodeId, scId, "command", asStr(sc.scope_tag || "专项深挖"), true);
+          addEdge(chiefNodeId, scId, "command", asStr(sc.scope_tag || "专项深挖"), isRunning(sc));
           if (byId["NODE_PAPER_VAULT"]) addEdge("NODE_PAPER_VAULT", scId, "paper", "", false);
           if (synAg) addEdge(scId, asStr(synAg.agent_id), "peer", "", false);
           else if (thAg) addEdge(scId, asStr(thAg.agent_id), "peer", "", false);
@@ -507,23 +509,23 @@
           engs.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
             addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, engs.length), baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
-            addEdge(chiefNodeId, agId, "command", expId, true);
+            addEdge(chiefNodeId, agId, "command", expId, isRunning(ag));
           });
           const audY = engs.length ? expBaseY + 148 : expBaseY + 44;
           const audRow = [
-            ...cAuds.map(ag => ({ ag, edgeLabel: ag.role_id === "perf_equiv_auditor" ? "等价/Roofline审" : "代码送审", anim: true })),
-            ...eAuds.map(ag => ({ ag, edgeLabel: "公平送审", anim: false })),
+            ...cAuds.map(ag => ({ ag, edgeLabel: ag.role_id === "perf_equiv_auditor" ? "等价/Roofline审" : "代码送审" })),
+            ...eAuds.map(ag => ({ ag, edgeLabel: "公平送审" })),
           ];
-          audRow.forEach(({ ag, edgeLabel, anim }, idx) => {
+          audRow.forEach(({ ag, edgeLabel }, idx) => {
             const agId = asStr(ag.agent_id);
             const ax = audRow.length === 1 ? ((ag.role_id === "code_auditor" || ag.role_id === "perf_equiv_auditor") ? ex - 96 : ex + 96) : spreadX(ex, idx, audRow.length, 192);
             addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
-            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", edgeLabel, anim));
+            engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", edgeLabel, isRunning(ag)));
           });
           vers.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
             addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, vers.length), baseY: audY + 132, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
-            addEdge(agId, chiefNodeId, "feedback", "验真回传", false);
+            addEdge(agId, chiefNodeId, "feedback", "验真回传", isRunning(ag));
           });
         });
       }
