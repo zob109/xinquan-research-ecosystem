@@ -372,7 +372,7 @@ ROLE_META = {
         "stage_label": "阶段4专属",
         "tag": "正确性代码闸 · high",
         "effort": "high",
-        "mission": "仅限阶段 4 (CODE_IMPL) 随每组实验 1 对 1 动态拉起：逐行核查 Golden Reference 代码、数值精度、缩放地板与数据零泄漏，拥有一票否决权。",
+        "mission": "仅限阶段 4 (CODE_IMPL) 按实验组动态拉起（每组至少 1 名，可按模块/维度通过 scope_tag 并行多开）：逐行核查 Golden Reference 代码、数值精度、缩放地板与数据零泄漏，拥有一票否决权。",
     },
     # ── 阶段 5 · PERF_OPT（训练速度极致压缩与算子优化，2 专职角色，强制绑定 experiment_id）──
     "perf_kernel_engineer": {
@@ -391,7 +391,7 @@ ROLE_META = {
         "stage_label": "阶段5专属",
         "tag": "等价与Roofline闸 · high",
         "effort": "high",
-        "mission": "仅限阶段 5 (PERF_OPT) 随每组实验 1 对 1 动态拉起：独立核验与 Golden Reference 数值等价、反作弊计时、基线同等加速公平与 Roofline 榨干程度，未拉满坚决打回。",
+        "mission": "仅限阶段 5 (PERF_OPT) 按实验组动态拉起（每组至少 1 名，可按算子/维度通过 scope_tag 并行多开）：独立核验与 Golden Reference 数值等价、反作弊计时、基线同等加速公平与 Roofline 榨干程度，未拉满坚决打回。",
     },
     # ── 阶段 6 · EXP_EXECUTION（正式实验执行与公平监控，2 专职角色，强制绑定 experiment_id）──
     "exp_runner": {
@@ -410,7 +410,7 @@ ROLE_META = {
         "stage_label": "阶段6专属",
         "tag": "实验专属执行闸 · high",
         "effort": "high",
-        "mission": "仅限阶段 6 (EXP_EXECUTION) 随每组实验 1 对 1 动态拉起：审核实际运行配置 diff、阶段 5 算子指纹未篡改、公平性并实时监测 Kill Criteria（越线立即呈报止损），拥有一票否决权。",
+        "mission": "仅限阶段 6 (EXP_EXECUTION) 按实验组动态拉起（每组至少 1 名，可按维度通过 scope_tag 并行多开）：审核实际运行配置 diff、阶段 5 算子指纹未篡改、公平性并实时监测 Kill Criteria（越线立即呈报止损），拥有一票否决权。",
     },
     # ── 阶段 7 · VERIFY_CONCLUDE（统计验真、消融与结题，2 专职角色）──
     "result_verifier": {
@@ -3057,7 +3057,7 @@ def upsert_agent(
                 else:
                     prev_ids = [a.get("agent_id") for a in prior_unreviewed_70]
                     raise PermissionError(
-                        f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（或不同赛道调研员显式传不同 scope_tag）。"
+                        f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（任意非单例角色并行拆分新子任务时，显式传不同 scope_tag 即可自由多开）。"
                     )
 
     eff_cid = clean_cid or (str(existing.get("conversation_id") or "").strip() if existing else "")

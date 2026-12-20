@@ -310,6 +310,9 @@
       const killedExps = allExps.filter(e => KILLED_EXP_SET.has(e.status));
       const activeExpIds = new Set(exps.map(e => asStr(e.exp_id).trim()).filter(Boolean));
       const scouts = agents.filter(a => a.role_id === "literature_scout");
+      const hoAuds = agents.filter(a => a.role_id === "handoff_auditor");
+      const archs = agents.filter(a => a.role_id === "archivist_scribe");
+      const govRowW = (hoAuds.length + archs.length) * 198 + 260;
       const stageSpecialistOrder = [
         "survey_synthesizer", "baseline_inspector",
         "theory_architect", "idea_redteam_reviewer",
@@ -337,7 +340,8 @@
         Math.max(1, exps.length) * colW + 240,
         (ui.showKilledExps ? Math.max(1, killedExps.length) * killedColW + 240 : 0),
         scouts.length * scoutStep + 240,
-        (t2.length + 1) * t2Step + 220
+        (t2.length + 1) * t2Step + 220,
+        govRowW
       );
       const cx = canvasW / 2;
 
@@ -526,24 +530,36 @@
       }
 
       const bottomY = maxExpBottomY + 104;
-      const hoAud = agents.find(a => a.role_id === "handoff_auditor");
-      const arch = agents.find(a => a.role_id === "archivist_scribe");
-      const hoX = Math.max(250, cx - 190), archX = Math.min(canvasW - 150, cx + 190);
+      const hoAud = hoAuds[0];
+      const arch = archs[0];
+      const hoStep = 192;
+      const hoHalfSpan = ((Math.max(1, hoAuds.length) - 1) * hoStep) / 2;
+      const archHalfSpan = ((Math.max(1, archs.length) - 1) * hoStep) / 2;
+      const hoX = Math.max(250 + hoHalfSpan, cx - 190 - Math.max(0, hoHalfSpan - 96));
+      const archX = Math.min(canvasW - 150 - archHalfSpan, cx + 190 + Math.max(0, archHalfSpan - 96));
       const killedCnt = asArr(STATE.killed_ideas).length;
       const archCnt = asArr(STATE.archived_agents).length + hiddenLegacyCnt;
-      const showGovRow = Boolean(chief || hoAud || arch || archCnt || killedCnt || killedExps.length);
+      const showGovRow = Boolean(chief || hoAuds.length || archs.length || archCnt || killedCnt || killedExps.length);
       let hoNodeId = "";
       let archNodeId = "";
-      if (hoAud) {
-        hoNodeId = asStr(hoAud.agent_id);
-        addNode({ id: hoNodeId, kind: "agent", agent: hoAud, role_id: "handoff_auditor", title: displayName(hoAud), effort: "high", subtag: hoAud.conversation_id ? `会话:${tailId(hoAud.conversation_id, 6)}` : asStr(hoAud.live_state, "idle"), r: 24, baseX: hoX, baseY: bottomY, ctx: safeNum(hoAud.context_pct, 0), ctx_used: safeNum(hoAud.context_used_tokens, 0), ctx_limit: safeLim(hoAud.context_limit_tokens), live_state: asStr(hoAud.live_state, "idle") });
+      if (hoAuds.length) {
+        hoAuds.forEach((h, i) => {
+          const hid = asStr(h.agent_id);
+          if (i === 0) hoNodeId = hid;
+          const bx = hoAuds.length === 1 ? hoX : hoX + (i - (hoAuds.length - 1) / 2) * hoStep;
+          addNode({ id: hid, kind: "agent", agent: h, role_id: "handoff_auditor", title: displayName(h), effort: "high", subtag: h.conversation_id ? `会话:${tailId(h.conversation_id, 6)}` : asStr(h.live_state, "idle"), r: 24, baseX: bx, baseY: bottomY, ctx: safeNum(h.context_pct, 0), ctx_used: safeNum(h.context_used_tokens, 0), ctx_limit: safeLim(h.context_limit_tokens), live_state: asStr(h.live_state, "idle") });
+        });
       } else if (showGovRow) {
         hoNodeId = "NODE_HANDOFF_STANDBY";
         addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "待命·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
-      if (arch) {
-        archNodeId = asStr(arch.agent_id);
-        addNode({ id: archNodeId, kind: "agent", agent: arch, role_id: "archivist_scribe", title: displayName(arch), effort: "high", subtag: arch.conversation_id ? `会话:${tailId(arch.conversation_id, 6)}` : asStr(arch.live_state, "idle"), r: 23, baseX: archX, baseY: bottomY, ctx: safeNum(arch.context_pct, 0), ctx_used: safeNum(arch.context_used_tokens, 0), ctx_limit: safeLim(arch.context_limit_tokens), live_state: asStr(arch.live_state, "idle") });
+      if (archs.length) {
+        archs.forEach((ar, i) => {
+          const aid = asStr(ar.agent_id);
+          if (i === 0) archNodeId = aid;
+          const bx = archs.length === 1 ? archX : archX + (i - (archs.length - 1) / 2) * hoStep;
+          addNode({ id: aid, kind: "agent", agent: ar, role_id: "archivist_scribe", title: displayName(ar), effort: "high", subtag: ar.conversation_id ? `会话:${tailId(ar.conversation_id, 6)}` : asStr(ar.live_state, "idle"), r: 23, baseX: bx, baseY: bottomY, ctx: safeNum(ar.context_pct, 0), ctx_used: safeNum(ar.context_used_tokens, 0), ctx_limit: safeLim(ar.context_limit_tokens), live_state: asStr(ar.live_state, "idle") });
+        });
       } else if (showGovRow) {
         archNodeId = "NODE_ARCHIVIST_STANDBY";
         addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "待命·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
@@ -555,7 +571,8 @@
       if (hasVault) {
         const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : (killedExps.length ? `归档+${killedExps.length}已探索分支` : (hiddenLegacyCnt ? `含${hiddenLegacyCnt}旧阶段历史` : "人生轨迹+总结"));
         addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 136, ctx: 0 });
-        if (archNodeId) addEdge(archNodeId, "NODE_VAULT", arch ? "archive" : "killed", "封存归档", false);
+        if (archs.length) archs.forEach(ar => addEdge(asStr(ar.agent_id), "NODE_VAULT", "archive", archs.length === 1 ? "封存归档" : "", false));
+        else if (archNodeId) addEdge(archNodeId, "NODE_VAULT", "killed", "封存归档", false);
         else if (hoNodeId) addEdge(hoNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {
           // 默认折叠态：对称对齐在工作交接审核员正下方（hoX），与沉淀库保持充裕间距，绝不压框

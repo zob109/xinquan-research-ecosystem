@@ -3638,6 +3638,25 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             for kw in ("MXFP8", "MXFP4", "FP8", "FP4"):
                 self.assertNotIn(kw, tabs_src, f"hardcoded domain keyword in dashboard_tabs.js: {kw}")
 
+            # Unrestricted parallel multi-instance spawning for every non-singleton role (chief remains singleton)
+            self.assertEqual(lr.SINGLETON_ROLES, {"chief_director"})
+            st_par = lr.create_empty_state(router_conversation_id="router-par", artifact_dir=str(base))
+            st_par["research_stage"] = "EXP_PLAN"
+            lr.upsert_agent(st_par, agent_id="CH-1", role_id="chief_director", conversation_id="cid-ch1")
+            with self.assertRaises(RuntimeError) as ctx_s:
+                lr.upsert_agent(st_par, agent_id="CH-2", role_id="chief_director", conversation_id="cid-ch2")
+            self.assertIn("SINGLETON_ROLE_VIOLATION", str(ctx_s.exception))
+            for i, tag in enumerate(("matrix", "vram_ledger", "stats_power"), 1):
+                lr.upsert_agent(st_par, agent_id=f"DES-{i}", role_id="experiment_designer", scope_tag=tag, conversation_id=f"cid-des-{i}")
+            for i, tag in enumerate(("audit_cost", "audit_fairness"), 1):
+                lr.upsert_agent(st_par, agent_id=f"PA-{i}", role_id="plan_fairness_auditor", scope_tag=tag, conversation_id=f"cid-pa-{i}")
+            for i, tag in enumerate(("ho_a", "ho_b"), 1):
+                lr.upsert_agent(st_par, agent_id=f"HO-{i}", role_id="handoff_auditor", scope_tag=tag, conversation_id=f"cid-ho-{i}")
+            # One parallel auditor PASS must NOT erase the other parallel auditor's unresolved VETO_BLOCKER
+            lr.register_audit(st_par, audit_id="AUD-PA1", auditor_agent_id="PA-1", target_subject="cost", audit_type="COST_AUDIT", verdict="VETO_BLOCKER", summary="over budget")
+            lr.register_audit(st_par, audit_id="AUD-PA2", auditor_agent_id="PA-2", target_subject="fairness", audit_type="FAIRNESS_AUDIT", verdict="PASS", summary="fair")
+            self.assertEqual([v["audit_id"] for v in lr.get_unresolved_stage_vetoes(st_par, "EXP_PLAN")], ["AUD-PA1"])
+
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf
             self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/2501.00001v2"), "2501.00001v2")

@@ -75,14 +75,14 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33971 | `3f9c6020a226` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 35088 | `c583af0343b0` |
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
-| `live_runtime.py` | `live_runtime.py` | 222162 | `31e0328b36a5` |
+| `live_runtime.py` | `live_runtime.py` | 222390 | `1d1173e3274f` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 57462 | `389b68b62cf5` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 58356 | `692aa5087ef6` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52251 | `18886541ccab` |
 | `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 35554 | `3a3382fc3648` |
 
@@ -102,7 +102,8 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 1. **外层主会话 = 极简传令与生命周期守护壳（Router & Lifecycle Guardian）**：
    - 同级平铺挂载唯一科研主管 `Gen-N (xhigh)` 与当前阶段专职专家子会话 (`high`)；
-   - 主管 `xq_chief_session` 不持有下属子会话树，因此满 70% 换代或被 `kill` 时**绝不误杀在岗科研下属**。
+   - 主管 `xq_chief_session` 不持有下属子会话树，因此满 70% 换代或被 `kill` 时**绝不误杀在岗科研下属**；
+   - **按需并行多开（仅主管单例，其余本阶段角色数量不限！）**：科研主管可根据任务体量与并行度自由申请拉起 N 个同角色并行子会话（不同 `agent_id` + 不同 `scope_tag`；阶段 4/5/6 亦可在同一 `experiment_id` 下按模块/算子/审稿维度多开），守护壳须按主管调度令同级并发拉起；单次子任务建议控制在 10–15 步内落盘汇报，避免单轮吃满 512K 平台强压。
 2. **18 角色严格专职分工表（每个专业角色仅归属唯一阶段，零跨阶段混用！阶段 1–7 出口均必过蓝色联网外援 Codex）**：
 
 | 阶段 | 阶段代号 | 阶段专职执行/设计角色 | 阶段专职红队/审核角色（`VETO_BLOCKER`） | 蓝色联网外援（`codex --search exec -s read-only`） |
@@ -111,9 +112,9 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 | **阶段 1** | `SURVEY` | `xq_literature_scout`（专项文献调研员）<br>`xq_survey_synthesizer`（前沿综述综合员） | `xq_baseline_inspector`（文献与基线纠察员 · `%PDF` + SHA-256 + 接收状态） | `SURVEY_SEARCH_PLAN`（联网扩检索）<br>**必过 `SURVEY_REVIEW`**（严审综述与漏检基线） |
 | **阶段 2** | `IDEA_DESIGN` | `xq_theory_architect`（理论与 Idea 架构师 · 继承尸检避坑） | `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 数值反例/撞车查重） | `IDEA_DISCUSSION`（头脑风暴）<br>**必过 `IDEA_REVIEW`**（联网查重与理论审查） |
 | **阶段 3** | `EXP_PLAN` | `xq_experiment_designer`（实验方案设计师 · 禁输出源码） | `xq_plan_fairness_auditor`（实验方案公平性预审官） | **必过 `PLAN_REVIEW` + `CONFIG_REVIEW`** |
-| **阶段 4** | `CODE_IMPL` | `xq_research_engineer`（算法实现工程师 · 绑 `experiment_id`，交付 Golden Reference） | `xq_code_auditor`（代码审核员 · 1 组 1 名，锁定数值参考指纹） | **必过 `CODE_REVIEW`**（逐 `experiment_id` 隔离） |
-| **阶段 5** | **`PERF_OPT`** | **`xq_perf_kernel_engineer`**（性能与算子优化工程师 · Profiler/Roofline/Triton/CUDA/Ascend C） | **`xq_perf_equiv_auditor`**（等价性与性能真实性严审官 · 未拉满坚决打回） | `PERF_STRATEGY`（联网会诊融合算子方案）<br>**必过 `PERF_OPT_REVIEW`**（榨干 Roofline + 锁指纹进阶段 6） |
-| **阶段 6** | `EXP_EXECUTION` | **`xq_exp_runner`**（实验执行与监控员 · 禁私改过审算子） | `xq_experiment_auditor`（执行公平审核员 · 监测 Kill 线） | **必过 `RUN_AUDIT_REVIEW` / `CONFIG_REVIEW`**（校验阶段 5 锁定指纹防偷改） |
+| **阶段 4** | `CODE_IMPL` | `xq_research_engineer`（算法实现工程师 · 绑 `experiment_id`，交付 Golden Reference） | `xq_code_auditor`（代码审核员 · 每组至少 1 名，可按 `scope_tag` 并行多开，锁定数值参考指纹） | **必过 `CODE_REVIEW`**（逐 `experiment_id` 隔离） |
+| **阶段 5** | **`PERF_OPT`** | **`xq_perf_kernel_engineer`**（性能与算子优化工程师 · Profiler/Roofline/Triton/CUDA/Ascend C） | **`xq_perf_equiv_auditor`**（等价性与性能真实性严审官 · 每组至少 1 名，可按 `scope_tag` 并行多开） | `PERF_STRATEGY`（联网会诊融合算子方案）<br>**必过 `PERF_OPT_REVIEW`**（榨干 Roofline + 锁指纹进阶段 6） |
+| **阶段 6** | `EXP_EXECUTION` | **`xq_exp_runner`**（实验执行与监控员 · 禁私改过审算子） | `xq_experiment_auditor`（执行公平审核员 · 每组至少 1 名，可按 `scope_tag` 并行多开，监测 Kill 线） | **必过 `RUN_AUDIT_REVIEW` / `CONFIG_REVIEW`**（校验阶段 5 锁定指纹防偷改） |
 | **阶段 7** | `VERIFY_CONCLUDE` | `xq_paper_writer`（顶会论文与实验报告编纂员） | `xq_result_verifier`（统计与结果验真员 · 前后双闸） | **必过 `FINAL_REVIEW`**（原始日志↔终稿逐数复核） |
 
 ---
