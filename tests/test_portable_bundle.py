@@ -4074,6 +4074,73 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st_rs = lr.resume_ecosystem(st_rb, note="clear ghost")
             self.assertEqual(st_rs["external_expert_running"], {})
 
+    def test_v13_2_governance_pool_auto_load_balancing(self) -> None:
+        """Governance pool (handoff_auditor & archivist_scribe) MUST auto-balance idle-first, lowest-context, fewest-tasks, and round-robin across all seats."""
+        with tempfile.TemporaryDirectory() as td:
+            lr.set_base_dir(td)
+            st = lr.create_empty_state(router_conversation_id="r-govbal", artifact_dir=td)
+            st["research_stage"] = "SURVEY"
+            lr.upsert_agent(st, agent_id="CH1", role_id="chief_director", conversation_id="cid-ch1")
+            # Mirror real skewed pool: slot 1 heavy (48%), slot 2 & 3 fresh (1.4%), all idle
+            for aid, rid, sc, cid, pct in (
+                ("HO-1", "handoff_auditor", "slot_1", "cid-ho1", 48.1),
+                ("HO-2", "handoff_auditor", "slot_2", "cid-ho2", 1.4),
+                ("HO-3", "handoff_auditor", "slot_3", "cid-ho3", 1.4),
+                ("AR-1", "archivist_scribe", "slot_1", "cid-ar1", 47.2),
+                ("AR-2", "archivist_scribe", "slot_2", "cid-ar2", 1.4),
+                ("AR-3", "archivist_scribe", "slot_3", "cid-ar3", 1.4),
+                ("SC-1", "literature_scout", "t1", "cid-sc1", 20.0),
+                ("SC-2", "literature_scout", "t2", "cid-sc2", 20.0),
+                ("SC-3", "literature_scout", "t3", "cid-sc3", 20.0),
+            ):
+                lr.upsert_agent(st, agent_id=aid, role_id=rid, scope_tag=sc, conversation_id=cid, live_state="idle")["context_pct"] = pct
+
+            # 1. Idle beats running even when running has lower context_pct; >=70% skipped
+            next(a for a in st["agents"] if a["agent_id"] == "HO-2")["live_state"] = "running"
+            self.assertEqual(lr.pick_governance_agent(st, "handoff_auditor")["agent_id"], "HO-3")
+            next(a for a in st["agents"] if a["agent_id"] == "HO-2")["live_state"] = "idle"
+            next(a for a in st["agents"] if a["agent_id"] == "HO-2")["context_pct"] = 72.0
+            self.assertEqual(lr.pick_governance_agent(st, "handoff_auditor")["agent_id"], "HO-3")
+            next(a for a in st["agents"] if a["agent_id"] == "HO-2")["context_pct"] = 1.4
+
+            # 2. audit_runtime_handoff with omitted auditor_agent_id round-robins HO-2 -> HO-3 (skips 48% HO-1!)
+            r1 = lr.audit_runtime_handoff(st, handoff_id="HO-BAL-1", outgoing_agent_id="SC-1", incoming_label="Gen-2", pkg_dict=_good_handoff_pkg())
+            r2 = lr.audit_runtime_handoff(st, handoff_id="HO-BAL-2", outgoing_agent_id="SC-2", incoming_label="Gen-2", pkg_dict=_good_handoff_pkg())
+            self.assertIn("slot_2", r1["auditor_label"])
+            self.assertIn("slot_3", r2["auditor_label"])
+            # 3rd call picks HO-2 again (1.4%, 1 dispatch) rather than HO-1 (48.1%)
+            self.assertEqual(lr.pick_governance_agent(st, "handoff_auditor")["agent_id"], "HO-2")
+
+            # 3. retire_completed_agent with omitted archivist_agent_id balances AR-2 -> AR-3 (skips 47.2% AR-1!)
+            real_ls = _good_handoff_pkg()["life_summary"]
+            st, _ = lr.retire_completed_agent(st, agent_id="SC-1", life_summary=real_ls, reason="wave1")
+            st, _ = lr.retire_completed_agent(st, agent_id="SC-2", life_summary=real_ls, reason="wave2")
+            by_ret = {a["agent_id"]: a["archived_by"] for a in st["archived_agents"]}
+            self.assertIn("slot_2", by_ret["SC-1"])
+            self.assertIn("slot_3", by_ret["SC-2"])
+
+            # 4. complete_agent_rotation with omitted archivist_agent_id auto-attributes to least-loaded AR-2
+            r3 = lr.audit_runtime_handoff(st, handoff_id="HO-BAL-3", outgoing_agent_id="SC-3", incoming_label="Gen-2", pkg_dict=_good_handoff_pkg())
+            self.assertEqual(r3["verdict"], "PASS")
+            lr.complete_agent_rotation(
+                st, handoff_id="HO-BAL-3", outgoing_agent_id="SC-3",
+                incoming_agent_id="SC-3-G2", incoming_conversation_id="cid-sc3-g2", life_summary=real_ls,
+            )
+            sc3_arch = next(a for a in st["archived_agents"] if a["agent_id"] == "SC-3")
+            self.assertIn("slot_2", sc3_arch["archived_by"])
+
+            # 5. Pool status API sorted best-first + exclude_ids supports parallel fan-out + hard lock when empty
+            st_pool = lr.get_governance_pool_status(st, "archivist_scribe")
+            self.assertEqual([p["agent_id"] for p in st_pool], ["AR-3", "AR-2", "AR-1"])
+            picked_excl = lr.pick_governance_agent(st, "archivist_scribe", exclude_ids={"AR-3"})
+            self.assertEqual(picked_excl["agent_id"], "AR-2")
+            st_no_ar = lr.create_empty_state(router_conversation_id="r-noar", artifact_dir=td)
+            st_no_ar["research_stage"] = "SURVEY"
+            lr.upsert_agent(st_no_ar, agent_id="SC-LONELY", role_id="literature_scout", conversation_id="cid-lonely")
+            with self.assertRaises(PermissionError) as ctx_noar:
+                lr.retire_completed_agent(st_no_ar, agent_id="SC-LONELY", life_summary=real_ls)
+            self.assertIn("ARCHIVIST_SCRIBE_REQUIRED", str(ctx_noar.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

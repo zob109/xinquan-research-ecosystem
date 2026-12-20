@@ -75,12 +75,12 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 36106 | `8b83428749c5` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 36856 | `e5fa113a28d7` |
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
-| `live_runtime.py` | `live_runtime.py` | 262768 | `4b2e151ed97f` |
+| `live_runtime.py` | `live_runtime.py` | 271494 | `408924d671ef` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 72964 | `395a531a8f57` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52857 | `bc9fb88be76e` |
@@ -123,10 +123,10 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 一旦 `live_runtime.harvest_transcript()` 或 `live_runtime.track_session_tokens()` 提示**任意在岗真实子会话**（含科研主管 `Gen-N`）达到 **`>= 70%`**（或用户发令演练）：
 1. 守护层**立刻**锁停该 `Gen-N` 新任务，要求其起草符合 `handoff_auditor.py` 10 闸 6 红线标准的交接包 JSON（三分法、精确溯源、已知坑/禁止项、冷启动断点、不变量红线、跨角色承诺、人生轨迹与人生总结）落盘至 `runtime_state/handoffs/HO-<ID>.json`。
-2. 守护层拉起（或复用同级）独立真实会话 **`xq_handoff_auditor`**（严禁自审！），调用 `live_runtime.audit_runtime_handoff()` 执行程序化 10 闸 6 红线打分 + 深度语义复核；总分 `< 90` 或 6 条致命红线任意失守即坚决 **`REJECT`** 打回重写，直至 **`PASS`**。
+2. 守护层调用 **`live_runtime.pick_governance_agent(state, "handoff_auditor", exclude_ids=...)`** 自动按 `idle` 优先 → 上下文最低 → 任务数最少 → 单调轮转选出最闲席位（严禁盯着 1 号席干到 70% 而让 2/3 号看戏；批量交接传 `exclude_ids` 并发分给 3 席），调用 `live_runtime.audit_runtime_handoff()`（可留空 `auditor_agent_id` 自动选席）执行程序化 10 闸 6 红线打分 + 深度语义复核；总分 `< 90` 或 6 条致命红线任意失守即坚决 **`REJECT`** 打回重写，直至 **`PASS`**。
 3. 审单 `PASS` 后，守护层执行 `invoke_subagent` **真正创建同型全新空上下文子会话 `Gen-(N+1)`**，喂入过审交接包路径冷启动接棒。
 4. 守护层调用 `live_runtime.complete_agent_rotation(..., archivist_agent_id=...)`（配合在岗 `xq_archivist_scribe` 核验真实人生总结），将 `Gen-N` 永久封存入 `runtime_state/vault/`，切换路由至 `Gen-(N+1)`，最后调用 **`manage_subagents(kill, [old_conversation_id])`** 真实回收旧代并刷新大屏（**绝不允许任何 `>= 70%` 节点滞留活跃池，也严禁绕过 10 闸偷开 `Gen-2`！**）。
-5. **一次性完工退役规范（无同型 `Gen-2` 继任，如 Wave 1A 三路调研员交卷）**：严禁直接调用内部 `_archive_agent_to_vault()` 灌入占位模板！必须唤醒/复用唯一 `xq_archivist_scribe` 核验该波次真实产出与反思，调用公开 **`live_runtime.retire_completed_agent(state, agent_id=..., life_summary={...}, archivist_agent_id=...)`** 落盘真材实料档案入沉淀库后再 `kill` 回收。
+5. **一次性完工退役规范（无同型 `Gen-2` 继任，如 Wave 1A 三路调研员交卷）**：严禁直接调用内部 `_archive_agent_to_vault()` 灌入占位模板！必须通过 `live_runtime.pick_governance_agent(state, "archivist_scribe", exclude_ids=...)`（或在调用 **`live_runtime.retire_completed_agent(state, agent_id=..., life_summary={...})`** / `complete_agent_rotation()` 时留空 `archivist_agent_id` 自动均衡选席）交由最闲且 `< 70%` 的 `xq_archivist_scribe` 核验落盘真材实料档案入沉淀库后再 `kill` 回收（批量封存分散并发给 3 席）。
 
 ---
 

@@ -990,6 +990,138 @@ def _archive_agent_to_vault(
     return str(ag.get("conversation_id") or "")
 
 
+def _is_agent_active(ag: dict[str, Any]) -> bool:
+    return (
+        ag.get("status") not in ("FROZEN_KILLED", "ARCHIVED")
+        and ag.get("live_state") not in ("killed", "archived")
+    )
+
+
+def _is_agent_handoff_locked(ag: dict[str, Any]) -> bool:
+    return (
+        _safe_float(ag.get("context_pct"), 0.0) >= 70.0
+        or ag.get("status") in ("HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION")
+    )
+
+
+def _record_governance_assignment(state: dict[str, Any], ag: dict[str, Any]) -> None:
+    seq = _safe_nonneg_int(state.get("governance_rr_seq"), 0) + 1
+    state["governance_rr_seq"] = seq
+    ag["governance_dispatch_count"] = _safe_nonneg_int(ag.get("governance_dispatch_count"), 0) + 1
+    ag["governance_last_seq"] = seq
+    ag["last_governance_assigned_at"] = now_ts()
+
+
+def get_governance_pool_status(state: dict[str, Any], role_id: str = "") -> list[dict[str, Any]]:
+    """返回并行治理池（handoff_auditor / archivist_scribe）各席实时水位、忙闲态与派单计数（按最优推荐顺序排列）。"""
+    clean_rid = str(role_id or "").strip()
+    if clean_rid and clean_rid not in ("handoff_auditor", "archivist_scribe"):
+        raise ValueError(f"INVALID_GOVERNANCE_ROLE: 仅支持 'handoff_auditor' 或 'archivist_scribe'（当前 {role_id!r}）！")
+    roles = (clean_rid,) if clean_rid else ("handoff_auditor", "archivist_scribe")
+    rows: list[dict[str, Any]] = []
+    for ag in state.get("agents", []):
+        if not isinstance(ag, dict):
+            continue
+        rid = str(ag.get("role_id") or "")
+        if rid not in roles or not _is_agent_active(ag):
+            continue
+        io_cnt = len(ag.get("io_records") if isinstance(ag.get("io_records"), list) else [])
+        disp_cnt = _safe_nonneg_int(ag.get("governance_dispatch_count"), 0)
+        ctx_pct = _safe_float(ag.get("context_pct"), 0.0)
+        live_st = str(ag.get("live_state") or "idle")
+        over_70 = _is_agent_handoff_locked(ag)
+        rows.append({
+            "agent_id": str(ag.get("agent_id") or ""),
+            "role_id": rid,
+            "display_name": display_name(ag),
+            "scope_tag": str(ag.get("scope_tag") or ""),
+            "conversation_id": str(ag.get("conversation_id") or ""),
+            "live_state": live_st,
+            "status": str(ag.get("status") or "ACTIVE"),
+            "context_pct": ctx_pct,
+            "context_used_tokens": _safe_nonneg_int(ag.get("context_used_tokens"), 0),
+            "io_count": io_cnt,
+            "governance_dispatch_count": disp_cnt,
+            "governance_last_seq": _safe_nonneg_int(ag.get("governance_last_seq"), 0),
+            "last_governance_assigned_at": str(ag.get("last_governance_assigned_at") or ""),
+            "eligible": not over_70,
+            "_sort_key": (
+                0 if rid == "handoff_auditor" else 1,
+                1 if over_70 else 0,
+                1 if live_st == "running" else 0,
+                round(ctx_pct, 1),
+                disp_cnt + io_cnt,
+                _safe_nonneg_int(ag.get("governance_last_seq"), 0),
+                str(ag.get("agent_id") or ""),
+            ),
+        })
+    rows.sort(key=lambda x: x["_sort_key"])
+    for r in rows:
+        r.pop("_sort_key", None)
+    return rows
+
+
+def pick_governance_agent(
+    state: dict[str, Any],
+    role_id: str,
+    *,
+    exclude_ids: Optional[list[str] | set[str]] = None,
+    exclude_conversation_ids: Optional[list[str] | set[str]] = None,
+    allow_busy: bool = True,
+    allow_over_70: bool = False,
+) -> dict[str, Any]:
+    """
+    从并行治理池自动选出最闲、负载最低的一席（杜绝永远盯着 1 号席干到 70% 而 2/3 号看戏！）：
+    优先级：1) 活跃且未达 70% 锁；2) idle 优先于 running；3) context_pct 最低；
+    4) (governance_dispatch_count + io_count) 最少；5) 单调 governance_last_seq 最久（同秒真轮转）。
+    """
+    if role_id not in ("handoff_auditor", "archivist_scribe"):
+        raise ValueError(f"INVALID_GOVERNANCE_ROLE: 仅支持 'handoff_auditor' 或 'archivist_scribe'（当前 {role_id!r}）！")
+    ex_ids = {str(x).strip() for x in (exclude_ids or ()) if str(x or "").strip()}
+    ex_cids = {str(x).strip() for x in (exclude_conversation_ids or ()) if str(x or "").strip()}
+
+    cands: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    any_non_excluded = False
+    all_busy = True
+    for ag in state.get("agents", []):
+        if not isinstance(ag, dict) or ag.get("role_id") != role_id or not _is_agent_active(ag):
+            continue
+        aid = str(ag.get("agent_id") or "")
+        cid = str(ag.get("conversation_id") or "").strip()
+        if aid in ex_ids or (cid and cid in ex_cids):
+            continue
+        any_non_excluded = True
+        over_70 = _is_agent_handoff_locked(ag)
+        if over_70 and not allow_over_70:
+            continue
+        is_busy = str(ag.get("live_state") or "idle") == "running"
+        if not is_busy:
+            all_busy = False
+        elif not allow_busy:
+            continue
+        io_cnt = len(ag.get("io_records") if isinstance(ag.get("io_records"), list) else [])
+        disp_cnt = _safe_nonneg_int(ag.get("governance_dispatch_count"), 0)
+        key = (
+            1 if over_70 else 0,
+            1 if is_busy else 0,
+            round(_safe_float(ag.get("context_pct"), 0.0), 1),
+            disp_cnt + io_cnt,
+            _safe_nonneg_int(ag.get("governance_last_seq"), 0),
+            aid,
+        )
+        cands.append((key, ag))
+
+    if not cands:
+        if any_non_excluded and (not allow_busy) and all_busy:
+            raise RuntimeError(f"GOVERNANCE_POOL_ALL_BUSY: 全部可用 {role_id} 席位当前均处于 running 态，请稍候或增开新席位！")
+        if any_non_excluded and not allow_over_70:
+            raise RuntimeError(f"GOVERNANCE_POOL_OVER_70PCT: 全部可用 {role_id} 席位均已达 >=70% 强制换代线，请先完成交接换代或增开新席位！")
+        raise RuntimeError(f"GOVERNANCE_POOL_EMPTY: 当前活跃池中没有可用的 {role_id} 席位！")
+
+    cands.sort(key=lambda item: item[0])
+    return cands[0][1]
+
+
 def retire_completed_agent(
     state: dict[str, Any],
     *,
@@ -1028,13 +1160,29 @@ def retire_completed_agent(
 
     arch_label = "极简守护层（人工特批直归档）"
     if require_archivist or archivist_agent_id:
-        arch_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == archivist_agent_id), None)
-        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or arch_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or arch_ag.get("live_state") in ("killed", "archived"):
+        out_cid_s = str(ag.get("conversation_id") or "").strip()
+        if archivist_agent_id:
+            arch_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == archivist_agent_id), None)
+        else:
+            # 未显式指定时自动从 archivist_scribe 并行池按 idle + 最低水位 + 最少任务负载均衡派单！
+            try:
+                arch_ag = pick_governance_agent(
+                    state,
+                    "archivist_scribe",
+                    exclude_ids={ag["agent_id"]},
+                    exclude_conversation_ids={out_cid_s} if out_cid_s else None,
+                )
+            except RuntimeError as exc:
+                raise PermissionError(
+                    f"ARCHIVIST_SCRIBE_REQUIRED: 完工节点封存入沉淀库必须由在岗活跃的「学术档案与沉淀编纂员」(xq_archivist_scribe) 核验编纂（自动选席失败：{exc}）！"
+                ) from exc
+        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or not _is_agent_active(arch_ag):
             raise PermissionError(
                 f"ARCHIVIST_SCRIBE_REQUIRED: 完工节点封存入沉淀库必须由在岗活跃的「学术档案与沉淀编纂员」(xq_archivist_scribe) 核验编纂（当前 archivist_agent_id={archivist_agent_id!r} 无效或已停止）！"
             )
         if arch_ag["agent_id"] == ag["agent_id"]:
             raise ValueError("ZERO_SELF_ARCHIVE_VIOLATION: 学术档案与沉淀编纂员不得自归档！")
+        _record_governance_assignment(state, arch_ag)
         arch_label = display_name(arch_ag)
 
     retire_tag = handoff_id or mk_id("RETIRE")
@@ -3943,8 +4091,8 @@ def audit_runtime_handoff(
     handoff_id: str,
     outgoing_agent_id: str,
     incoming_label: str,
-    auditor_agent_id: str,
     pkg_dict: dict[str, Any],
+    auditor_agent_id: str = "",
     expected_blockers: Optional[list[str]] = None,
     review_round: int = 1,
     auto_inject_blockers: bool = True,
@@ -3986,12 +4134,38 @@ def audit_runtime_handoff(
         # 破除死锁：支持对已退役入沉淀库的前任补审 10 闸交接包，让后续合规接棒永远可解！
         out_ag = next((a for a in state.get("archived_agents", []) if isinstance(a, dict) and a.get("agent_id") == outgoing_agent_id), None)
         retroactive_from_vault = out_ag is not None
-    aud_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == auditor_agent_id), None)
+    out_cid_s = str(out_ag.get("conversation_id") or "").strip() if out_ag else ""
+    if auditor_agent_id:
+        aud_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == auditor_agent_id), None)
+    elif out_ag:
+        # 未显式指定时自动从 handoff_auditor 并行池选最闲、上下文最低的一席（严禁只盯着 1 号席）
+        aud_ag = None
+        try:
+            aud_ag = pick_governance_agent(
+                state,
+                "handoff_auditor",
+                exclude_ids={out_ag["agent_id"]},
+                exclude_conversation_ids={out_cid_s} if out_cid_s else None,
+            )
+        except RuntimeError:
+            if out_ag.get("role_id") == "handoff_auditor":
+                aud_ag = next(
+                    (
+                        a for a in state.get("agents", [])
+                        if isinstance(a, dict)
+                        and a.get("role_id") == "chief_director"
+                        and _is_agent_active(a)
+                        and a.get("agent_id") != out_ag["agent_id"]
+                        and (not out_cid_s or str(a.get("conversation_id") or "").strip() != out_cid_s)
+                    ),
+                    None,
+                )
+    else:
+        aud_ag = None
     if not out_ag or not aud_ag:
         raise ValueError("OUTGOING_OR_AUDITOR_AGENT_NOT_FOUND")
-    if aud_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or aud_ag.get("live_state") in ("killed", "archived"):
-        raise RuntimeError(f"AGENT_INACTIVE_OR_KILLED: 交接审核员 {auditor_agent_id} 已停止/归档，严禁执行 10 闸审核！")
-    out_cid_s = str(out_ag.get("conversation_id") or "").strip()
+    if not _is_agent_active(aud_ag):
+        raise RuntimeError(f"AGENT_INACTIVE_OR_KILLED: 交接审核员 {aud_ag.get('agent_id')} 已停止/归档，严禁执行 10 闸审核！")
     aud_cid_s = str(aud_ag.get("conversation_id") or "").strip()
     if out_ag["agent_id"] == aud_ag["agent_id"] or (out_cid_s and out_cid_s == aud_cid_s):
         raise ValueError("ZERO_SELF_AUDIT_VIOLATION: 严禁同一会话自审交接文档！")
@@ -4002,6 +4176,8 @@ def audit_runtime_handoff(
         raise PermissionError(
             f"HANDOFF_AUDITOR_ROLE_REQUIRED: 交接审核必须由专职 handoff_auditor 执行（当前传入 {aud_ag.get('role_id')}）！"
         )
+    if aud_ag.get("role_id") == "handoff_auditor":
+        _record_governance_assignment(state, aud_ag)
 
     ls_raw = pkg_dict.get("life_summary") if isinstance(pkg_dict.get("life_summary"), dict) else {}
     ls_obj = LifeSummary(
@@ -4213,13 +4389,28 @@ def complete_agent_rotation(
     clean_ls["total_tasks_handled"] = _safe_nonneg_int(clean_ls.get("total_tasks_handled"), 0) or len(out_ag.get("io_records") if isinstance(out_ag.get("io_records"), list) else [])
 
     arch_label = "学术档案与沉淀编纂员 + 极简守护层"
+    out_cid_arch = str(out_ag.get("conversation_id") or "").strip()
     if archivist_agent_id:
         arch_ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == archivist_agent_id), None)
-        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or arch_ag.get("status") in ("FROZEN_KILLED", "ARCHIVED") or arch_ag.get("live_state") in ("killed", "archived"):
+        if not arch_ag or arch_ag.get("role_id") != "archivist_scribe" or not _is_agent_active(arch_ag):
             raise PermissionError(f"ARCHIVIST_SCRIBE_REQUIRED: archivist_agent_id={archivist_agent_id!r} 不是在岗活跃的 xq_archivist_scribe！")
         if arch_ag["agent_id"] == out_ag["agent_id"]:
             raise ValueError("ZERO_SELF_ARCHIVE_VIOLATION: 学术档案与沉淀编纂员换代时严禁自签归档！")
+        _record_governance_assignment(state, arch_ag)
         arch_label = display_name(arch_ag)
+    else:
+        # 池内若有活跃且未满 70% 的沉淀编纂员，自动按负载均衡选席署名并计数（零破坏无编纂员单测场景）
+        try:
+            auto_arch = pick_governance_agent(
+                state,
+                "archivist_scribe",
+                exclude_ids={out_ag["agent_id"]},
+                exclude_conversation_ids={out_cid_arch} if out_cid_arch else None,
+            )
+            _record_governance_assignment(state, auto_arch)
+            arch_label = display_name(auto_arch)
+        except RuntimeError:
+            pass
 
     old_cid = str(out_ag.get("conversation_id") or "").strip()
     inc_cid_clean = str(incoming_conversation_id or "").strip()
