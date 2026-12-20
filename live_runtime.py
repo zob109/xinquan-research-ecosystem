@@ -3929,9 +3929,9 @@ def get_external_expert_pool_status(state: dict[str, Any]) -> list[dict[str, Any
     out: list[dict[str, Any]] = []
     for slot in range(1, EXTERNAL_EXPERT_POOL_SIZE + 1):
         slot_recs = []
-        for idx, c in enumerate(consults):
+        for c in consults:
             raw_s = c.get("expert_slot")
-            eff_s = raw_s if (isinstance(raw_s, int) and not isinstance(raw_s, bool) and 1 <= raw_s <= EXTERNAL_EXPERT_POOL_SIZE) else (1 + (idx % EXTERNAL_EXPERT_POOL_SIZE))
+            eff_s = raw_s if (isinstance(raw_s, int) and not isinstance(raw_s, bool) and 1 <= raw_s <= EXTERNAL_EXPERT_POOL_SIZE) else 1
             if eff_s == slot:
                 slot_recs.append(c)
         latest = slot_recs[0] if slot_recs else None

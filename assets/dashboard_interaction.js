@@ -1,13 +1,13 @@
     function renderExternalExpertDrawer() {
       const allItems = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
-      const getSlot = (c, idx) => {
+      const getSlot = (c) => {
         const s = Number(c && c.expert_slot);
-        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : (1 + (idx % 3));
+        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : 1;
       };
       const slotCounts = { 1: 0, 2: 0, 3: 0 };
-      allItems.forEach((c, idx) => { slotCounts[getSlot(c, idx)] += 1; });
+      allItems.forEach((c) => { slotCounts[getSlot(c)] += 1; });
       const activeSlot = [1, 2, 3].includes(ui.selectedExternalSlot) ? ui.selectedExternalSlot : 0;
-      const items = activeSlot ? allItems.filter((c, idx) => getSlot(c, idx) === activeSlot) : allItems;
+      const items = activeSlot ? allItems.filter((c) => getSlot(c) === activeSlot) : allItems;
       const slotArg = activeSlot ? `, expert_slot=${activeSlot}` : "";
       const extGate = getExternalGateMeta();
       const extCls = (v) => ["ADVISORY_PASS", "APPROVE", "ARBITRATION_APPROVED"].includes(v) ? "pill-emerald" : ["ADVISORY_CONCERNS", "REVISE", "STALE"].includes(v) ? "pill-amber" : ["ADVISORY_BLOCKER", "REJECT_FATAL", "ARBITRATION_NEEDED", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-blue";

@@ -297,9 +297,9 @@
         n.x = n.baseX + off.dx; n.y = n.baseY + off.dy;
         nodes.push(n); byId[n.id] = n; return n;
       };
-      const addEdge = (from, to, kind, label = "", animated = false) => {
+      const addEdge = (from, to, kind, label = "", animated = false, extra = null) => {
         if (!byId[from] || !byId[to] || from === to) return;
-        edges.push({ id: `${from}__${to}__${kind}`, from, to, kind, label, animated });
+        edges.push({ id: `${from}__${to}__${kind}__${edges.length}`, from, to, kind, label, animated, ...(extra || {}) });
       };
 
       const rawAgents = asArr(STATE.agents).filter(a => a && typeof a === "object");
@@ -313,7 +313,7 @@
       const scouts = agents.filter(a => a.role_id === "literature_scout");
       const hoAuds = agents.filter(a => a.role_id === "handoff_auditor");
       const archs = agents.filter(a => a.role_id === "archivist_scribe");
-      const govRowW = (hoAuds.length + archs.length) * 198 + 260;
+      const govRowW = (hoAuds.length + archs.length) * 198 + 360;
       const stageSpecialistOrder = [
         "survey_synthesizer", "baseline_inspector",
         "theory_architect", "idea_redteam_reviewer",
@@ -355,22 +355,25 @@
 
       const chief = agents.find(a => a.role_id === "chief_director");
       const chiefNodeId = chief ? asStr(chief.agent_id) : "NODE_CHIEF_IDLE";
+      const chiefY = 308;
       if (chief) {
-        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: 294, ctx: safeNum(chief.context_pct, 0), ctx_used: safeNum(chief.context_used_tokens, 0), ctx_limit: safeLim(chief.context_limit_tokens), live_state: asStr(chief.live_state, "idle") });
+        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: chiefY, ctx: safeNum(chief.context_pct, 0), ctx_used: safeNum(chief.context_used_tokens, 0), ctx_limit: safeLim(chief.context_limit_tokens), live_state: asStr(chief.live_state, "idle") });
         addEdge("NODE_GUARDIAN", asStr(chief.agent_id), "command", "70%可真换代", true);
       } else {
-        addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: 294, ctx: 0 });
+        addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: chiefY, ctx: 0 });
         addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", !STATE.global_frozen);
       }
 
       const allExtConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
-      const getExtSlot = (c, idx) => {
+      // 历史未标注 expert_slot 的记录全部归属 1 号槽位，绝不假均摊到新建的 2/3 号空闲槽位！
+      const getExtSlot = (c) => {
         const s = Number(c && c.expert_slot);
-        if (Number.isInteger(s) && s >= 1 && s <= 3) return s;
-        return 1 + (idx % 3);
+        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : 1;
       };
+      const extBusY = 250;
+      const extJunctionX = cx + 136;
       [1, 2, 3].forEach((slot) => {
-        const slotRecs = allExtConsults.filter((c, idx) => getExtSlot(c, idx) === slot);
+        const slotRecs = allExtConsults.filter((c) => getExtSlot(c) === slot);
         const sLatest = slotRecs[0] || null;
         const slotMeta = slot === 1
           ? extGate
@@ -384,6 +387,7 @@
               }
             : { ...extGate, badgeText: "待命", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", subLine: `并发槽#${slot} · 待命` });
         const nid = `NODE_EXTERNAL_CODEX_${slot}`;
+        const nx = cx + 252 + (slot - 1) * 192;
         addNode({
           id: nid,
           kind: "external_expert",
@@ -394,15 +398,25 @@
           subtag: "gpt-6.3-astra",
           extGate: slotMeta,
           r: 25,
-          baseX: cx + 252 + (slot - 1) * 192,
-          baseY: 294,
+          baseX: nx,
+          baseY: chiefY,
           ctx: 0,
           dimmedTone: false
         });
+        const chiefNode = byId[chiefNodeId];
+        if (slot === 1) {
+          addEdge(chiefNodeId, nid, extGate.edgeKind, extGate.edgeLabel, !extGate.approved, {
+            customPath: `M ${chiefNode.x + chiefNode.r + 5} ${chiefY} L ${nx - 34} ${chiefY}`,
+            labelX: cx + 92,
+            labelY: chiefY,
+          });
+        } else {
+          const isSlotPending = !sLatest || !["APPROVE", "ADVISORY_PASS"].includes(sLatest.verdict);
+          addEdge(chiefNodeId, nid, isSlotPending ? "external_pending" : "external", "", false, {
+            customPath: `M ${extJunctionX} ${chiefY} L ${extJunctionX} ${extBusY} L ${nx} ${extBusY} L ${nx} ${chiefY - 36}`,
+          });
+        }
       });
-      addEdge(chiefNodeId, "NODE_EXTERNAL_CODEX_1", extGate.edgeKind, extGate.edgeLabel, !extGate.approved);
-      addEdge("NODE_EXTERNAL_CODEX_1", "NODE_EXTERNAL_CODEX_2", "external", "并发#2", false);
-      addEdge("NODE_EXTERNAL_CODEX_2", "NODE_EXTERNAL_CODEX_3", "external", "并发#3", false);
 
       const roleCmdLabel = {
         survey_synthesizer: "阶段1·综述",
@@ -555,53 +569,87 @@
         maxExpBottomY = kBaseY - 34 + 128;
       }
 
-      const bottomY = maxExpBottomY + 104;
+      const bottomY = maxExpBottomY + 114;
       const hoAud = hoAuds[0];
       const arch = archs[0];
       const hoStep = 192;
       const hoHalfSpan = ((Math.max(1, hoAuds.length) - 1) * hoStep) / 2;
       const archHalfSpan = ((Math.max(1, archs.length) - 1) * hoStep) / 2;
-      const hoX = Math.max(250 + hoHalfSpan, cx - 190 - Math.max(0, hoHalfSpan - 96));
-      const archX = Math.min(canvasW - 150 - archHalfSpan, cx + 190 + Math.max(0, archHalfSpan - 96));
+      const govGap = (hoAuds.length > 1 || archs.length > 1) ? 168 : 190;
+      const hoX = (hoAuds.length > 1 || archs.length > 1)
+        ? Math.max(120 + hoHalfSpan, cx - govGap / 2 - 88 - hoHalfSpan)
+        : Math.max(250, cx - 190);
+      const archX = (hoAuds.length > 1 || archs.length > 1)
+        ? Math.min(canvasW - 120 - archHalfSpan, cx + govGap / 2 + 88 + archHalfSpan)
+        : Math.min(canvasW - 150, cx + 190);
       const killedCnt = asArr(STATE.killed_ideas).length;
       const archCnt = asArr(STATE.archived_agents).length + hiddenLegacyCnt;
       const showGovRow = Boolean(chief || hoAuds.length || archs.length || archCnt || killedCnt || killedExps.length);
-      let hoNodeId = "";
-      let archNodeId = "";
+      let hoLinkNodeId = "";
+      let archLinkNodeId = "";
       if (hoAuds.length) {
+        if (hoAuds.length > 1) {
+          clusters.push({ exp_id: `交接审核并行池`, name: `${hoAuds.length}席`, status: "POOL", killed: false, x: hoX - hoHalfSpan - 102, y: bottomY - 46, w: hoHalfSpan * 2 + 204, h: 152 });
+        }
         hoAuds.forEach((h, i) => {
           const hid = asStr(h.agent_id);
-          if (i === 0) hoNodeId = hid;
+          if (i === hoAuds.length - 1) hoLinkNodeId = hid;
           const bx = hoAuds.length === 1 ? hoX : hoX + (i - (hoAuds.length - 1) / 2) * hoStep;
           addNode({ id: hid, kind: "agent", agent: h, role_id: "handoff_auditor", title: displayName(h), effort: "high", subtag: h.conversation_id ? `会话:${tailId(h.conversation_id, 6)}` : asStr(h.live_state, "idle"), r: 24, baseX: bx, baseY: bottomY, ctx: safeNum(h.context_pct, 0), ctx_used: safeNum(h.context_used_tokens, 0), ctx_limit: safeLim(h.context_limit_tokens), live_state: asStr(h.live_state, "idle") });
         });
       } else if (showGovRow) {
-        hoNodeId = "NODE_HANDOFF_STANDBY";
-        addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "常备3席·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
+        hoLinkNodeId = "NODE_HANDOFF_STANDBY";
+        addNode({ id: hoLinkNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "常备3席·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
       if (archs.length) {
+        if (archs.length > 1) {
+          clusters.push({ exp_id: `沉淀编纂并行池`, name: `${archs.length}席`, status: "POOL", killed: false, x: archX - archHalfSpan - 102, y: bottomY - 46, w: archHalfSpan * 2 + 204, h: 152 });
+        }
         archs.forEach((ar, i) => {
           const aid = asStr(ar.agent_id);
-          if (i === 0) archNodeId = aid;
+          if (i === 0) archLinkNodeId = aid;
           const bx = archs.length === 1 ? archX : archX + (i - (archs.length - 1) / 2) * hoStep;
           addNode({ id: aid, kind: "agent", agent: ar, role_id: "archivist_scribe", title: displayName(ar), effort: "high", subtag: ar.conversation_id ? `会话:${tailId(ar.conversation_id, 6)}` : asStr(ar.live_state, "idle"), r: 23, baseX: bx, baseY: bottomY, ctx: safeNum(ar.context_pct, 0), ctx_used: safeNum(ar.context_used_tokens, 0), ctx_limit: safeLim(ar.context_limit_tokens), live_state: asStr(ar.live_state, "idle") });
         });
       } else if (showGovRow) {
-        archNodeId = "NODE_ARCHIVIST_STANDBY";
-        addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "常备3席·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
+        archLinkNodeId = "NODE_ARCHIVIST_STANDBY";
+        addNode({ id: archLinkNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "常备3席·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
-      if (hoNodeId && archNodeId) {
-        addEdge(hoNodeId, archNodeId, (hoAud && arch) ? "archive" : "killed", "10闸过审→沉淀", false);
+      if (hoLinkNodeId && archLinkNodeId) {
+        const hn = byId[hoLinkNodeId], an = byId[archLinkNodeId];
+        addEdge(hoLinkNodeId, archLinkNodeId, (hoAud && arch) ? "archive" : "killed", "10闸过审→沉淀", false, {
+          customPath: `M ${hn.x + hn.r + 5} ${bottomY} L ${an.x - an.r - 9} ${bottomY}`,
+          labelX: (hn.x + an.x) / 2,
+          labelY: bottomY,
+        });
       }
       const hasVault = showGovRow;
+      const vaultY = bottomY + 174;
+      const vaultBusY = bottomY + 124;
       if (hasVault) {
         const vSub = killedCnt ? `归档+斩杀${killedCnt}案` : (killedExps.length ? `归档+${killedExps.length}已探索分支` : (hiddenLegacyCnt ? `含${hiddenLegacyCnt}旧阶段历史` : "人生轨迹+总结"));
-        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: bottomY + 136, ctx: 0 });
-        if (archs.length) archs.forEach(ar => addEdge(asStr(ar.agent_id), "NODE_VAULT", "archive", archs.length === 1 ? "封存归档" : "", false));
-        else if (archNodeId) addEdge(archNodeId, "NODE_VAULT", "killed", "封存归档", false);
-        else if (hoNodeId) addEdge(hoNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
+        addNode({ id: "NODE_VAULT", kind: "vault", role_id: "vault_node", title: `沉淀库(${archCnt}位)`, effort: "", subtag: vSub, r: 22, baseX: archX, baseY: vaultY, ctx: 0 });
+        if (archs.length > 1) {
+          archs.forEach((ar, i) => {
+            const arn = byId[asStr(ar.agent_id)];
+            const isTrunk = i === Math.floor(archs.length / 2);
+            const p = isTrunk
+              ? (arn.x === archX
+                ? `M ${arn.x} ${bottomY + 106} L ${archX} ${vaultY - 30}`
+                : `M ${arn.x} ${bottomY + 106} L ${arn.x} ${vaultBusY} L ${archX} ${vaultBusY} L ${archX} ${vaultY - 30}`)
+              : `M ${arn.x} ${bottomY + 106} L ${arn.x} ${vaultBusY} L ${archX} ${vaultBusY}`;
+            addEdge(asStr(ar.agent_id), "NODE_VAULT", "archive", isTrunk ? "封存归档" : "", false, {
+              customPath: p,
+              labelX: archX,
+              labelY: vaultBusY,
+              noMarker: !isTrunk,
+            });
+          });
+        } else if (archs.length === 1) {
+          addEdge(asStr(archs[0].agent_id), "NODE_VAULT", "archive", "封存归档", false);
+        } else if (archLinkNodeId) addEdge(archLinkNodeId, "NODE_VAULT", "killed", "封存归档", false);
+        else if (hoLinkNodeId) addEdge(hoLinkNodeId, "NODE_VAULT", hoAud ? "archive" : "killed", "封存归档", false);
         if (killedExps.length && !ui.showKilledExps) {
-          // 默认折叠态：对称对齐在工作交接审核员正下方（hoX），与沉淀库保持充裕间距，绝不压框
           const kIdsPreview = killedExps.slice(0, 2).map(e => asStr(e.exp_id)).filter(Boolean).join("·") || "历史";
           addNode({
             id: "NODE_KILLED_EXPLORED",
@@ -612,7 +660,7 @@
             subtag: `${kIdsPreview} · 展开`,
             r: 20,
             baseX: hoX,
-            baseY: bottomY + 136,
+            baseY: vaultY,
             ctx: 0,
             dimmedTone: true
           });
@@ -622,7 +670,7 @@
         }
       }
 
-      return { nodes, edges, clusters, byId, width: canvasW, height: hasVault ? bottomY + 230 : bottomY + 84 };
+      return { nodes, edges, clusters, byId, width: canvasW, height: hasVault ? vaultY + 94 : bottomY + 114 };
     }
 
     function buildNetworkSVG() {
@@ -648,10 +696,12 @@
         const sx = a.x + (dx / dist) * (a.r + 5), sy = a.y + (dy / dist) * (a.r + 5);
         const ex = b.x - (dx / dist) * (b.r + 9), ey = b.y - (dy / dist) * (b.r + 9);
         const midY = (sy + ey) / 2;
-        const d = Math.abs(dy) < 28 ? `M ${sx} ${sy} Q ${(sx + ex) / 2} ${(sy + ey) / 2 - 24}, ${ex} ${ey}` : `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`;
-        const lx = (sx + ex) / 2, ly = Math.abs(dy) < 28 ? (sy + ey) / 2 - 14 : midY;
+        const d = e.customPath || (Math.abs(dy) < 28 ? `M ${sx} ${sy} Q ${(sx + ex) / 2} ${(sy + ey) / 2 - 24}, ${ex} ${ey}` : `M ${sx} ${sy} C ${sx} ${midY}, ${ex} ${midY}, ${ex} ${ey}`);
+        const lx = e.labelX != null ? e.labelX : (sx + ex) / 2;
+        const ly = e.labelY != null ? e.labelY : (Math.abs(dy) < 28 ? (sy + ey) / 2 - 14 : midY);
         const lw = e.label ? edgeTextW(e.label) : 0;
-        return `<g class="net-edge ${e.animated && !STATE.global_frozen ? "edge-flow" : ""}" data-edge-from="${esc(e.from)}" data-edge-to="${esc(e.to)}"><path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" opacity="${st.opacity}" ${st.dash && !e.animated ? `stroke-dasharray="${st.dash}"` : ""} ${st.marker ? `marker-end="url(#${st.marker})"` : ""}/>${e.label ? `<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#050b10" stroke="${st.stroke}" stroke-opacity="0.45" stroke-width="1"/><text x="${lx}" y="${ly + 4}" text-anchor="middle" fill="${st.stroke}" font-size="12" font-weight="500">${esc(e.label)}</text>` : ""}</g>`;
+        const markerAttr = (!e.noMarker && st.marker) ? `marker-end="url(#${st.marker})"` : "";
+        return `<g class="net-edge ${e.animated && !STATE.global_frozen ? "edge-flow" : ""}" data-edge-from="${esc(e.from)}" data-edge-to="${esc(e.to)}"><path d="${d}" fill="none" stroke="${st.stroke}" stroke-width="${st.width}" opacity="${st.opacity}" ${st.dash && !e.animated ? `stroke-dasharray="${st.dash}"` : ""} ${markerAttr}/>${e.label ? `<rect x="${lx - lw / 2}" y="${ly - 9}" width="${lw}" height="18" rx="9" fill="#050b10" stroke="${st.stroke}" stroke-opacity="0.45" stroke-width="1"/><text x="${lx}" y="${ly + 4}" text-anchor="middle" fill="${st.stroke}" font-size="12" font-weight="500">${esc(e.label)}</text>` : ""}</g>`;
       }).join("");
 
       const nodeMarkup = g.nodes.map(n => {

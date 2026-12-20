@@ -3683,6 +3683,17 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             pool_st = lr.get_external_expert_pool_status(st_par)
             self.assertEqual([p["slot"] for p in pool_st], [1, 2, 3])
             self.assertTrue(all(p["consult_count"] == 1 for p in pool_st))
+            # Legacy records without expert_slot belong strictly to Slot #1 (never smeared onto idle #2/#3!)
+            st_legacy_slot = lr.create_empty_state(router_conversation_id="router-ls", artifact_dir=str(base))
+            st_legacy_slot["external_consults"] = [
+                {"consult_id": "OLD-1", "verdict": "REVISE"},
+                {"consult_id": "OLD-2", "verdict": "REVISE"},
+                {"consult_id": "OLD-3", "verdict": "REVISE"},
+            ]
+            lp = lr.get_external_expert_pool_status(st_legacy_slot)
+            self.assertEqual([p["consult_count"] for p in lp], [3, 0, 0])
+            self.assertEqual(lp[1]["latest_verdict"], "")
+            self.assertEqual(lp[2]["latest_verdict"], "")
 
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf
