@@ -314,6 +314,35 @@
         else if (a === "zoom-in") { ui.netZoom = Math.min(1.4, Number((ui.netZoom + 0.12).toFixed(2))); renderFull(); }
         else if (a === "zoom-out") { ui.netZoom = Math.max(0.55, Number((ui.netZoom - 0.12).toFixed(2))); renderFull(); }
         else if (a === "zoom-reset") { ui.netZoom = 0.94; ui.nodeOffsets = {}; renderFull(); }
+        else if (a === "paper-toggle-all-groups") {
+          const gbtns = [...root.querySelectorAll("[data-toggle-paper-group]")];
+          const allFolded = gbtns.length > 0 && gbtns.every(b => Boolean(ui.collapsedPaperGroups[b.dataset.togglePaperGroup]));
+          gbtns.forEach(b => { if (allFolded) delete ui.collapsedPaperGroups[b.dataset.togglePaperGroup]; else ui.collapsedPaperGroups[b.dataset.togglePaperGroup] = true; });
+          renderFull();
+        }
+        else if (a === "paper-toggle-all-cards") {
+          const pbtns = [...root.querySelectorAll("[data-toggle-paper]")];
+          const allOpen = pbtns.length > 0 && pbtns.every(b => Boolean(ui.expandedPaperIds[b.dataset.togglePaper]));
+          pbtns.forEach(b => { if (allOpen) delete ui.expandedPaperIds[b.dataset.togglePaper]; else ui.expandedPaperIds[b.dataset.togglePaper] = true; });
+          renderFull();
+        }
+        else if (a === "paper-reset-filters") {
+          ui.paperSearch = "";
+          ui.paperStatusFilter = "ALL";
+          ui.paperRoleFilter = "ALL";
+          ui.paperYearFilter = "ALL";
+          renderFull();
+        }
+      }));
+      root.querySelectorAll("[data-toggle-paper-group]").forEach(el => el.addEventListener("click", () => {
+        const k = el.dataset.togglePaperGroup;
+        if (ui.collapsedPaperGroups[k]) delete ui.collapsedPaperGroups[k]; else ui.collapsedPaperGroups[k] = true;
+        renderFull();
+      }));
+      root.querySelectorAll("[data-toggle-paper]").forEach(el => el.addEventListener("click", () => {
+        const k = el.dataset.togglePaper;
+        if (ui.expandedPaperIds[k]) delete ui.expandedPaperIds[k]; else ui.expandedPaperIds[k] = true;
+        renderFull();
       }));
 
       const svg = document.getElementById("ecosystem-svg");
@@ -351,6 +380,19 @@
       }
       const lc = root.querySelector("#log-cat-sel");
       if (lc) lc.addEventListener("change", (e) => { ui.logCat = e.target.value; renderFull(); });
+
+      const pq = root.querySelector("#paper-q-in");
+      if (pq) {
+        const applyPaperSearch = (el) => { ui.paperSearch = el.value; const pos = el.selectionStart; renderFull(); const re = document.getElementById("paper-q-in"); if (re) { re.focus(); if (typeof re.setSelectionRange === "function" && pos != null) re.setSelectionRange(pos, pos); } };
+        pq.addEventListener("input", (e) => { if (!e.isComposing) applyPaperSearch(e.target); });
+        pq.addEventListener("compositionend", (e) => applyPaperSearch(e.target));
+      }
+      const pBindSel = (sel, key) => { const el = root.querySelector(sel); if (el) el.addEventListener("change", (e) => { ui[key] = e.target.value; renderFull(); }); };
+      pBindSel("#paper-group-sel", "paperGroupBy");
+      pBindSel("#paper-status-sel", "paperStatusFilter");
+      pBindSel("#paper-role-sel", "paperRoleFilter");
+      pBindSel("#paper-year-sel", "paperYearFilter");
+      pBindSel("#paper-sort-sel", "paperSort");
     }
 
     renderFull();

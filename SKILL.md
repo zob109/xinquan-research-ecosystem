@@ -75,16 +75,16 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33576 | `dfc4a1ab40e2` |
-| `models.py` | `models.py` | 15362 | `0c1dd053c406` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 33971 | `3f9c6020a226` |
+| `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
-| `live_runtime.py` | `live_runtime.py` | 219812 | `19955fdf6a72` |
+| `live_runtime.py` | `live_runtime.py` | 222162 | `31e0328b36a5` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 57231 | `79db8d10d03a` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 36055 | `30e7d2544f4e` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 32861 | `6e70f5dd824d` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 57462 | `389b68b62cf5` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52251 | `18886541ccab` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 35554 | `3a3382fc3648` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；

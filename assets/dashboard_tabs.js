@@ -114,67 +114,239 @@
       `;
     }
 
+    const PAPER_ROLE_META = {
+      CORE_BASELINE: { label: "核心基线", cls: "pill-cyan", order: 1 },
+      METHOD_PILLAR: { label: "方法支柱", cls: "pill-teal", order: 2 },
+      COMPETITOR_COLLISION: { label: "撞车/反例", cls: "pill-amber", order: 3 },
+      REFERENCE_ONLY: { label: "背景参考", cls: "pill-slate", order: 4 },
+      EXCLUDED_REJECTED: { label: "已拒稿/排除", cls: "pill-rose", order: 5 },
+      UNASSIGNED: { label: "未标注", cls: "pill-slate", order: 6 }
+    };
+
+    function isRejectedPaper(p) {
+      if (asStr(p.paper_role).trim().toUpperCase() === "EXCLUDED_REJECTED") return true;
+      if (asStr(p.acceptance_status) === "ACCEPTED") return false;
+      const blob = `${asStr(p.accepted_venue)} ${asStr(p.arxiv_comment)} ${asStr(p.acceptance_evidence)}`;
+      return /(?:已拒稿|拒稿|desk[- ]?rejected|\brejected\b|\bwithdrawn\b|\bretracted\b)/i.test(blob);
+    }
+
+    function extractPaperYear(p) {
+      for (const field of [p.accepted_venue, p.journal_ref, p.venue_year, p.submitted_date]) {
+        const m = asStr(field).match(/\b((?:19|20)\d{2})\b/);
+        if (m) return m[1];
+      }
+      const am = asStr(p.arxiv_id).match(/^(\d{2})(?:0[1-9]|1[0-2])\.\d{4,5}/);
+      if (am) return Number(am[1]) >= 90 ? `19${am[1]}` : `20${am[1]}`;
+      return "未知年份";
+    }
+
+    function extractPaperVenue(p) {
+      if (asStr(p.acceptance_status) === "ACCEPTED") {
+        const raw = asStr(p.accepted_venue || p.journal_ref || p.venue_year).trim();
+        const vm = raw.match(/\b([A-Za-z][A-Za-z0-9&/+-]{1,18}(?:\s+(?:Findings|Workshop|Oral|Spotlight|Poster))?)\s*(?:['’]?(?:20\d{2}|\d{2}))?/);
+        return vm ? vm[1].trim() : (raw.slice(0, 20) || "已同行评审");
+      }
+      if (isRejectedPaper(p)) return "已拒稿/撤稿";
+      if (asStr(p.acceptance_status) === "UNDER_REVIEW") return "投稿在审";
+      if (asStr(p.acceptance_status) === "PREPRINT_UNREVIEWED") return "arXiv 预印本";
+      return "未核实";
+    }
+
     function renderAcceptanceBadge(p) {
       const st = String(p.acceptance_status || "STATUS_UNVERIFIED");
       if (st === "ACCEPTED") {
         return `<span class="pill pill-emerald font-semibold">✓ 已接收 · ${esc(p.accepted_venue || "已同行评审")}</span>`;
       }
+      if (isRejectedPaper(p)) {
+        return `<span class="pill pill-rose font-semibold">⛔ 已拒稿/排除</span>`;
+      }
       if (st === "UNDER_REVIEW") {
-        return `<span class="pill pill-amber font-semibold">⏳ 投稿在审（尚未接收）</span>`;
+        return `<span class="pill pill-amber font-semibold">⏳ 投稿在审</span>`;
       }
       if (st === "PREPRINT_UNREVIEWED") {
-        return `<span class="pill pill-rose font-semibold">⚠️ 未接收 · 仅 arXiv 预印本</span>`;
+        return `<span class="pill pill-amber font-semibold">⚠️ 仅预印本</span>`;
       }
-      return `<span class="pill pill-rose font-semibold">❓ 接收状态未核实（暂按未接收）</span>`;
+      return `<span class="pill pill-rose font-semibold">❓ 未核实</span>`;
     }
 
     function renderPapersTab() {
       const papers = asArr(STATE.papers).filter(p => p && typeof p === "object");
-      const accCnt = papers.filter(p => p.acceptance_status === "ACCEPTED").length;
-      const revCnt = papers.filter(p => p.acceptance_status === "UNDER_REVIEW").length;
-      const preCnt = papers.length - accCnt - revCnt;
-      return `
-        <div class="space-y-3 text-xs">
-          <div class="xq-panel p-3.5 flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-3">
-              ${renderRoleSVG("paper_vault", 42, "teal")}
-              <div>
-                <div class="text-sm font-semibold xq-teal">真实磁盘论文实证库（已实盘拉取校验 ${papers.length} 篇）</div>
-                <div class="xq-muted">每篇论文均经 arXiv API 实盘拉取校验 64 位 SHA-256，并<strong class="xq-amber">强制标明是否已被同行评审接收</strong>（严禁把未接收预印本混同为顶会录用）。</div>
+      const taxList = asArr(STATE.paper_taxonomy).filter(t => t && typeof t === "object" && asStr(t.id).trim());
+      const taxMap = {};
+      const taxOrder = {};
+      taxList.forEach((t, i) => {
+        const tid = asStr(t.id).trim();
+        taxMap[tid] = { label: asStr(t.label || tid).trim(), desc: asStr(t.desc || "").trim() };
+        taxOrder[tid] = i;
+      });
+      const agentScopeMap = {};
+      [...asArr(STATE.agents), ...asArr(STATE.archived_agents)].forEach(a => {
+        if (!a || typeof a !== "object") return;
+        const sc = asStr(a.scope_tag).trim();
+        if (sc) {
+          if (asStr(a.agent_id).trim()) agentScopeMap[asStr(a.agent_id).trim()] = sc;
+          if (asStr(a.role_id).trim()) agentScopeMap[asStr(a.role_id).trim()] = agentScopeMap[asStr(a.role_id).trim()] || sc;
+        }
+      });
+
+      const enrich = (p, idx) => {
+        const paperKey = asStr(p.paper_id || p.arxiv_id || `idx_${idx}`).trim();
+        const st = asStr(p.acceptance_status || "STATUS_UNVERIFIED");
+        const rejected = isRejectedPaper(p);
+        const effStatus = (st === "ACCEPTED") ? "ACCEPTED" : (rejected ? "REJECTED" : (st === "UNDER_REVIEW" ? "UNDER_REVIEW" : (st === "PREPRINT_UNREVIEWED" ? "PREPRINT_UNREVIEWED" : "STATUS_UNVERIFIED")));
+        const explicitTopic = asStr(p.topic).trim();
+        const fetchedBy = asStr(p.fetched_by).trim();
+        const topicId = explicitTopic || fetchedBy || "__UNCLASSIFIED__";
+        const topicLabel = explicitTopic
+          ? (hasOwn(taxMap, explicitTopic) ? taxMap[explicitTopic].label : explicitTopic)
+          : (fetchedBy ? (hasOwn(agentScopeMap, fetchedBy) ? agentScopeMap[fetchedBy] : fetchedBy) : "未分类");
+        const topicDesc = explicitTopic && hasOwn(taxMap, explicitTopic) ? taxMap[explicitTopic].desc : "";
+        const topicAuto = !explicitTopic;
+        const rawRole = asStr(p.paper_role).trim().toUpperCase();
+        const roleKey = hasOwn(PAPER_ROLE_META, rawRole) ? rawRole : (rejected ? "EXCLUDED_REJECTED" : "UNASSIGNED");
+        const roleAuto = !hasOwn(PAPER_ROLE_META, rawRole) && rejected;
+        const year = extractPaperYear(p);
+        const venue = extractPaperVenue(p);
+        const sourceKey = asStr(p.origin_stage).trim() || fetchedBy || "未知来源";
+        const tags = asArr(p.tags).map(x => asStr(x).trim()).filter(Boolean);
+        return { p, paperKey, effStatus, rejected, topicId, topicLabel, topicDesc, topicAuto, roleKey, roleAuto, year, venue, sourceKey, fetchedBy, tags };
+      };
+
+      const enriched = papers.map(enrich);
+      const accCnt = enriched.filter(x => x.effStatus === "ACCEPTED").length;
+      const revCnt = enriched.filter(x => x.effStatus === "UNDER_REVIEW").length;
+      const rejCnt = enriched.filter(x => x.effStatus === "REJECTED").length;
+      const preCnt = enriched.length - accCnt - revCnt - rejCnt;
+
+      const statusOptions = [
+        ["ALL", `状态：全部 (${enriched.length})`],
+        ...(accCnt ? [["ACCEPTED", `✓ 已接收 (${accCnt})`]] : []),
+        ...(revCnt ? [["UNDER_REVIEW", `⏳ 在审 (${revCnt})`]] : []),
+        ...(preCnt ? [["PREPRINT_UNREVIEWED", `⚠️ 仅预印本 (${preCnt})`]] : []),
+        ...(rejCnt ? [["REJECTED", `⛔ 已拒稿/排除 (${rejCnt})`]] : []),
+      ];
+      const roleCounts = {};
+      enriched.forEach(x => { roleCounts[x.roleKey] = (roleCounts[x.roleKey] || 0) + 1; });
+      const roleOptions = [
+        ["ALL", "用途：全部"],
+        ...Object.keys(roleCounts).sort((a, b) => PAPER_ROLE_META[a].order - PAPER_ROLE_META[b].order).map(rk => [rk, `${PAPER_ROLE_META[rk].label} (${roleCounts[rk]})`]),
+      ];
+      const yearCounts = {};
+      enriched.forEach(x => { yearCounts[x.year] = (yearCounts[x.year] || 0) + 1; });
+      const yearOptions = [
+        ["ALL", "年份：全部"],
+        ...Object.keys(yearCounts).sort((a, b) => b.localeCompare(a)).map(y => [y, `${y} (${yearCounts[y]})`]),
+      ];
+
+      const safeStatusFilter = statusOptions.some(([v]) => v === ui.paperStatusFilter) ? ui.paperStatusFilter : "ALL";
+      const safeRoleFilter = roleOptions.some(([v]) => v === ui.paperRoleFilter) ? ui.paperRoleFilter : "ALL";
+      const safeYearFilter = yearOptions.some(([v]) => v === ui.paperYearFilter) ? ui.paperYearFilter : "ALL";
+      const q = asStr(ui.paperSearch).trim().toLowerCase();
+
+      const filtered = enriched.filter(x => {
+        if (safeStatusFilter === "PREPRINT_UNREVIEWED") {
+          if (x.effStatus !== "PREPRINT_UNREVIEWED" && x.effStatus !== "STATUS_UNVERIFIED") return false;
+        } else if (safeStatusFilter !== "ALL" && x.effStatus !== safeStatusFilter) {
+          return false;
+        }
+        if (safeRoleFilter !== "ALL" && x.roleKey !== safeRoleFilter) return false;
+        if (safeYearFilter !== "ALL" && x.year !== safeYearFilter) return false;
+        if (q) {
+          const authStr = Array.isArray(x.p.authors) ? x.p.authors.join(" ") : asStr(x.p.authors);
+          const hay = `${asStr(x.p.paper_id)} ${asStr(x.p.arxiv_id)} ${asStr(x.p.title)} ${authStr} ${x.topicLabel} ${x.tags.join(" ")} ${asStr(x.p.accepted_venue)} ${asStr(x.p.journal_ref)} ${x.fetchedBy} ${x.venue} ${x.year} ${asArr(x.p.extracted_metrics).join(" ")} ${asStr(x.p.abstract_excerpt)}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+
+      const statusRank = { ACCEPTED: 0, UNDER_REVIEW: 1, PREPRINT_UNREVIEWED: 2, STATUS_UNVERIFIED: 3, REJECTED: 4 };
+      filtered.sort((a, b) => {
+        if (ui.paperSort === "accepted_first") {
+          const d = (statusRank[a.effStatus] ?? 9) - (statusRank[b.effStatus] ?? 9);
+          if (d !== 0) return d;
+        }
+        if (ui.paperSort === "id") {
+          return asStr(a.p.arxiv_id || a.p.paper_id).localeCompare(asStr(b.p.arxiv_id || b.p.paper_id));
+        }
+        return asStr(b.p.arxiv_id || b.p.paper_id).localeCompare(asStr(a.p.arxiv_id || a.p.paper_id));
+      });
+
+      const groupBy = ui.paperGroupBy || "topic";
+      const groupsMap = new Map();
+      const groupOrderKey = (x) => {
+        if (groupBy === "flat") return ["__ALL__", "全部论文", "", false];
+        if (groupBy === "role") return [`role:${x.roleKey}`, PAPER_ROLE_META[x.roleKey].label, "", false];
+        if (groupBy === "status") {
+          const smap = { ACCEPTED: "✓ 已接收（同行评审）", UNDER_REVIEW: "⏳ 投稿在审", PREPRINT_UNREVIEWED: "⚠️ 仅预印本（未接收）", STATUS_UNVERIFIED: "❓ 接收状态未核实", REJECTED: "⛔ 已拒稿 / 排除" };
+          return [`st:${x.effStatus}`, smap[x.effStatus] || x.effStatus, "", false];
+        }
+        if (groupBy === "venue_year") return [`vy:${x.year}·${x.venue}`, `${x.year} · ${x.venue}`, "", false];
+        if (groupBy === "source") return [`src:${x.sourceKey}`, x.sourceKey, "", false];
+        return [`topic:${x.topicId}`, x.topicLabel, x.topicDesc, x.topicAuto];
+      };
+      filtered.forEach(x => {
+        const [gk, glbl, gdesc, gauto] = groupOrderKey(x);
+        if (!groupsMap.has(gk)) groupsMap.set(gk, { key: gk, label: glbl, desc: gdesc, auto: gauto, items: [] });
+        groupsMap.get(gk).items.push(x);
+      });
+      const groups = [...groupsMap.values()].sort((a, b) => {
+        if (groupBy === "topic") {
+          const aid = a.key.slice(6), bid = b.key.slice(6);
+          const oa = hasOwn(taxOrder, aid) ? taxOrder[aid] : (aid === "__UNCLASSIFIED__" ? 99999 : 1000);
+          const ob = hasOwn(taxOrder, bid) ? taxOrder[bid] : (bid === "__UNCLASSIFIED__" ? 99999 : 1000);
+          if (oa !== ob) return oa - ob;
+          if (a.auto !== b.auto) return a.auto ? 1 : -1;
+          return b.items.length - a.items.length || a.label.localeCompare(b.label);
+        }
+        if (groupBy === "role") return PAPER_ROLE_META[a.key.slice(5)].order - PAPER_ROLE_META[b.key.slice(5)].order;
+        if (groupBy === "status") return (statusRank[a.key.slice(3)] ?? 9) - (statusRank[b.key.slice(3)] ?? 9);
+        if (groupBy === "venue_year") return b.label.localeCompare(a.label);
+        return b.items.length - a.items.length || a.label.localeCompare(b.label);
+      });
+
+      const allGroupsCollapsed = groups.length > 0 && groups.every(g => Boolean(ui.collapsedPaperGroups[g.key]));
+      const allCardsExpanded = filtered.length > 0 && filtered.every(x => Boolean(ui.expandedPaperIds[x.paperKey]));
+      const hasActiveFilters = Boolean(q || safeStatusFilter !== "ALL" || safeRoleFilter !== "ALL" || safeYearFilter !== "ALL");
+
+      const renderCompactPaper = (x) => {
+        const { p, paperKey, topicLabel, topicAuto, roleKey, roleAuto, venue, year, fetchedBy, tags } = x;
+        const isOpen = Boolean(ui.expandedPaperIds[paperKey]);
+        const authStr = Array.isArray(p.authors) ? p.authors.slice(0, 6).map(v => asStr(v)).join(", ") : asStr(p.authors);
+        const metrics = asArr(p.extracted_metrics);
+        const hparams = asArr(p.key_hyperparams);
+        const rm = PAPER_ROLE_META[roleKey];
+        const showRolePill = roleKey !== "UNASSIGNED" && !(roleKey === "EXCLUDED_REJECTED" && x.effStatus === "REJECTED");
+        return `
+          <div class="border-t border-teal-500/12 first:border-t-0">
+            <div class="px-3 py-2 flex flex-wrap items-center justify-between gap-2 hover:bg-[#0c1b27] cursor-pointer" data-toggle-paper="${esc(paperKey)}">
+              <div class="flex flex-wrap items-center gap-1.5 min-w-0 flex-1">
+                <span class="xq-teal mono w-3">${isOpen ? "▾" : "▸"}</span>
+                ${renderAcceptanceBadge(p)}
+                ${showRolePill ? `<span class="pill ${rm.cls}">${esc(rm.label)}${roleAuto ? "·自动" : ""}</span>` : ""}
+                <span class="pill pill-teal mono">arXiv:${esc(p.arxiv_id)}</span>
+                <span class="font-semibold text-[#e8f6f8] break-words">${esc(p.title)}</span>
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                <span class="pill pill-slate mono">${esc(year)} · ${esc(venue)}</span>
+                ${groupBy !== "topic" ? `<span class="pill pill-slate">${esc(topicLabel)}${topicAuto ? "·源" : ""}</span>` : ""}
+                ${/^https?:\/\//i.test(asStr(p.pdf_url)) ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener noreferrer" class="btn py-0 px-1.5" onclick="event.stopPropagation()">PDF ↗</a>` : ""}
               </div>
             </div>
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="pill pill-emerald font-semibold">✓ 已接收 ${accCnt} 篇</span>
-              ${revCnt ? `<span class="pill pill-amber font-semibold">⏳ 在审 ${revCnt} 篇</span>` : ""}
-              <span class="pill pill-rose font-semibold">⚠️ 仅预印本/未接收 ${preCnt} 篇</span>
-            </div>
-          </div>
-          ${papers.length ? papers.map(p => {
-            const authStr = Array.isArray(p.authors) ? p.authors.slice(0, 6).map(x => asStr(x)).join(", ") : asStr(p.authors);
-            const metrics = asArr(p.extracted_metrics);
-            const hparams = asArr(p.key_hyperparams);
-            return `
-            <div class="xq-panel p-3.5 space-y-2">
-              <div class="flex flex-wrap items-start justify-between gap-2 border-b border-teal-500/15 pb-2">
-                <div class="space-y-1 min-w-0 flex-1">
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    ${renderAcceptanceBadge(p)}
-                    <span class="pill pill-emerald">✓ 原文已落盘</span>
-                    <span class="mono font-semibold xq-cyan">${esc(p.paper_id)}</span>
-                    <span class="pill pill-teal mono">arXiv:${esc(p.arxiv_id)}</span>
-                    ${p.submitted_date ? `<span class="pill pill-slate mono">提交 ${esc(p.submitted_date)}</span>` : ""}
-                  </div>
-                  <div class="text-sm font-semibold">${esc(p.title)}</div>
-                  <div class="xq-muted">${esc(authStr)} · 拉取会话：<span class="xq-teal">${esc(p.fetched_by)}</span> · ${esc(p.fetched_at || "")}</div>
+            ${isOpen ? `
+            <div class="px-3.5 pb-3 pt-1 space-y-2 bg-[#061018]">
+              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div class="xq-muted">
+                  <span class="mono font-semibold xq-cyan">${esc(p.paper_id)}</span> · ${esc(authStr)} · 拉取：<span class="xq-teal">${esc(fetchedBy || "未知")}</span>${p.origin_stage ? ` · 阶段：${esc(p.origin_stage)}` : ""} · ${esc(p.fetched_at || "")}
                 </div>
                 <div class="flex gap-1.5">
                   ${/^https?:\/\//i.test(asStr(p.source_url)) ? `<a href="${esc(p.source_url)}" target="_blank" rel="noopener noreferrer" class="btn py-0.5 px-2">arXiv 摘要 ↗</a>` : ""}
                   ${/^https?:\/\//i.test(asStr(p.pdf_url)) ? `<a href="${esc(p.pdf_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-teal py-0.5 px-2">PDF 原文 ↗</a>` : ""}
                 </div>
               </div>
+              ${tags.length || p.classification_note ? `<div class="flex flex-wrap items-center gap-1.5">${tags.map(t => `<span class="pill pill-cyan">#${esc(t)}</span>`).join("")}${p.classification_note ? `<span class="xq-muted">分类说明：${esc(p.classification_note)}</span>` : ""}</div>` : ""}
               <div class="xq-sub px-2.5 py-1.5 flex flex-wrap justify-between gap-2">
                 <span><strong class="${p.acceptance_status === "ACCEPTED" ? "xq-emerald" : "xq-amber"}">接收状态核验依据：</strong>${esc(p.acceptance_evidence || "未核实，请基线纠察员补查 arXiv comment / journal_ref")}</span>
-                ${p.journal_ref ? `<span class="mono xq-emerald">journal_ref: ${esc(p.journal_ref)}</span>` : (p.arxiv_comment ? `<span class="mono xq-muted">comment: ${esc(asStr(p.arxiv_comment).slice(0, 80))}</span>` : "")}
+                ${p.journal_ref ? `<span class="mono xq-emerald">journal_ref: ${esc(p.journal_ref)}</span>` : (p.arxiv_comment ? `<span class="mono xq-muted">comment: ${esc(asStr(p.arxiv_comment).slice(0, 120))}</span>` : "")}
               </div>
               <div class="xq-sub p-2 mono flex flex-wrap justify-between gap-2">
                 <span>磁盘路径：<strong class="xq-teal">${esc(p.local_path)}</strong> (${(safeNum(p.size_bytes, 0) / 1024).toFixed(1)} KB)</span>
@@ -182,11 +354,85 @@
               </div>
               ${p.abstract_excerpt ? `<div class="xq-sub p-2.5"><span class="xq-teal font-semibold">原文摘要：</span>${esc(p.abstract_excerpt)}</div>` : ""}
               <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
-                <div class="xq-sub p-2.5"><div class="font-semibold xq-emerald mb-1">核验核心指标与实测效果</div><ul class="list-disc pl-4 space-y-0.5">${metrics.map(x => `<li>${esc(x)}</li>`).join("") || "<li>详见落盘原文</li>"}</ul></div>
-                <div class="xq-sub p-2.5"><div class="font-semibold xq-cyan mb-1">关键方法与超参口径</div><ul class="list-disc pl-4 space-y-0.5">${hparams.map(x => `<li>${esc(x)}</li>`).join("") || "<li>详见落盘原文</li>"}</ul></div>
+                <div class="xq-sub p-2.5"><div class="font-semibold xq-emerald mb-1">核验核心指标与实测效果</div><ul class="list-disc pl-4 space-y-0.5">${metrics.map(v => `<li>${esc(v)}</li>`).join("") || "<li>详见落盘原文</li>"}</ul></div>
+                <div class="xq-sub p-2.5"><div class="font-semibold xq-cyan mb-1">关键方法与超参口径</div><ul class="list-disc pl-4 space-y-0.5">${hparams.map(v => `<li>${esc(v)}</li>`).join("") || "<li>详见落盘原文</li>"}</ul></div>
               </div>
-            </div>`;
-          }).join("") : `<div class="xq-panel p-6 text-center xq-muted">暂无落盘论文。请在左侧主聊天框命令主管启动阶段 1 调研。</div>`}
+            </div>` : ""}
+          </div>`;
+      };
+
+      const bodyMarkup = groups.length ? groups.map(g => {
+        const gAcc = g.items.filter(x => x.effStatus === "ACCEPTED").length;
+        const gRev = g.items.filter(x => x.effStatus === "UNDER_REVIEW").length;
+        const gRej = g.items.filter(x => x.effStatus === "REJECTED").length;
+        const gPre = g.items.length - gAcc - gRev - gRej;
+        const isFolded = Boolean(ui.collapsedPaperGroups[g.key]);
+        return `
+          <div class="xq-panel overflow-hidden">
+            <button type="button" class="w-full px-3.5 py-2.5 bg-[#060f17] flex flex-wrap items-center justify-between gap-2 text-left hover:bg-[#0a1824]" data-toggle-paper-group="${esc(g.key)}">
+              <div class="flex flex-wrap items-center gap-2 min-w-0">
+                <span class="xq-teal mono">${isFolded ? "▸" : "▾"}</span>
+                <span class="text-sm font-semibold xq-teal">${esc(g.label)}</span>
+                <span class="pill pill-slate mono">${g.items.length} 篇</span>
+                ${g.auto ? `<span class="pill pill-cyan">来源自动分组</span>` : ""}
+                ${g.desc ? `<span class="xq-muted truncate max-w-[320px]">${esc(g.desc)}</span>` : ""}
+              </div>
+              <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                ${gAcc ? `<span class="pill pill-emerald">✓ ${gAcc}</span>` : ""}
+                ${gRev ? `<span class="pill pill-amber">⏳ ${gRev}</span>` : ""}
+                ${gPre ? `<span class="pill pill-amber">⚠️ ${gPre}</span>` : ""}
+                ${gRej ? `<span class="pill pill-rose">⛔ ${gRej}</span>` : ""}
+              </div>
+            </button>
+            ${isFolded ? "" : `<div>${g.items.map(renderCompactPaper).join("")}</div>`}
+          </div>`;
+      }).join("") : `<div class="xq-panel p-6 text-center xq-muted">${papers.length ? "没有符合当前筛选条件的论文，点击「重置筛选」查看全部。" : "暂无落盘论文。请在左侧主聊天框命令主管启动阶段 1 调研。"}</div>`;
+
+      return `
+        <div class="space-y-3 text-xs">
+          <div class="xq-panel p-3.5 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-3">
+              ${renderRoleSVG("paper_vault", 42, "teal")}
+              <div>
+                <div class="text-sm font-semibold xq-teal">真实磁盘论文实证库（已实盘拉取校验 ${papers.length} 篇${filtered.length !== papers.length ? ` · 当前显示 ${filtered.length} 篇` : ""}）</div>
+                <div class="xq-muted">分组头 100% 由当前项目动态生成（优先读 <code class="mono">paper_taxonomy / topic</code>，老数据自动按 <code class="mono">fetched_by</code> 来源归组，零写死领域）；点击单篇展开完整摘要、指标与 SHA-256。</div>
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="pill pill-emerald font-semibold">✓ 已接收 ${accCnt}</span>
+              ${revCnt ? `<span class="pill pill-amber font-semibold">⏳ 在审 ${revCnt}</span>` : ""}
+              ${preCnt ? `<span class="pill pill-amber font-semibold">⚠️ 仅预印本 ${preCnt}</span>` : ""}
+              ${rejCnt ? `<span class="pill pill-rose font-semibold">⛔ 已拒稿 ${rejCnt}</span>` : ""}
+            </div>
+          </div>
+          ${papers.length ? `
+          <div class="xq-panel p-2.5 flex flex-wrap items-center gap-2">
+            <input id="paper-q-in" class="xq-input flex-1 min-w-[180px]" value="${esc(ui.paperSearch)}" placeholder="检索标题 / arXiv ID / 作者 / 标签 / 会议 / 指标..." />
+            <select id="paper-group-sel" class="xq-input w-40">
+              ${[
+                ["topic", "分组：课题赛道"],
+                ["role", "分组：用途分层"],
+                ["status", "分组：接收状态"],
+                ["venue_year", "分组：会议与年份"],
+                ["source", "分组：来源批次"],
+                ["flat", "分组：平铺全部"]
+              ].map(([v, l]) => `<option value="${v}" ${groupBy === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+            <select id="paper-status-sel" class="xq-input w-36">${statusOptions.map(([v, l]) => `<option value="${esc(v)}" ${safeStatusFilter === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+            <select id="paper-role-sel" class="xq-input w-36">${roleOptions.map(([v, l]) => `<option value="${esc(v)}" ${safeRoleFilter === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+            <select id="paper-year-sel" class="xq-input w-28">${yearOptions.map(([v, l]) => `<option value="${esc(v)}" ${safeYearFilter === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+            <select id="paper-sort-sel" class="xq-input w-32">
+              ${[
+                ["newest", "排序：最新 arXiv"],
+                ["accepted_first", "排序：已接收优先"],
+                ["id", "排序：编号升序"]
+              ].map(([v, l]) => `<option value="${v}" ${ui.paperSort === v ? "selected" : ""}>${l}</option>`).join("")}
+            </select>
+            <button class="btn py-1 px-2" data-act="paper-toggle-all-groups">${allGroupsCollapsed ? "展开分组" : "收起分组"}</button>
+            <button class="btn py-1 px-2" data-act="paper-toggle-all-cards">${allCardsExpanded ? "收起卡片" : "展开卡片"}</button>
+            ${hasActiveFilters ? `<button class="btn btn-amber-soft py-1 px-2" data-act="paper-reset-filters">重置筛选</button>` : ""}
+          </div>` : ""}
+          ${bodyMarkup}
         </div>`;
     }
 

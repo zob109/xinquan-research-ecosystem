@@ -3610,6 +3610,34 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             unres = lr.get_unresolved_stage_vetoes(st_ov, "CODE_IMPL", iteration=1)
             self.assertEqual([a["audit_id"] for a in unres], ["AUD-VT"])
 
+            # Dynamic domain-agnostic paper taxonomy & optional classification fields
+            st_tax = lr.create_empty_state(router_conversation_id="router-tax", artifact_dir=str(base))
+            tax = lr.set_paper_taxonomy(st_tax, [
+                {"id": "reward_model", "label": "Reward Modeling", "desc": "RM papers"},
+                {"id": "policy_opt", "label": "Policy Optimization", "desc": "PPO/GRPO"},
+            ])
+            self.assertEqual([t["id"] for t in tax], ["reward_model", "policy_opt"])
+            with self.assertRaises(ValueError):
+                lr.set_paper_taxonomy(st_tax, [{"id": "dup", "label": "A"}, {"id": "dup", "label": "B"}])
+            p_cls = pf.archive_verified_paper_local(
+                vault_dir=str(base / "pv_cls"), arxiv_id="2601.12345", title="Domain Agnostic Paper",
+                authors=["Alice"], venue_year="ICLR 2026", abstract_excerpt="abs",
+                extracted_metrics=["m1"], key_hyperparams=["h1"], fetched_by="scout_rm",
+                raw_content=b"%PDF-1.4\n" + b"0" * 1200, acceptance_status="ACCEPTED",
+                accepted_venue="ICLR 2026", acceptance_evidence="test",
+            )
+            p_dict = {**p_cls.__dict__, "topic": "reward_model", "tags": ["rl", " alignment "], "paper_role": "core_baseline", "origin_stage": "SURVEY", "classification_note": "main baseline"}
+            saved_p = lr.register_paper(st_tax, p_dict)
+            self.assertEqual(saved_p["topic"], "reward_model")
+            self.assertEqual(saved_p["tags"], ["rl", "alignment"])
+            self.assertEqual(saved_p["paper_role"], "CORE_BASELINE")
+            self.assertEqual(saved_p["origin_stage"], "SURVEY")
+            with self.assertRaises(ValueError):
+                lr.register_paper(st_tax, {**p_cls.__dict__, "paper_role": "BOGUS_ROLE"})
+            tabs_src = (REPO_ROOT / "assets" / "dashboard_tabs.js").read_text(encoding="utf-8")
+            for kw in ("MXFP8", "MXFP4", "FP8", "FP4"):
+                self.assertNotIn(kw, tabs_src, f"hardcoded domain keyword in dashboard_tabs.js: {kw}")
+
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf
             self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/2501.00001v2"), "2501.00001v2")

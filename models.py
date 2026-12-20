@@ -279,6 +279,11 @@ class FetchedPaper:
     arxiv_comment: str = ""
     journal_ref: str = ""
     acceptance_evidence: str = ""
+    topic: str = ""  # 课题动态赛道 ID/名称（随具体研究自定义，零写死领域）
+    tags: list[str] = field(default_factory=list)
+    paper_role: str = ""  # CORE_BASELINE | METHOD_PILLAR | COMPETITOR_COLLISION | REFERENCE_ONLY | EXCLUDED_REJECTED | ""
+    origin_stage: str = ""  # SURVEY | IDEA_DESIGN | EXP_PLAN | ...
+    classification_note: str = ""
 
 
 @dataclass

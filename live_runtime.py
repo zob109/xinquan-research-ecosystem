@@ -104,7 +104,7 @@ def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
         st["research_iteration"] = 1
     else:
         st["research_iteration"] = max(1, _safe_nonneg_int(st.get("research_iteration"), 1) or 1)
-    for list_k in ("agents", "experiments", "papers", "audits", "external_consults", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
+    for list_k in ("agents", "experiments", "papers", "paper_taxonomy", "audits", "external_consults", "handoffs", "archived_agents", "killed_ideas", "stage_rewinds", "chief_chat", "logs", "checkpoints"):
         if not isinstance(st.get(list_k), list):
             st[list_k] = []
     if not isinstance(st.get("external_expert_threads"), dict):
@@ -700,6 +700,7 @@ def create_empty_state(
         "agents": [],
         "experiments": [],
         "papers": [],
+        "paper_taxonomy": [],
         "audits": [],
         "external_consults": [],
         "external_expert_threads": {},
@@ -1508,6 +1509,46 @@ def register_experiment(
     return exp
 
 
+VALID_PAPER_ROLES = frozenset({
+    "CORE_BASELINE",
+    "METHOD_PILLAR",
+    "COMPETITOR_COLLISION",
+    "REFERENCE_ONLY",
+    "EXCLUDED_REJECTED",
+})
+
+
+def set_paper_taxonomy(
+    state: dict[str, Any],
+    taxonomy: list[dict[str, Any]],
+) -> list[dict[str, str]]:
+    """
+    为当前具体研究项目动态定义论文主题赛道表（完全领域无关，随课题自定义，零硬编码）：
+    每项形如 `{"id": "track_1", "label": "赛道中文/英文名", "desc": "可选说明"}`。
+    大屏「📚 论文实证库」的默认分组头直接从本表及各论文 `topic` 动态生成。
+    """
+    if state.get("global_frozen"):
+        raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁修改论文赛道分类表！")
+    if not isinstance(taxonomy, list):
+        raise ValueError("INVALID_PAPER_TAXONOMY: taxonomy 必须为字典列表！")
+    cleaned: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for idx, item in enumerate(taxonomy, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"INVALID_PAPER_TAXONOMY: 第 {idx} 项不是字典！")
+        tid = str(item.get("id") or "").strip()
+        label = str(item.get("label") or tid).strip()
+        desc = str(item.get("desc") or "").strip()
+        if not tid or not label:
+            raise ValueError(f"INVALID_PAPER_TAXONOMY: 第 {idx} 项缺少非空 id 或 label！")
+        if tid in seen_ids:
+            raise ValueError(f"DUPLICATE_TAXONOMY_ID: 赛道 id {tid!r} 重复！")
+        seen_ids.add(tid)
+        cleaned.append({"id": tid, "label": label, "desc": desc})
+    state["paper_taxonomy"] = cleaned
+    return cleaned
+
+
 def register_paper(
     state: dict[str, Any],
     paper: Any,
@@ -1543,6 +1584,11 @@ def register_paper(
             raw_sz = int(raw_sz_val or 0)
         except (TypeError, ValueError):
             raw_sz = 0
+    raw_role = str(p_dict.get("paper_role") or "").strip().upper()
+    if raw_role and raw_role not in VALID_PAPER_ROLES:
+        raise ValueError(
+            f"INVALID_PAPER_ROLE: 非法论文用途分类 {raw_role!r}，允许 {sorted(VALID_PAPER_ROLES)} 或留空！"
+        )
     fp = FetchedPaper(
         paper_id=str(p_dict.get("paper_id") or "").strip() or mk_id("PAPER"),
         arxiv_id=re.sub(r"v\d+$", "", normalize_arxiv_id(str(p_dict.get("arxiv_id") or "")), flags=re.IGNORECASE),
@@ -1566,6 +1612,11 @@ def register_paper(
         arxiv_comment=str(p_dict.get("arxiv_comment") or ""),
         journal_ref=str(p_dict.get("journal_ref") or ""),
         acceptance_evidence=str(p_dict.get("acceptance_evidence") or ""),
+        topic=str(p_dict.get("topic") or "").strip(),
+        tags=[t.strip() for t in _as_str_list(p_dict.get("tags")) if t.strip()],
+        paper_role=raw_role,
+        origin_stage=str(p_dict.get("origin_stage") or "").strip(),
+        classification_note=str(p_dict.get("classification_note") or "").strip(),
     )
     ok, msg = verify_paper_grounding(fp, require_acceptance_verified=require_acceptance_verified)
     if not ok:
