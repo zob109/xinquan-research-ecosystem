@@ -171,16 +171,43 @@
       return hasOwn(map, roleId) ? map[roleId] : map.literature_scout;
     }
 
+    function mapExtSlotVisual(sObj, slot) {
+      const st = asStr(sObj?.status || "PENDING").toUpperCase();
+      const obCnt = safeNum(sObj?.open_blocker_count ?? asArr(sObj?.open_blockers).length, 0);
+      const scope = asStr(sObj?.shard_scope || "").trim();
+      const shortScope = scope ? clipVisual(scope, 16) : "";
+      const running = Boolean(sObj?.running || st === "RUNNING");
+      const subBase = scope ? shortScope : `分片槽#${slot}`;
+      if (st === "RUNNING") return { badgeText: "⏳审稿中", compactMark: "⏳审中", badgeStroke: "#22d3ee", badgeColor: "#67e8f9", pillCls: "pill-cyan", subLine: `${subBase} · 审稿中`, edgeLabel: `槽#${slot}审稿中`, edgeKind: "external", running: true };
+      if (st === "APPROVED") return { badgeText: "✓认可", compactMark: "✓", badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: scope ? shortScope : `分片槽#${slot} · 已认可`, edgeLabel: "已认可放行", edgeKind: "external", running };
+      if (st === "STALE") return { badgeText: "↻过期", compactMark: "↻过期", badgeStroke: "#fbbf24", badgeColor: "#fde68a", pillCls: "pill-amber", subLine: scope ? `${shortScope}·过期` : `分片槽#${slot} · 已过期`, edgeLabel: "已改须重审", edgeKind: "external_pending", running };
+      if (st === "CONFLICT") return { badgeText: "⚠冲突", compactMark: "⚠冲突", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: scope ? `${shortScope}·冲突` : `分片槽#${slot} · 双审冲突`, edgeLabel: "双审分歧", edgeKind: "external_blocked", running };
+      if (st === "ARBITRATION") return { badgeText: "⚖仲裁", compactMark: "⚖仲裁", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: scope ? `${shortScope}·仲裁` : `分片槽#${slot} · 待仲裁`, edgeLabel: "待用户仲裁", edgeKind: "external_blocked", running };
+      if (st === "BLOCKED") return { badgeText: "✗打回", compactMark: "✗打回", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: scope ? `${shortScope}·打回` : `分片槽#${slot} · 打回改`, edgeLabel: "打回整改", edgeKind: "external_blocked", running };
+      if (st === "NEEDS_REVISION") {
+        const bTxt = obCnt ? `⚠整改(${obCnt}项)` : "⚠整改";
+        return { badgeText: bTxt, compactMark: obCnt ? `⚠改${obCnt}` : "⚠整改", badgeStroke: "#fbbf24", badgeColor: "#fde68a", pillCls: "pill-amber", subLine: scope ? shortScope : `分片槽#${slot} · 须整改`, edgeLabel: "须修改重审", edgeKind: "external_pending", running };
+      }
+      if (st === "ERROR") return { badgeText: "✗异常", compactMark: "✗异常", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: scope ? `${shortScope}·异常` : `分片槽#${slot} · 审异常`, edgeLabel: "重审异常", edgeKind: "external_blocked", running };
+      if (st === "OPTIONAL") return { badgeText: "按需", compactMark: "按需", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", pillCls: "pill-blue", subLine: scope ? shortScope : `分片槽#${slot} · 按需审`, edgeLabel: "按需呼请", edgeKind: "external_pending", running };
+      return { badgeText: "待审", compactMark: "待审", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", pillCls: "pill-blue", subLine: scope ? shortScope : `分片槽#${slot} · 待审`, edgeLabel: "必过分片关", edgeKind: "external_pending", running };
+    }
+
     function getExternalGateMeta() {
       const currStage = asStr(STATE.research_stage || "IDLE").trim();
       const currIter = safeNum(STATE.research_iteration, 1);
       const all = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const runningMap = (STATE.external_expert_running && typeof STATE.external_expert_running === "object") ? STATE.external_expert_running : {};
       const snap = (STATE.external_gate_snapshot && typeof STATE.external_gate_snapshot === "object"
         && asStr(STATE.external_gate_snapshot.stage).trim() === currStage
         && safeNum(STATE.external_gate_snapshot.iteration, 1) === currIter)
         ? STATE.external_gate_snapshot
         : null;
       const optionalStages = new Set(["IDLE"]);
+      const getExtSlot = (c) => {
+        const s = Number(c && c.expert_slot);
+        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : 1;
+      };
       const mapCanonical = (v) => {
         const up = asStr(v).trim().toUpperCase();
         if (up === "ADVISORY_PASS" || up === "APPROVE" || up === "PASS") return "APPROVE";
@@ -198,6 +225,53 @@
           || ["APPROVE", "REVISE", "REJECT_FATAL", "ARBITRATION_APPROVED"].includes(cv);
       };
 
+      const evalSlotFallback = (eid, slot) => {
+        const rawRun = runningMap[String(slot)];
+        const runInfo = (rawRun && typeof rawRun === "object"
+          && asStr(rawRun.stage).trim() === currStage
+          && safeNum(rawRun.iteration, 1) === currIter
+          && asStr(rawRun.experiment_id).trim() === eid) ? rawRun : null;
+        const isRunAny = Boolean(runInfo);
+        const runMode = runInfo ? asStr(runInfo.mode || "GATE_REVIEW").toUpperCase() : "";
+        const isRunGate = isRunAny && runMode === "GATE_REVIEW";
+        const sRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter && asStr(c.experiment_id).trim() === eid && getExtSlot(c) === slot);
+        const gRecs = sRecs.filter(isGateRec);
+        const lt = gRecs.length ? gRecs[0] : null;
+        if (!lt) {
+          return {
+            slot, node_id: `NODE_EXTERNAL_CODEX_${slot}`, shard_scope: asStr(runInfo?.shard_scope || ""),
+            status: isRunGate ? "RUNNING" : (optionalStages.has(currStage) ? "OPTIONAL" : "PENDING"),
+            approved: isRunGate ? false : optionalStages.has(currStage),
+            running: isRunAny, running_mode: runMode, latest_consult_id: "", latest_verdict: "", latest_kind: "",
+            open_blockers: [], open_blocker_count: 0, stale_files: [], bound_files: [], bound_file_count: 0,
+            review_round: 0, arbitration_needed: false, conflict_detected: false, live_log_path: "", report_md_path: "",
+          };
+        }
+        const cv = mapCanonical(lt.verdict);
+        const lst = asStr(lt.status).trim().toUpperCase();
+        const obs = asArr(lt.blocking_issues).filter(b => b && typeof b === "object" && asStr(b.status || "OPEN").toUpperCase() !== "FIXED");
+        const rr = safeNum(lt.review_round, gRecs.length);
+        const arb = Boolean(lt.arbitration_needed);
+        const conf = Boolean(lt.conflict_detected);
+        const bFiles = (lt.file_hashes && typeof lt.file_hashes === "object") ? Object.keys(lt.file_hashes) : [];
+        let st = "ERROR", ok = false;
+        if (isRunGate) { st = "RUNNING"; ok = false; }
+        else if (["APPROVE", "ARBITRATION_APPROVED"].includes(cv) && lst === "COMPLETED") {
+          if (conf) { st = "CONFLICT"; ok = false; } else { st = "APPROVED"; ok = true; }
+        } else if (arb) { st = "ARBITRATION"; ok = false; }
+        else if (cv === "REJECT_FATAL") { st = "BLOCKED"; ok = false; }
+        else if (cv === "REVISE") { st = "NEEDS_REVISION"; ok = false; }
+        return {
+          slot, node_id: `NODE_EXTERNAL_CODEX_${slot}`, shard_scope: asStr(lt.shard_scope || runInfo?.shard_scope || ""),
+          status: st, approved: ok, running: isRunAny, running_mode: runMode,
+          latest_consult_id: asStr(lt.consult_id || ""), latest_verdict: cv, latest_kind: asStr(lt.kind || ""),
+          open_blockers: obs, open_blocker_count: obs.length, stale_files: [],
+          bound_files: bFiles, bound_file_count: bFiles.length, review_round: rr,
+          arbitration_needed: arb, conflict_detected: conf,
+          live_log_path: asStr(lt.live_log_path || ""), report_md_path: asStr(lt.report_md_path || ""),
+        };
+      };
+
       let status = "";
       let approved = false;
       let latest = null;
@@ -207,8 +281,11 @@
       let arbitrationNeeded = false;
       let conflictDetected = false;
       let perExp = {};
+      let perSlot = {};
+      let perSlotStatus = null;
       let reviewRound = 0;
       let arbExpId = "";
+      let worstExpId = "";
 
       if (snap) {
         status = asStr(snap.status || (optionalStages.has(currStage) ? "OPTIONAL" : "PENDING")).toUpperCase();
@@ -219,26 +296,49 @@
         arbitrationNeeded = Boolean(snap.arbitration_needed);
         conflictDetected = Boolean(snap.conflict_detected);
         perExp = (snap.per_experiment && typeof snap.per_experiment === "object") ? snap.per_experiment : {};
+        perSlot = (snap.per_slot && typeof snap.per_slot === "object") ? snap.per_slot : {};
+        perSlotStatus = (snap.per_slot_status && typeof snap.per_slot_status === "object") ? snap.per_slot_status : null;
         reviewRound = safeNum(snap.review_round, 0);
+        worstExpId = asStr(snap.worst_experiment_id || snap.experiment_id || "");
         if (snap.latest_consult_id) latest = all.find(c => c.consult_id === snap.latest_consult_id) || null;
-        arbExpId = Object.keys(perExp).find(k => perExp[k] && typeof perExp[k] === "object" && perExp[k].arbitration_needed) || asStr(snap.experiment_id || "");
+        arbExpId = Object.keys(perExp).find(k => perExp[k] && typeof perExp[k] === "object" && perExp[k].arbitration_needed) || worstExpId;
+        if (!perSlot["1"]) {
+          [1, 2, 3].forEach(s => { perSlot[String(s)] = evalSlotFallback(worstExpId, s); });
+        }
       } else {
         const evalOne = (eid) => {
-          const sRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter && asStr(c.experiment_id).trim() === eid);
-          const gRecs = sRecs.filter(isGateRec);
-          const lt = gRecs.length ? gRecs[0] : null;
-          if (!lt) return { status: optionalStages.has(currStage) ? "OPTIONAL" : "PENDING", approved: optionalStages.has(currStage), latest: null, openBlockers: [], reviewRound: 0, arbitrationNeeded: false, conflictDetected: false };
-          const cv = mapCanonical(lt.verdict);
-          const lst = asStr(lt.status).trim().toUpperCase();
-          const obs = asArr(lt.blocking_issues).filter(b => b && typeof b === "object" && asStr(b.status || "OPEN").toUpperCase() !== "FIXED");
-          const rr = safeNum(lt.review_round, gRecs.length);
-          const arb = Boolean(lt.arbitration_needed);
-          const conf = Boolean(lt.conflict_detected);
-          if (["APPROVE", "ARBITRATION_APPROVED"].includes(cv) && lst === "COMPLETED") return { status: "APPROVED", approved: true, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
-          if (arb) return { status: "ARBITRATION", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: true, conflictDetected: conf };
-          if (cv === "REJECT_FATAL") return { status: "BLOCKED", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
-          if (cv === "REVISE") return { status: "NEEDS_REVISION", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
-          return { status: "ERROR", approved: false, latest: lt, openBlockers: obs, reviewRound: rr, arbitrationNeeded: false, conflictDetected: conf };
+          const ps = {};
+          [1, 2, 3].forEach(s => { ps[String(s)] = evalSlotFallback(eid, s); });
+          const req = [1, 2, 3];
+          const appSlots = req.filter(s => ps[String(s)].approved && !ps[String(s)].conflict_detected);
+          const pss = {
+            required_slots: req,
+            approved_slots: appSlots,
+            pending_slots: req.filter(s => ["PENDING", "OPTIONAL"].includes(ps[String(s)].status)),
+            running_slots: req.filter(s => ps[String(s)].status === "RUNNING"),
+            revise_slots: req.filter(s => ps[String(s)].status === "NEEDS_REVISION"),
+            stale_slots: req.filter(s => ps[String(s)].status === "STALE"),
+            fatal_slots: req.filter(s => ["BLOCKED", "ARBITRATION", "CONFLICT"].includes(ps[String(s)].status)),
+            error_slots: req.filter(s => ps[String(s)].status === "ERROR"),
+            approved_count: appSlots.length,
+            required_count: 3,
+            unanimous: appSlots.length === 3,
+          };
+          const prio = ["ARBITRATION", "BLOCKED", "CONFLICT", "STALE", "RUNNING", "NEEDS_REVISION", "ERROR", "PENDING", "APPROVED"];
+          const st = optionalStages.has(currStage)
+            ? (pss.running_slots.length ? "RUNNING" : "OPTIONAL")
+            : (prio.find(x => req.some(s => ps[String(s)].status === x)) || "APPROVED");
+          const lead = req.map(s => ps[String(s)]).find(o => o.status === st) || ps["1"];
+          const ok = optionalStages.has(currStage) ? pss.running_slots.length === 0 : (appSlots.length === 3 && !req.some(s => ps[String(s)].conflict_detected));
+          const lt = lead.latest_consult_id ? (all.find(c => c.consult_id === lead.latest_consult_id) || null) : null;
+          return {
+            status: st, approved: ok, latest: lt,
+            openBlockers: req.flatMap(s => ps[String(s)].open_blockers.map(b => ({ ...b, expert_slot: s }))),
+            reviewRound: lead.review_round,
+            arbitrationNeeded: req.some(s => ps[String(s)].arbitration_needed),
+            conflictDetected: req.some(s => ps[String(s)].conflict_detected),
+            perSlot: ps, perSlotStatus: pss,
+          };
         };
         const stageRecs = all.filter(c => asStr(c.stage).trim() === currStage && safeNum(c.iteration, 1) === currIter);
         stageCount = stageRecs.length;
@@ -247,11 +347,11 @@
           ? asArr(STATE.experiments).filter(e => e && typeof e === "object" && safeNum(e.iteration, 1) === currIter && !KILLED_SET.has(e.status) && asStr(e.exp_id).trim())
           : [];
         if (activeExps.length) {
-          const prio = ["ARBITRATION", "BLOCKED", "STALE", "NEEDS_REVISION", "ERROR", "PENDING", "APPROVED"];
+          const prio = ["ARBITRATION", "BLOCKED", "CONFLICT", "STALE", "RUNNING", "NEEDS_REVISION", "ERROR", "PENDING", "APPROVED"];
           activeExps.forEach(e => {
             const eid = asStr(e.exp_id).trim();
             const r = evalOne(eid);
-            perExp[eid] = { status: r.status, approved: r.approved, open_blocker_count: r.openBlockers.length, arbitration_needed: r.arbitrationNeeded };
+            perExp[eid] = { status: r.status, approved: r.approved, open_blocker_count: r.openBlockers.length, arbitration_needed: r.arbitrationNeeded, per_slot: r.perSlot, per_slot_status: r.perSlotStatus };
           });
           const worst = prio.find(st => activeExps.some(e => perExp[asStr(e.exp_id).trim()].status === st)) || "APPROVED";
           const wEid = asStr(activeExps.find(e => perExp[asStr(e.exp_id).trim()].status === worst).exp_id).trim();
@@ -259,19 +359,51 @@
           status = worst; approved = activeExps.every(e => perExp[asStr(e.exp_id).trim()].approved);
           latest = wr.latest; openBlockers = wr.openBlockers; reviewRound = wr.reviewRound;
           arbitrationNeeded = activeExps.some(e => perExp[asStr(e.exp_id).trim()].arbitration_needed);
-          conflictDetected = wr.conflictDetected;
+          conflictDetected = activeExps.some(e => perExp[asStr(e.exp_id).trim()].conflict_detected);
+          perSlot = wr.perSlot; perSlotStatus = wr.perSlotStatus; worstExpId = wEid;
           arbExpId = Object.keys(perExp).find(k => perExp[k].arbitration_needed) || wEid;
         } else {
           const r = evalOne("");
           status = r.status; approved = r.approved; latest = r.latest;
           openBlockers = r.openBlockers; reviewRound = r.reviewRound;
           arbitrationNeeded = r.arbitrationNeeded; conflictDetected = r.conflictDetected;
+          perSlot = r.perSlot; perSlotStatus = r.perSlotStatus;
         }
       }
 
-      const common = { status, approved, latest, totalCount: all.length, stageCount, stage: currStage, iteration: currIter, openBlockers, openBlockerCount: openBlockers.length, staleFiles, arbitrationNeeded, arbExpId, conflictDetected, perExperiment: perExp, reviewRound, mandatory: !optionalStages.has(currStage), internalAuditStatus: snap ? asStr(snap.internal_audit_status || "") : "" };
-      if (status === "APPROVED") return { ...common, badgeText: "✓认可", badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: "常驻免换代 · 已认可", edgeLabel: "已认可放行", edgeKind: "external" };
+      if (!perSlotStatus) {
+        const req = [1, 2, 3];
+        const appSlots = req.filter(s => Boolean(perSlot[String(s)]?.approved));
+        perSlotStatus = {
+          required_slots: req, approved_slots: appSlots,
+          pending_slots: req.filter(s => ["PENDING", "OPTIONAL"].includes(asStr(perSlot[String(s)]?.status))),
+          running_slots: req.filter(s => asStr(perSlot[String(s)]?.status) === "RUNNING"),
+          revise_slots: req.filter(s => asStr(perSlot[String(s)]?.status) === "NEEDS_REVISION"),
+          stale_slots: req.filter(s => asStr(perSlot[String(s)]?.status) === "STALE"),
+          fatal_slots: req.filter(s => ["BLOCKED", "ARBITRATION", "CONFLICT"].includes(asStr(perSlot[String(s)]?.status))),
+          error_slots: req.filter(s => asStr(perSlot[String(s)]?.status) === "ERROR"),
+          approved_count: appSlots.length, required_count: 3, unanimous: appSlots.length === 3,
+        };
+      }
+
+      const slotBadges = [1, 2, 3].map(s => {
+        const vis = mapExtSlotVisual(perSlot[String(s)], s);
+        return `#${s}${vis.compactMark}`;
+      }).join(" ");
+      const unanimousText = optionalStages.has(currStage)
+        ? `按需（${slotBadges}）`
+        : `${safeNum(perSlotStatus.approved_count, 0)}/${safeNum(perSlotStatus.required_count, 3)} 认可（${slotBadges}）`;
+
+      const common = {
+        status, approved, latest, totalCount: all.length, stageCount, stage: currStage, iteration: currIter,
+        openBlockers, openBlockerCount: openBlockers.length, staleFiles, arbitrationNeeded, arbExpId, worstExpId,
+        conflictDetected, perExperiment: perExp, perSlot, perSlotStatus, unanimousText, reviewRound,
+        mandatory: !optionalStages.has(currStage), internalAuditStatus: snap ? asStr(snap.internal_audit_status || "") : "",
+      };
+      if (status === "RUNNING") return { ...common, badgeText: "⏳审稿中", badgeStroke: "#22d3ee", badgeColor: "#67e8f9", pillCls: "pill-cyan", subLine: "常驻免换代 · 审稿中", edgeLabel: "审稿中", edgeKind: "external" };
+      if (status === "APPROVED") return { ...common, badgeText: "✓3/3全票", badgeStroke: "#34d399", badgeColor: "#6ee7b7", pillCls: "pill-emerald", subLine: "常驻免换代 · 已认可", edgeLabel: "全票放行", edgeKind: "external" };
       if (status === "STALE") return { ...common, badgeText: "↻过期", badgeStroke: "#fbbf24", badgeColor: "#fde68a", pillCls: "pill-amber", subLine: "常驻免换代 · 已过期", edgeLabel: "已改须重审", edgeKind: "external_pending" };
+      if (status === "CONFLICT") return { ...common, badgeText: "⚠冲突", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 双审冲突", edgeLabel: "双审冲突", edgeKind: "external_blocked" };
       if (status === "ARBITRATION") return { ...common, badgeText: "⚖仲裁", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 待仲裁", edgeLabel: "待用户仲裁", edgeKind: "external_blocked" };
       if (status === "BLOCKED") return { ...common, badgeText: "✗打回", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 打回改", edgeLabel: "打回整改", edgeKind: "external_blocked" };
       if (status === "NEEDS_REVISION") {
@@ -280,7 +412,7 @@
       }
       if (status === "ERROR") return { ...common, badgeText: "✗异常", badgeStroke: "#fb7185", badgeColor: "#fda4af", pillCls: "pill-rose", subLine: "常驻免换代 · 审异常", edgeLabel: "重审异常", edgeKind: "external_blocked" };
       if (status === "OPTIONAL") return { ...common, badgeText: "按需", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", pillCls: "pill-blue", subLine: "常驻免换代 · 按需审", edgeLabel: "按需呼请", edgeKind: "external_pending" };
-      return { ...common, badgeText: "待审", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", pillCls: "pill-blue", subLine: "常驻免换代 · 待认可", edgeLabel: "必过外援关", edgeKind: "external_pending" };
+      return { ...common, badgeText: `${safeNum(perSlotStatus.approved_count, 0)}/${safeNum(perSlotStatus.required_count, 3)}待审`, badgeStroke: "#60a5fa", badgeColor: "#93c5fd", pillCls: "pill-blue", subLine: "常驻免换代 · 待全票", edgeLabel: "必过分片关", edgeKind: "external_pending" };
     }
 
     function renderRoleSVG(roleId, size = 38, tone = "teal") {
@@ -376,18 +508,23 @@
       const extJunctionX = cx + 136;
       [1, 2, 3].forEach((slot) => {
         const slotRecs = allExtConsults.filter((c) => getExtSlot(c) === slot);
-        const sLatest = slotRecs[0] || null;
-        const slotMeta = slot === 1
-          ? extGate
-          : (sLatest
-            ? {
-                ...extGate,
-                badgeText: sLatest.verdict === "APPROVE" || sLatest.verdict === "ADVISORY_PASS" ? "✓认可" : (sLatest.verdict === "DISCUSSION_NOTE" ? "讨论" : (sLatest.verdict === "REVISE" || sLatest.verdict === "ADVISORY_CONCERNS" ? "⚠整改" : (sLatest.verdict === "REJECT_FATAL" || sLatest.verdict === "ADVISORY_BLOCKER" || sLatest.verdict === "ERROR" ? "✗打回" : "待审"))),
-                badgeStroke: ["APPROVE", "ADVISORY_PASS"].includes(sLatest.verdict) ? "#34d399" : (sLatest.verdict === "DISCUSSION_NOTE" ? "#22d3ee" : (["REVISE", "ADVISORY_CONCERNS"].includes(sLatest.verdict) ? "#fbbf24" : "#fb7185")),
-                badgeColor: ["APPROVE", "ADVISORY_PASS"].includes(sLatest.verdict) ? "#6ee7b7" : (sLatest.verdict === "DISCUSSION_NOTE" ? "#67e8f9" : (["REVISE", "ADVISORY_CONCERNS"].includes(sLatest.verdict) ? "#fde68a" : "#fda4af")),
-                subLine: `并发槽#${slot} · ${slotRecs.length}次`,
-              }
-            : { ...extGate, badgeText: "待命", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", subLine: `并发槽#${slot} · 待命` });
+        const slotObj = (extGate.perSlot && typeof extGate.perSlot[String(slot)] === "object") ? extGate.perSlot[String(slot)] : null;
+        const vis = mapExtSlotVisual(slotObj, slot);
+        const isSlotRunning = Boolean(slotObj && slotObj.status === "RUNNING");
+        const slotMeta = {
+          ...extGate,
+          status: asStr(slotObj?.status || "PENDING").toUpperCase(),
+          approved: Boolean(slotObj?.approved),
+          badgeText: vis.badgeText,
+          badgeStroke: vis.badgeStroke,
+          badgeColor: vis.badgeColor,
+          pillCls: vis.pillCls,
+          subLine: vis.subLine,
+          edgeLabel: vis.edgeLabel,
+          edgeKind: vis.edgeKind,
+          running: isSlotRunning,
+          shardScope: asStr(slotObj?.shard_scope || ""),
+        };
         const nid = `NODE_EXTERNAL_CODEX_${slot}`;
         const nx = cx + 252 + (slot - 1) * 192;
         addNode({
@@ -397,7 +534,7 @@
           external_slot: slot,
           title: slotRecs.length ? `外援·Codex #${slot}(${slotRecs.length}次)` : `外援·Codex #${slot}`,
           effort: "max",
-          subtag: "gpt-6.3-astra",
+          subtag: isSlotRunning ? "● 审稿中" : "gpt-6.3-astra",
           extGate: slotMeta,
           r: 25,
           baseX: nx,
@@ -407,14 +544,13 @@
         });
         const chiefNode = byId[chiefNodeId];
         if (slot === 1) {
-          addEdge(chiefNodeId, nid, extGate.edgeKind, extGate.edgeLabel, false, {
+          addEdge(chiefNodeId, nid, vis.edgeKind, vis.edgeLabel, isSlotRunning, {
             customPath: `M ${chiefNode.x + chiefNode.r + 5} ${chiefY} L ${nx - 34} ${chiefY}`,
             labelX: cx + 92,
             labelY: chiefY,
           });
         } else {
-          const isSlotPending = !sLatest || !["APPROVE", "ADVISORY_PASS"].includes(sLatest.verdict);
-          addEdge(chiefNodeId, nid, isSlotPending ? "external_pending" : "external", "", false, {
+          addEdge(chiefNodeId, nid, vis.edgeKind, "", isSlotRunning, {
             customPath: `M ${extJunctionX} ${chiefY} L ${extJunctionX} ${extBusY} L ${nx} ${extBusY} L ${nx} ${chiefY - 36}`,
           });
         }
@@ -742,7 +878,7 @@
             ${isAgentCtx ? `<circle r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
             <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun || isExt ? 2.2 : 1.5}" ${isDimmedKilled ? 'stroke-dasharray="3 3"' : ""}/>
             <g transform="translate(${(-32 * sc).toFixed(1)}, ${(-32 * sc).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(n.role_id, ringCol, subCol)}</g>
-            ${isRun ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
+            ${(isRun || (isExt && extMeta.running)) ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
             ${badgeHtml}
             <rect x="-88" y="${n.r + 9}" width="176" height="${cardH}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${cardStroke}" stroke-width="1"/>
             <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : isExt ? "#dbeafe" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 22))}</text>

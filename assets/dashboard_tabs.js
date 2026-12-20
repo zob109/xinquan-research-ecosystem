@@ -75,7 +75,7 @@
             </div>
             <div class="flex flex-wrap items-center gap-1.5">
               <span class="pill pill-cyan mono">迭代 #${iterNo}</span>
-              <span class="pill ${extGate.pillCls}">外援·Codex：${esc(extGate.badgeText)}</span>
+              <span class="pill ${extGate.pillCls} font-semibold">外援全票门控：${esc(extGate.unanimousText)}</span>
               ${killedCnt ? `<span class="pill pill-rose font-semibold">🪦 已斩杀 Idea ${killedCnt} 项</span>` : ""}
               ${rewindCnt ? `<span class="pill pill-amber mono">↩ 回退 ${rewindCnt} 次</span>` : ""}
               ${STATE.stage_gate?.circuit_breaker_alert ? `<span class="pill pill-rose font-semibold">⚠️ 防死循环熔断预警</span>` : ""}
@@ -448,7 +448,7 @@
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-sm font-semibold xq-blue">🧠 外援专家闸门台账（本地 Codex · gpt-6.3-astra / max）</span>
               <span class="pill pill-blue">蓝色常驻 · 免生命周期换代</span>
-              <span class="pill ${extGate.pillCls} mono">${esc(extGate.stage)}/#${extGate.iteration}：${esc(extGate.status)}${extGate.mandatory ? "（必过）" : "（按需）"}</span>
+              <span class="pill ${extGate.pillCls} mono">${esc(extGate.stage)}/#${extGate.iteration}：${esc(extGate.unanimousText)}${extGate.mandatory ? "（全票必过）" : "（按需）"}</span>
               ${extGate.openBlockerCount ? `<span class="pill pill-rose mono">必改 ${extGate.openBlockerCount} 项</span>` : ""}
               ${extGate.staleFiles.length ? `<span class="pill pill-amber mono">指纹过期 ${extGate.staleFiles.length} 文件</span>` : ""}
               <span class="pill pill-blue mono">${extConsults.length} 次</span>
@@ -466,6 +466,8 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span>
                   <span class="pill ${c.mode === "DISCUSSION" ? "pill-cyan" : "pill-blue"} mono">${esc(c.mode || "GATE_REVIEW")}</span>
+                  <span class="pill pill-slate mono">槽#${(Number.isInteger(Number(c.expert_slot)) && Number(c.expert_slot) >= 1 && Number(c.expert_slot) <= 3) ? Number(c.expert_slot) : 1}</span>
+                  ${c.shard_scope ? `<span class="pill pill-cyan">${esc(clipVisual(c.shard_scope, 20))}</span>` : ""}
                   <span class="mono font-semibold xq-blue">${esc(c.consult_id)}</span>
                   <span class="pill pill-slate mono">${esc(c.kind)}${c.review_round ? `·R${safeNum(c.review_round, 1)}` : ""}</span>
                   ${c.experiment_id ? `<span class="pill pill-teal mono">${esc(c.experiment_id)}</span>` : ""}
@@ -481,6 +483,7 @@
               ${mns.length ? `<div class="xq-muted">建议（不阻断）：${mns.map(m => `[${esc(m.id)}] ${esc(m.note || "")}`).join("；")}</div>` : ""}
               <div class="p-2 rounded bg-[#050b11] border border-blue-500/25 whitespace-pre-wrap">${esc(c.response_body || c.error || c.summary || "")}</div>
               ${c.report_md_path ? `<div class="mono xq-muted">落盘报告：${esc(c.report_md_path)}</div>` : ""}
+              ${c.live_log_path ? `<div class="mono xq-muted">流式日志：${esc(c.live_log_path)}</div>` : ""}
             </div>`;
           }).join("") : `<div class="xq-muted text-center p-2">尚无外援审核记录。阶段 1–7 推进前均须获蓝色联网外援「外援·Codex」APPROVE（阶段 0 按需）；点击主图主管右侧蓝色节点可切换「正式送审」或「协作讨论」。</div>`}
         </div>`;

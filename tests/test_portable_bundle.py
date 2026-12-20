@@ -2655,11 +2655,18 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             # Internal PASS + external REJECT_FATAL triggers immediate conflict arbitration!
             self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[ARBITRATION]", str(ctx_b.exception))
 
-            # APPROVE unlocks -> DISCUSSION never breaks it -> CONCERNS re-locks -> APPROVE re-unlocks
+            # APPROVE on slot 1 alone MUST NOT unlock 3/3 unanimous gate; approving all 3 slots unlocks!
             lr.consult_external_expert(
-                st, kind="PLAN_REVIEW", title="Check S1 R3", question="fixed?",
+                st, kind="PLAN_REVIEW", title="Check S1 R3", question="fixed?", expert_slot=1,
                 codex_bin="codex.exe", runner=_mk_runner("全部已修复\nVERDICT: ADVISORY_PASS"),
             )
+            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
+            self.assertTrue(lr.get_external_expert_gate_status(st, required_slots=(1,))["approved"])
+            for s in (2, 3):
+                lr.consult_external_expert(
+                    st, kind="SURVEY_REVIEW", title=f"Check S1 slot {s}", question="ok?", expert_slot=s,
+                    codex_bin="codex.exe", runner=_mk_runner("分片认可\nVERDICT: ADVISORY_PASS"),
+                )
             self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
             lr.consult_external_expert(
                 st, kind="IDEA_DISCUSSION", title="Follow-up chat", question="any extras?",
@@ -2692,10 +2699,11 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx_s5:
                 lr.conclude_research(st, summary="try conclude without codex")
             self.assertIn("STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[PENDING]", str(ctx_s5.exception))
-            lr.consult_external_expert(
-                st, kind="PLAN_REVIEW", title="Stage 5 final signoff", question="approve conclude?",
-                codex_bin="codex.exe", runner=_mk_runner("终稿与数据一致\nVERDICT: ADVISORY_PASS"),
-            )
+            for s in (1, 2, 3):
+                lr.consult_external_expert(
+                    st, kind="PLAN_REVIEW", title=f"Stage 5 final signoff #{s}", question="approve conclude?", expert_slot=s,
+                    codex_bin="codex.exe", runner=_mk_runner("终稿与数据一致\nVERDICT: ADVISORY_PASS"),
+                )
             lr.conclude_research(st, summary="concluded with internal + external signoff")
             self.assertEqual(st["stage_gate"]["status"], "CONCLUDED")
 
@@ -2774,6 +2782,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("B1", seen_calls[-1]["input"])
             self.assertIn("plan.md (MODIFIED)", seen_calls[-1]["input"])
             self.assertTrue(r2["approved"])
+            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
+            for s in (2, 3):
+                lr.consult_external_expert(
+                    st, kind="IDEA_REVIEW", title=f"Idea gate slot {s}", question="shard ok?", expert_slot=s,
+                    attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                    runner=_mk_json_runner({"verdict": "APPROVE", "summary": f"slot {s} ok"}, sid=f"22222222-3333-4444-5555-66666666660{s}"),
+                )
             self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
 
             # 4. SHA-256 tamper detection: modifying plan.md AFTER approval flips gate to STALE!
@@ -2808,8 +2823,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertEqual(lr.EXTERNAL_MAX_REVISE_ROUNDS, 10)
             self.assertEqual(arb_st["status"], "ARBITRATION")
             self.assertTrue(arb_st["arbitration_needed"])
-            lr.resolve_external_arbitration(st, decision="ACCEPT_APPROVE", reason="用户复核后接受当前版本")
-            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+            lr.resolve_external_arbitration(st, decision="ACCEPT_APPROVE", expert_slot=1, reason="用户复核后接受当前版本")
+            self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
+            self.assertTrue(lr.get_external_expert_gate_status(st, required_slots=(1,))["approved"])
             # Tampering after arbitration STILL invalidates fingerprint to STALE!
             plan_f.write_text("# Plan v4 post-arb tamper\n", encoding="utf-8")
             self.assertEqual(lr.get_external_expert_gate_status(st)["status"], "STALE")
@@ -2824,11 +2840,12 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.upsert_agent(st, agent_id="EA2", role_id="experiment_auditor", experiment_id="EXP-2", conversation_id="cid-ea2")
             lr.register_audit(st, audit_id="A-E1", auditor_agent_id="EA1", target_subject="E1", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
             lr.register_audit(st, audit_id="A-E2", auditor_agent_id="EA2", target_subject="E2", audit_type="EXPERIMENT_AUDIT", verdict="PASS", summary="ok")
-            lr.consult_external_expert(
-                st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", title="E1 run", question="ok?",
-                attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
-                runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E1 good"}),
-            )
+            for s in (1, 2, 3):
+                lr.consult_external_expert(
+                    st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", expert_slot=s, title=f"E1 run #{s}", question="ok?",
+                    attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                    runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E1 good"}, sid=f"22222222-3333-4444-5555-66666666610{s}"),
+                )
             s4_gate = lr.get_external_expert_gate_status(st)
             self.assertFalse(s4_gate["approved"])
             self.assertEqual(s4_gate["per_experiment"]["EXP-1"]["status"], "APPROVED")
@@ -2836,12 +2853,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             with self.assertRaises(RuntimeError) as ctx_s4:
                 lr.advance_stage(st, "VERIFY_CONCLUDE")
             self.assertIn("exp=EXP-2", str(ctx_s4.exception))
-            # Approve EXP-2 -> unlocks Stage 6 -> Stage 7!
-            lr.consult_external_expert(
-                st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-2", title="E2 run", question="ok?",
-                attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
-                runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E2 good"}),
-            )
+            # Approve EXP-2 across all 3 slots -> unlocks Stage 6 -> Stage 7!
+            for s in (1, 2, 3):
+                lr.consult_external_expert(
+                    st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-2", expert_slot=s, title=f"E2 run #{s}", question="ok?",
+                    attached_files=[str(plan_f)], workdir=tmp, codex_bin="codex.exe",
+                    runner=_mk_json_runner({"verdict": "APPROVE", "summary": "E2 good"}, sid=f"22222222-3333-4444-5555-66666666620{s}"),
+                )
             st, _ = lr.advance_stage(st, "VERIFY_CONCLUDE")
             self.assertEqual(st["research_stage"], "VERIFY_CONCLUDE")
 
@@ -3351,12 +3369,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 rs = lr.consult_external_expert(st, kind="PERF_STRATEGY", experiment_id="EXP-1", title="strategy", question="profile", workdir=str(base), codex_bin="c", runner=_mk_runner("Use Triton\nVERDICT: DISCUSSION_NOTE"))
                 self.assertTrue(rs["web_search_enabled"])
                 self.assertFalse(lr.get_external_expert_gate_status(st)["approved"])
-                # PERF_OPT_REVIEW APPROVE unlocks and locks kernel SHA-256 into EXP_EXECUTION
-                lr.consult_external_expert(
-                    st, kind="PERF_OPT_REVIEW", experiment_id="EXP-1", title="perf gate", question="saturated?",
-                    attached_files=[str(kernel_f)], workdir=str(base), codex_bin="c",
-                    runner=_mk_runner('{"verdict":"APPROVE","summary":"Roofline saturated"}'),
-                )
+                # PERF_OPT_REVIEW requires 3/3 unanimous APPROVE and locks union of kernel SHA-256 into EXP_EXECUTION
+                for s in (1, 2, 3):
+                    lr.consult_external_expert(
+                        st, kind="PERF_OPT_REVIEW", experiment_id="EXP-1", expert_slot=s, title=f"perf gate #{s}", question="saturated?",
+                        attached_files=[str(kernel_f)], workdir=str(base), codex_bin="c",
+                        runner=_mk_runner('{"verdict":"APPROVE","summary":"Roofline saturated"}'),
+                    )
                 st, _ = lr.advance_stage(st, "EXP_EXECUTION")
                 self.assertIn("iter1#EXP-1", st["perf_locked_hashes"])
 
@@ -3386,13 +3405,14 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 off_p, _ = ee.build_expert_prompt(kind="SURVEY_REVIEW", title="t", question="q", enable_web_search=False)
                 self.assertIn("--no-web-search", off_p)
 
-                # Approve Stage 6 run config -> tampering with PERF_OPT kernel file STILL flips gate to STALE!
+                # Approve Stage 6 run config across all 3 slots -> tampering with PERF_OPT kernel file STILL flips gate to STALE!
                 kernel_f.write_text("def fused_op(x):\n    return x * 2\n", encoding="utf-8")
-                lr.consult_external_expert(
-                    st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", title="run gate", question="ok?",
-                    attached_files=[str(run_cfg)], workdir=str(base), codex_bin="c",
-                    runner=_mk_runner('{"verdict":"APPROVE","summary":"ok"}'),
-                )
+                for s in (1, 2, 3):
+                    lr.consult_external_expert(
+                        st, kind="RUN_AUDIT_REVIEW", experiment_id="EXP-1", expert_slot=s, title=f"run gate #{s}", question="ok?",
+                        attached_files=[str(run_cfg)], workdir=str(base), codex_bin="c",
+                        runner=_mk_runner('{"verdict":"APPROVE","summary":"ok"}'),
+                    )
                 self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
                 kernel_f.write_text("def fused_op(x):\n    return x * 999  # TAMPERED\n", encoding="utf-8")
                 tampered_gate = lr.get_external_expert_gate_status(st)
@@ -3565,12 +3585,26 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             kern = base / "fb_kernel.py"
             kern.write_text("x=1\n", encoding="utf-8")
             k_sha = hashlib.sha256(kern.read_bytes()).hexdigest()
-            st_fb["external_consults"] = [{
-                "consult_id": "CODEX-FB1", "provider": "codex_cli", "mode": "GATE_REVIEW", "kind": "PERF_OPT_REVIEW",
-                "stage": "PERF_OPT", "iteration": 1, "experiment_id": "EXP-FB", "status": "COMPLETED",
-                "verdict": "APPROVE", "approved": True, "workdir": str(base),
-                "file_hashes": {"fb_kernel.py": k_sha}, "blocking_issues": [], "minor_notes": [],
-            }]
+            st_fb["external_consults"] = [
+                {
+                    "consult_id": "CODEX-FB1", "provider": "codex_cli", "mode": "GATE_REVIEW", "kind": "PERF_OPT_REVIEW",
+                    "stage": "PERF_OPT", "iteration": 1, "experiment_id": "EXP-FB", "status": "COMPLETED",
+                    "verdict": "APPROVE", "approved": True, "workdir": str(base),
+                    "file_hashes": {"fb_kernel.py": k_sha}, "blocking_issues": [], "minor_notes": [],
+                },
+                {
+                    "consult_id": "CODEX-FB2", "provider": "codex_cli", "mode": "GATE_REVIEW", "kind": "PERF_OPT_REVIEW",
+                    "stage": "PERF_OPT", "iteration": 1, "experiment_id": "EXP-FB", "expert_slot": 2, "status": "COMPLETED",
+                    "verdict": "APPROVE", "approved": True, "workdir": str(base),
+                    "file_hashes": {"fb_kernel.py": k_sha}, "blocking_issues": [], "minor_notes": [],
+                },
+                {
+                    "consult_id": "CODEX-FB3", "provider": "codex_cli", "mode": "GATE_REVIEW", "kind": "PERF_OPT_REVIEW",
+                    "stage": "PERF_OPT", "iteration": 1, "experiment_id": "EXP-FB", "expert_slot": 3, "status": "COMPLETED",
+                    "verdict": "APPROVE", "approved": True, "workdir": str(base),
+                    "file_hashes": {"fb_kernel.py": k_sha}, "blocking_issues": [], "minor_notes": [],
+                },
+            ]
             st_fb["external_expert_threads"] = {}
             lr.advance_stage(st_fb, "EXP_EXECUTION", archive_previous_stage_agents=False)
             self.assertEqual(st_fb["perf_locked_hashes"]["iter1#EXP-FB"]["file_hashes"]["fb_kernel.py"], k_sha)
@@ -3712,6 +3746,225 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 for st_name, roles_raw in re.findall(r"(\w+):\s*new Set\(\[(.*?)\]\)", m_ui.group(1)):
                     ui_map[st_name] = set(re.findall(r'"([^"]+)"', roles_raw))
                 self.assertEqual(ui_map, lr.STAGE_ALLOWED_ROLES)
+
+
+    def test_v13_1_3slot_parallel_sharded_unanimous_gate_and_legacy_state(self) -> None:
+        """v13.1 regression: 3-slot parallel sharded GATE_REVIEW, atomic merge, 3/3 unanimous hard lock, per-slot resume & STALE, PERF_OPT union lock, arbitration & legacy compatibility."""
+        import subprocess
+        import threading
+
+        with tempfile.TemporaryDirectory() as td:
+            base = pathlib.Path(td)
+            lr.set_base_dir(base)
+            f1 = base / "shard_math.md"
+            f2 = base / "shard_code.py"
+            f3 = base / "shard_budget.md"
+            f1.write_text("# Math v1\n", encoding="utf-8")
+            f2.write_text("def op(x): return x + 1\n", encoding="utf-8")
+            f3.write_text("# Budget v1\n", encoding="utf-8")
+
+            st = lr.create_empty_state(router_conversation_id="r-v131", artifact_dir=td)
+            st["research_stage"] = "EXP_PLAN"
+            lr.upsert_agent(st, agent_id="PF1", role_id="plan_fairness_auditor", conversation_id="cid-pf1")
+            lr.register_audit(st, audit_id="AUD-S3-OK", auditor_agent_id="PF1", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="PASS", summary="ok")
+
+            # 1. Truly concurrent 3-slot parallel execution verified with Barrier(3)!
+            barrier = threading.Barrier(3, timeout=5.0)
+            seen_lock = threading.Lock()
+            seen_cmds: list[dict[str, object]] = []
+
+            def _mk_barrier_runner(payload: dict[str, object], sid: str, *, wait_barrier: bool = True):
+                reply = "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+
+                def _runner(cmd, **kw):
+                    if wait_barrier:
+                        barrier.wait()
+                    with seen_lock:
+                        seen_cmds.append({"cmd": list(cmd), "input": kw.get("input", ""), "sid": sid})
+                    out_idx = cmd.index("-o") + 1
+                    pathlib.Path(cmd[out_idx]).write_text(reply, encoding="utf-8")
+                    jsonl = "\n".join([
+                        json.dumps({"type": "thread.started", "thread_id": sid}),
+                        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": reply}}),
+                    ])
+                    return subprocess.CompletedProcess(cmd, 0, stdout=jsonl, stderr="")
+
+                return _runner
+
+            recs = lr.consult_external_expert_parallel(
+                st,
+                [
+                    {
+                        "kind": "PLAN_REVIEW", "expert_slot": 1, "shard_scope": "B1/B4/B5 量化数学",
+                        "title": "Math shard R1", "question": "check math", "attached_files": [str(f1)], "workdir": base,
+                        "codex_bin": "codex",
+                        "runner": _mk_barrier_runner({"verdict": "APPROVE", "summary": "math ok"}, "11111111-1111-1111-1111-111111111111"),
+                    },
+                    {
+                        "kind": "PLAN_REVIEW", "expert_slot": 2, "shard_scope": "代码边界与数值精度",
+                        "title": "Code shard R1", "question": "check code", "attached_files": [str(f2)], "workdir": base,
+                        "codex_bin": "codex",
+                        "runner": _mk_barrier_runner(
+                            {"verdict": "REVISE", "summary": "fix edge case", "blocking_issues": [{"id": "B2", "location": "shard_code.py:1", "description": "overflow", "status": "OPEN"}]},
+                            "22222222-2222-2222-2222-222222222222",
+                        ),
+                    },
+                    {
+                        "kind": "PLAN_REVIEW", "expert_slot": 3, "shard_scope": "卡时预算与显著性",
+                        "title": "Budget shard R1", "question": "check budget", "attached_files": [str(f3)], "workdir": base,
+                        "codex_bin": "codex",
+                        "runner": _mk_barrier_runner({"verdict": "APPROVE", "summary": "budget ok"}, "33333333-3333-3333-3333-333333333333"),
+                    },
+                ],
+                max_workers=3,
+            )
+            self.assertEqual(len(recs), 3)
+            self.assertEqual(len(st["external_consults"]), 3)
+            self.assertEqual(len(st["external_expert_threads"]), 3)
+            self.assertEqual(
+                set(st["external_expert_threads"].keys()),
+                {"EXP_PLAN#iter1#STAGE#slot1", "EXP_PLAN#iter1#STAGE#slot2", "EXP_PLAN#iter1#STAGE#slot3"},
+            )
+            self.assertEqual(st["external_expert_running"], {})
+            self.assertEqual(st["external_expert_threads"]["EXP_PLAN#iter1#STAGE#slot2"]["shard_scope"], "代码边界与数值精度")
+
+            # Duplicate slot in same parallel batch MUST fail fast!
+            with self.assertRaises(ValueError) as ctx_dup:
+                lr.consult_external_expert_parallel(
+                    st,
+                    [
+                        {"kind": "PLAN_REVIEW", "expert_slot": 1, "title": "a", "question": "q", "workdir": base, "codex_bin": "codex"},
+                        {"kind": "PLAN_REVIEW", "expert_slot": 1, "title": "b", "question": "q", "workdir": base, "codex_bin": "codex"},
+                    ],
+                )
+            self.assertIn("DUPLICATE_PARALLEL_EXTERNAL_SLOT", str(ctx_dup.exception))
+
+            # 2. 2/3 APPROVE (slot 2 REVISE) MUST block advance_stage() and expose per_slot_status!
+            g_2of3 = lr.get_external_expert_gate_status(st)
+            self.assertFalse(g_2of3["approved"])
+            pss = g_2of3["per_slot_status"]
+            self.assertEqual(pss["approved_slots"], [1, 3])
+            self.assertEqual(pss["revise_slots"], [2])
+            self.assertEqual(pss["approved_count"], 2)
+            self.assertEqual(pss["required_count"], 3)
+            with self.assertRaises(RuntimeError) as ctx_2of3:
+                lr.advance_stage(st, "CODE_IMPL")
+            self.assertIn("票数=2/3", str(ctx_2of3.exception))
+            self.assertIn("approved=[1, 3]", str(ctx_2of3.exception))
+            self.assertIn("revise=[2]", str(ctx_2of3.exception))
+
+            # Also verify 1/3 APPROVE blocks cleanly
+            st_1of3 = lr.create_empty_state(router_conversation_id="r-1of3", artifact_dir=td)
+            st_1of3["research_stage"] = "EXP_PLAN"
+            lr.upsert_agent(st_1of3, agent_id="PFX", role_id="plan_fairness_auditor", conversation_id="cid-pfx")
+            lr.register_audit(st_1of3, audit_id="AUD-1OF3", auditor_agent_id="PFX", target_subject="plan", audit_type="PLAN_FAIRNESS", verdict="PASS", summary="ok")
+            lr.consult_external_expert(
+                st_1of3, kind="PLAN_REVIEW", expert_slot=1, title="only slot 1", question="q", attached_files=[str(f1)], workdir=base,
+                codex_bin="codex", runner=_mk_barrier_runner({"verdict": "APPROVE", "summary": "ok"}, "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", wait_barrier=False),
+            )
+            with self.assertRaises(RuntimeError) as ctx_1of3:
+                lr.advance_stage(st_1of3, "CODE_IMPL")
+            self.assertIn("票数=1/3", str(ctx_1of3.exception))
+            self.assertIn("pending=[2, 3]", str(ctx_1of3.exception))
+
+            # 3. Round 2 on slot 2 ONLY resumes slot 2's own session & open_issues (does NOT touch slot 1/3 threads!)
+            f2.write_text("def op(x): return float(x) + 1.0\n", encoding="utf-8")
+            seen_cmds.clear()
+            r2_s2 = lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", expert_slot=2, title="Code shard R2", question="recheck B2",
+                attached_files=[str(f2)], workdir=base, codex_bin="codex",
+                runner=_mk_barrier_runner(
+                    {"verdict": "APPROVE", "summary": "B2 fixed", "blocking_issues": [], "issue_resolutions": [{"id": "B2", "status": "FIXED", "evidence": "cast float"}]},
+                    "22222222-2222-2222-2222-222222222222", wait_barrier=False,
+                ),
+            )
+            self.assertEqual(r2_s2["review_round"], 2)
+            self.assertIn("22222222-2222-2222-2222-222222222222", seen_cmds[-1]["cmd"])
+            self.assertIn("B2", str(seen_cmds[-1]["input"]))
+            self.assertEqual(st["external_expert_threads"]["EXP_PLAN#iter1#STAGE#slot1"]["round"], 1)
+            self.assertEqual(st["external_expert_threads"]["EXP_PLAN#iter1#STAGE#slot3"]["round"], 1)
+
+            # 4. All 3/3 APPROVE, then tamper slot 3's file -> STALE blocks advance_stage()!
+            self.assertTrue(lr.get_external_expert_gate_status(st)["approved"])
+            f3.write_text("# Budget v2 TAMPERED\n", encoding="utf-8")
+            g_stale = lr.get_external_expert_gate_status(st)
+            self.assertFalse(g_stale["approved"])
+            self.assertEqual(g_stale["status"], "STALE")
+            self.assertEqual(g_stale["per_slot_status"]["stale_slots"], [3])
+            with self.assertRaises(RuntimeError) as ctx_st:
+                lr.advance_stage(st, "CODE_IMPL")
+            self.assertIn("stale=[3]", str(ctx_st.exception))
+
+            # Re-approve slot 3 -> 3/3 clean APPROVE advances stage!
+            lr.consult_external_expert(
+                st, kind="PLAN_REVIEW", expert_slot=3, title="Budget shard R2", question="recheck budget",
+                attached_files=[str(f3)], workdir=base, codex_bin="codex",
+                runner=_mk_barrier_runner({"verdict": "APPROVE", "summary": "budget v2 ok"}, "33333333-3333-3333-3333-333333333333", wait_barrier=False),
+            )
+            st, _ = lr.advance_stage(st, "CODE_IMPL")
+            self.assertEqual(st["research_stage"], "CODE_IMPL")
+
+            # 5. PERF_OPT -> EXP_EXECUTION locks UNION of all 3 slots' file_hashes (slot 3 tamper caught!)
+            st["research_stage"] = "PERF_OPT"
+            lr.register_experiment(st, exp_id="EXP-U", name="UnionLock")
+            lr.upsert_agent(st, agent_id="PAU", role_id="perf_equiv_auditor", experiment_id="EXP-U", conversation_id="cid-pau")
+            lr.register_audit(st, audit_id="AUD-PU", auditor_agent_id="PAU", target_subject="EXP-U", audit_type="PERF_EQUIV_AUDIT", verdict="PASS", summary="ok")
+            k1 = base / "k1.py"
+            k2 = base / "k2.py"
+            k3 = base / "k3.py"
+            for kf in (k1, k2, k3):
+                kf.write_text("# kernel\n", encoding="utf-8")
+            lr.consult_external_expert_parallel(
+                st,
+                [
+                    {"kind": "PERF_OPT_REVIEW", "experiment_id": "EXP-U", "expert_slot": s, "shard_scope": f"核#{s}", "title": f"k{s}", "question": "q", "attached_files": [str(kf)], "workdir": base, "codex_bin": "codex", "runner": _mk_barrier_runner({"verdict": "APPROVE", "summary": "ok"}, f"44444444-4444-4444-4444-44444444440{s}")}
+                    for s, kf in ((1, k1), (2, k2), (3, k3))
+                ],
+            )
+            st, _ = lr.advance_stage(st, "EXP_EXECUTION")
+            self.assertEqual(set(st["perf_locked_hashes"]["iter1#EXP-U"]["file_hashes"].keys()), {"k1.py", "k2.py", "k3.py"})
+            k3.write_text("# kernel TAMPERED\n", encoding="utf-8")
+            g_perf_tamper = lr.get_external_expert_gate_status(st)
+            self.assertEqual(g_perf_tamper["status"], "STALE")
+            self.assertTrue(any(sf["path"] == "k3.py" and "PERF_LOCK_MODIFIED" in sf["reason"] for sf in g_perf_tamper["stale_files"]))
+
+            # 6. Running marker shows ONLY active slot running; record_external_consult_result clears it atomically!
+            lr.mark_external_expert_slot_running(st, expert_slot=2, stage="EXP_EXECUTION", experiment_id="EXP-U", mode="GATE_REVIEW", shard_scope="核#2", title="running test", persist=False)
+            g_run = lr.get_external_expert_gate_status(st, experiment_id="EXP-U")
+            self.assertEqual(g_run["per_slot"]["2"]["status"], "RUNNING")
+            self.assertTrue(g_run["per_slot"]["2"]["running"])
+            self.assertFalse(g_run["per_slot"]["1"]["running"])
+            self.assertFalse(g_run["per_slot"]["3"]["running"])
+            lr.clear_external_expert_slot_running(st, expert_slot=2, persist=False)
+
+            # 7. Legacy un-slotted state.json compatibility + single-slot arbitration isolation
+            st_leg = lr.create_empty_state(router_conversation_id="r-leg", artifact_dir=td)
+            st_leg["research_stage"] = "IDEA_DESIGN"
+            st_leg["external_consults"] = [
+                {
+                    "consult_id": "OLD-CODEX-1", "stage": "IDEA_DESIGN", "iteration": 1, "experiment_id": "",
+                    "mode": "GATE_REVIEW", "kind": "IDEA_REVIEW", "verdict": "REVISE", "status": "COMPLETED",
+                    "blocking_issues": [{"id": "B5", "description": "legacy issue", "status": "OPEN"}],
+                    "file_hashes": {},
+                }
+            ]
+            st_leg["external_expert_threads"] = {"IDEA_DESIGN#iter1#STAGE": {"round": 2, "open_issues": [{"id": "B5", "status": "OPEN"}], "file_hashes": {}}}
+            gl = lr.get_external_expert_gate_status(st_leg)
+            self.assertEqual(gl["per_slot"]["1"]["status"], "NEEDS_REVISION")
+            self.assertEqual(gl["per_slot"]["2"]["status"], "PENDING")
+            self.assertEqual(gl["per_slot"]["3"]["status"], "PENDING")
+            self.assertEqual(gl["per_slot_status"]["approved_count"], 0)
+            # Single-slot arbitration approves ONLY slot 1 (never fabricates slot 2/3 approvals!)
+            arb_leg = lr.resolve_external_arbitration(st_leg, decision="ACCEPT_APPROVE", expert_slot=1, reason="legacy slot 1 ok")
+            self.assertEqual(arb_leg["expert_slot"], 1)
+            gl_after = lr.get_external_expert_gate_status(st_leg)
+            self.assertEqual(gl_after["per_slot"]["1"]["status"], "APPROVED")
+            self.assertEqual(gl_after["per_slot"]["2"]["status"], "PENDING")
+            self.assertFalse(gl_after["approved"])
+            # Rendering legacy state works cleanly and exposes unanimous progress bar
+            leg_html = pathlib.Path(lr.render_dashboard(st_leg, artifact_html_path=base / "leg.html", mirror_html_path=None)).read_text(encoding="utf-8")
+            self.assertIn("外援全票门控：", leg_html)
+            self.assertIn("per_slot_status", leg_html)
 
 
 if __name__ == "__main__":

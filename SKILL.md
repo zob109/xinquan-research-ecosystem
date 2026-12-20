@@ -75,16 +75,16 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 35326 | `0801d0867d8d` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 36106 | `8b83428749c5` |
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
-| `live_runtime.py` | `live_runtime.py` | 225208 | `a6c1c1514e86` |
+| `live_runtime.py` | `live_runtime.py` | 260256 | `01648c155699` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 63147 | `03a9195157aa` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52251 | `18886541ccab` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 37142 | `2d33ce357251` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 72659 | `0925dafaf213` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52716 | `5dccfaf37976` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 40639 | `7de64c23de39` |
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -108,7 +108,7 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 阶段 | 阶段代号 | 阶段专职执行/设计角色 | 阶段专职红队/审核角色（`VETO_BLOCKER`） | 蓝色联网外援（`codex --search exec -s read-only`） |
 | :--- | :--- | :--- | :--- | :--- |
-| **全局治理** | `ALL_STAGES` | `xq_chief_session`（科研主管 `xhigh` · 单例锁）<br>`xq_archivist_scribe`（档案与沉淀编纂员 · **默认 3 席并行池**） | `xq_handoff_auditor`（工作交接审核员 · **默认 3 席并行池** · 10 闸 6 红线） | **3 槽位并发蓝色常驻**（`expert_slot=1/2/3`，免换代 · 随时 `CUSTOM` / `IDEA_DISCUSSION`） |
+| **全局治理** | `ALL_STAGES` | `xq_chief_session`（科研主管 `xhigh` · 单例锁）<br>`xq_archivist_scribe`（档案与沉淀编纂员 · **默认 3 席并行池**） | `xq_handoff_auditor`（工作交接审核员 · **默认 3 席并行池** · 10 闸 6 红线） | **3 槽位并发分片全票池**（`expert_slot=1/2/3`，免换代 · 出口闸门须 **3/3 全票 `APPROVE`** · `DISCUSSION` 独立保留） |
 | **阶段 1** | `SURVEY` | `xq_literature_scout`（专项文献调研员）<br>`xq_survey_synthesizer`（前沿综述综合员） | `xq_baseline_inspector`（文献与基线纠察员 · `%PDF` + SHA-256 + 接收状态） | `SURVEY_SEARCH_PLAN`（联网扩检索）<br>**必过 `SURVEY_REVIEW`**（严审综述与漏检基线） |
 | **阶段 2** | `IDEA_DESIGN` | `xq_theory_architect`（理论与 Idea 架构师 · 继承尸检避坑） | `xq_idea_redteam_reviewer`（Idea 理论红队审稿人 · 数值反例/撞车查重） | `IDEA_DISCUSSION`（头脑风暴）<br>**必过 `IDEA_REVIEW`**（联网查重与理论审查） |
 | **阶段 3** | `EXP_PLAN` | `xq_experiment_designer`（实验方案设计师 · 禁输出源码） | `xq_plan_fairness_auditor`（实验方案公平性预审官） | **必过 `PLAN_REVIEW` + `CONFIG_REVIEW`** |
@@ -172,15 +172,20 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 ## 五、蓝色常驻联网外援专家全阶段硬闸门（v13.0 · 本地 Codex CLI · `codex --search exec -s read-only` · `gpt-6.3-astra` / `max`）
 
-外援专家 Codex 在大屏中以**主管右侧的 3 个并发蓝色子 Agent 风格节点**（`外援·Codex #1/#2/#3`，`expert_slot=1/2/3`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert(..., expert_slot=...)` 调用本机 Codex CLI（可用 `live_runtime.get_external_expert_pool_status(state)` 查看 3 槽位负载；同一关口续聊自动固定同一槽位，不同实验组/讨论任务自动分散并行）：
-1. **默认启用实时联网检索 + 只读安全沙箱**：默认构造 `codex --search exec -s read-only`（`--search` 严格置于 `exec` 之前，实测兼容 `codex-cli 0.177.1` 的 `exec` 与 `exec resume`；可显式 `--no-web-search` 关闭）；`shell=False` + 敏感凭据自动拦截 + 全局急停冻结态禁止调用。**任何经 Codex 联网搜回的候选论文仍须经内部 `paper_fetcher.py` 实盘下载 PDF 并校验 64 位 SHA-256 与三态接收状态方可入库！**
-2. **双模式彻底解耦**：
-   - `mode="GATE_REVIEW"`（默认用于 `SURVEY_REVIEW` / `IDEA_REVIEW` / `PLAN_REVIEW` / `CODE_REVIEW` / `PERF_OPT_REVIEW` / `CONFIG_REVIEW` / `RUN_AUDIT_REVIEW` / `FINAL_REVIEW`）：正式送审挂闸门、绑定 SHA-256 指纹与自动证据包；
-   - `mode="DISCUSSION"`（默认用于 `SURVEY_SEARCH_PLAN` / `PERF_STRATEGY` / `IDEA_DISCUSSION` / `CUSTOM`）：自由检索规划、算子策略会诊与头脑风暴沙箱，**永远不触碰、解锁或锁定闸门**。
-3. **阶段 1–7 全部必过 + `PERF_OPT` 跨阶段算子指纹锁**：
-   - 仅阶段 0 `IDLE` 为 `OPTIONAL`；**阶段 1–7（含 `SURVEY` 与 `PERF_OPT`）全部必过**；
-   - 阶段 4 (`CODE_IMPL`) / 阶段 5 (`PERF_OPT`) / 阶段 6 (`EXP_EXECUTION`) 按存活 `experiment_id` 逐组独立核验；
+外援专家 Codex 在大屏中以**主管右侧的 3 个并发蓝色子 Agent 风格节点**（`外援·Codex #1/#2/#3`，`expert_slot=1/2/3`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert_parallel()` / `consult_external_expert(..., expert_slot=..., shard_scope=...)` 调用本机 Codex CLI（可用 `live_runtime.get_external_expert_pool_status(state)` 查看 3 槽位负载、运行态、分片范围与全票状态）：
+1. **3 槽并发分片审查 + 3/3 全票通过硬锁（`EXTERNAL_GATE_REQUIRED_SLOTS = (1, 2, 3)`）**：
+   - 每个出口闸门可按模块/维度拆分为 3 个并行分片，分别固定绑定 `expert_slot=1/2/3` 并写入独立线程键 `{stage}#iter{it}#{eid or 'STAGE'}#slot{slot}`（互不覆盖 `session_id`、`round`、`open_issues[]`、`file_hashes`、`shard_scope` 与 `last_verdict`）；
+   - `consult_external_expert_parallel()` 通过 `ThreadPoolExecutor` 真正并发调用 `external_expert.run_codex_consultation(...)`（执行期间不互覆 `state.json`），全部完成后经 `record_external_consult_result(state, rec)` 原子合入并单次落盘；
+   - **仅当 3 个必审槽位全部 `APPROVE`（或经 `resolve_external_arbitration(..., expert_slot=...)` 仲裁放行）且各自 `stale_files == []`、`conflict_detected == False` 时，总闸门才判 `approved = True`**；任一槽位 `PENDING` / `RUNNING` / `REVISE` / `REJECT_FATAL` / `CONFLICT` / `STALE` 一律硬拒推进并在 `per_slot_status` 列出明细；
+   - 历史兼容：旧 `state.json` 中无 `expert_slot` 的单槽记录与未分槽线程键默认严格归属 1 号槽位，绝不假均摊到 2/3 号槽位。
+2. **默认启用实时联网检索 + 只读安全沙箱**：默认构造 `codex --search exec -s read-only`（`--search` 严格置于 `exec` 之前，实测兼容 `codex-cli 0.177.1` 的 `exec` 与 `exec resume`；可显式 `--no-web-search` 关闭）；`shell=False` + 敏感凭据自动拦截 + 全局急停冻结态禁止调用。**任何经 Codex 联网搜回的候选论文仍须经内部 `paper_fetcher.py` 实盘下载 PDF 并校验 64 位 SHA-256 与三态接收状态方可入库！**
+3. **双模式彻底解耦**：
+   - `mode="GATE_REVIEW"`（默认用于 `SURVEY_REVIEW` / `IDEA_REVIEW` / `PLAN_REVIEW` / `CODE_REVIEW` / `PERF_OPT_REVIEW` / `CONFIG_REVIEW` / `RUN_AUDIT_REVIEW` / `FINAL_REVIEW`）：正式送审挂分片闸门、绑定 SHA-256 指纹与自动证据包；
+   - `mode="DISCUSSION"`（默认用于 `SURVEY_SEARCH_PLAN` / `PERF_STRATEGY` / `IDEA_DISCUSSION` / `CUSTOM`）：自由检索规划、算子策略会诊与头脑风暴沙箱，**永远不触碰、解锁或锁定闸门，也不替代 3 槽分片门控**。
+4. **阶段 1–7 全部必过 + `PERF_OPT` 跨阶段全槽算子指纹锁**：
+   - 仅阶段 0 `IDLE` 为 `OPTIONAL`；**阶段 1–7（含 `SURVEY` 与 `PERF_OPT`）全部必过 3/3 全票**；
+   - 阶段 4 (`CODE_IMPL`) / 阶段 5 (`PERF_OPT`) / 阶段 6 (`EXP_EXECUTION`) 按存活 `experiment_id` 逐组独立核验 3/3 全票；
    - **阶段 5 `PERF_OPT` 极致提速硬标准**：`PERF_OPT_REVIEW` 强制审查 Roofline / MFU / 带宽利用率、融合与自定义算子（Triton/CUDA/Ascend C/Graph/编译/IO 预取）、Golden Reference 数值等价、反作弊计时与基线同等加速，只要仍有明显未榨干速度余量必须裁定 `REVISE`；
-   - 从 `PERF_OPT` 推进至 `EXP_EXECUTION` 时自动将各实验组过审算子/代码指纹快照至 `state["perf_locked_hashes"]`，阶段 6 若任一算子或核心代码被修改立即触发 `PERF_LOCK_MODIFIED` **`STALE`** 拦截！
-4. **结构化 JSON 三档裁定 + 防橡皮图章 + 同关口增量续聊 + 10 轮返修仲裁熔断**：保持 v12.22 全套防绕过硬锁；`fresh_session=True` 仅清空续聊上下文，绝不丢失历史 `OPEN` blocker 与文件移除告警。
-5. **大屏可视**：主图升级为 7 阶段专职进度条与 18 角色独立 SVG 简笔画（新增 `perf_kernel_engineer`、`perf_equiv_auditor`、`exp_runner`）；点击主管右侧蓝色节点打开抽屉时按当前阶段自动置顶本阶段专属「联网协作讨论」与「正式送审」按钮。
+   - 从 `PERF_OPT` 推进至 `EXP_EXECUTION` 时自动将各实验组 **全部 3 槽** 过审算子/代码指纹并集快照至 `state["perf_locked_hashes"]`（含 `slot_locks` 支持多工作目录），阶段 6 若任一槽锁定的算子或核心代码被修改立即触发 `PERF_LOCK_MODIFIED` **`STALE`** 拦截！
+5. **结构化 JSON 三档裁定 + 防橡皮图章 + 同槽增量续聊 + 10 轮返修仲裁熔断**：保持 v12.22 全套防绕过硬锁；`fresh_session=True` 仅清空本槽续聊上下文，绝不丢失历史 `OPEN` blocker 与文件移除告警；`resolve_external_arbitration(..., expert_slot=...)` 支持单槽或全槽仲裁（严禁对无送审记录的空槽位伪造放行）。
+6. **大屏可视**：主图 3 个蓝色节点各自独立显示本槽状态（`✓认可` / `⚠整改(N项)` / `✗打回` / `⏳审稿中` / `↻过期` / `⚖仲裁` / `待审`）与 `shard_scope` 简称；严格遵循「只有正在工作的节点连线才流动」动效规则（仅正在跑 `GATE_REVIEW` 的槽位蓝线流动）；顶栏与抽屉明确显示 `外援全票门控：k/3 认可（#1... #2... #3...）`，点击单槽独立查看分片范围、`blocking_issues[]`、绑定文件哈希与 `_live.log` 流式日志。

@@ -41,16 +41,26 @@
       ];
       const perExpKeys = Object.keys(extGate.perExperiment || {}).filter(k => extGate.perExperiment[k] && typeof extGate.perExperiment[k] === "object");
       const statusTextMap = {
-        APPROVED: "已获有效认可（APPROVE，且送审文件指纹未变动），可与内部审查官一同放行",
+        APPROVED: "3/3 必审槽位全部认可（APPROVE，且指纹均未变动），可与内部审查官一同放行",
         OPTIONAL: "阶段 0（IDLE）为按需讨论阶段，不阻塞立项",
-        STALE: `指纹已过期！过审后检测到 ${extGate.staleFiles.length} 份文件被修改/删除，须重新送审`,
+        RUNNING: "正在执行并行分片正式审稿（GATE_REVIEW），完成后自动更新全票进度",
+        STALE: `指纹已过期！过审后检测到 ${extGate.staleFiles.length} 份文件被修改/删除，须重审受影响槽位`,
+        CONFLICT: "外援结论与内部审查官存在分歧，须人工核验争议证据后方可放行！",
         ARBITRATION: "已触发致命冲突或连续 ≥10 轮返修打回熔断，等待最高权限用户拍板仲裁！",
         BLOCKED: "致命打回（REJECT_FATAL），建议整改重构或触发 kill_experiment / rewind_stage",
-        NEEDS_REVISION: `存在 ${extGate.openBlockerCount || "若干"} 项必改阻塞项（REVISE），修复后自动续聊重审`,
-        ERROR: "最近一次审核工具异常（ERROR），请重新发起正式送审",
-        PENDING: "本阶段必过外援关口（待送审 APPROVE），推进下一阶段前须完成正式送审",
+        NEEDS_REVISION: `存在 ${extGate.openBlockerCount || "若干"} 项必改阻塞项（REVISE），修复后按槽续聊重审`,
+        ERROR: "最近一次审核工具异常（ERROR），请重新发起对应槽位的正式送审",
+        PENDING: "本阶段必过 3/3 全票外援关口（请按模块分片并发派发 slot 1/2/3 并全部获 APPROVE）",
       };
+      const slotDetail = activeSlot && extGate.perSlot ? (extGate.perSlot[String(activeSlot)] || null) : null;
+      const slotVis = activeSlot && slotDetail ? mapExtSlotVisual(slotDetail, activeSlot) : null;
+      const arbSlotArg = activeSlot ? `, expert_slot=${activeSlot}` : "";
       const arbExpArg = extGate.arbExpId ? `, experiment_id='${esc(extGate.arbExpId)}'` : "";
+      const drawerBadgeCls = slotVis ? slotVis.pillCls : extGate.pillCls;
+      const drawerBadgeTxt = slotVis ? slotVis.badgeText : extGate.badgeText;
+      const drawerNeedArb = slotDetail ? Boolean(slotDetail.arbitration_needed) : Boolean(extGate.arbitrationNeeded);
+      const slotBoundFiles = slotDetail ? asArr(slotDetail.bound_files).filter(Boolean) : [];
+      const slotOpenBlockers = slotDetail ? asArr(slotDetail.open_blockers).filter(b => b && typeof b === "object") : [];
       return `
         <div class="drawer-mask" data-close-drawer="1">
           <div class="drawer-sheet" onclick="event.stopPropagation()">
@@ -64,26 +74,39 @@
                       <span class="pill pill-blue mono">max</span>
                       <span class="pill pill-blue mono">gpt-6.3-astra</span>
                       <span class="pill pill-slate">只读·联网检索</span>
-                      <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
+                      <span class="pill ${drawerBadgeCls} mono">${esc(drawerBadgeTxt)}</span>
                     </div>
-                    <div class="xq-muted">v13.0 蓝色常驻联网审稿池（3 个并发槽位）：免 70% 换代 · 阶段 1–7 全必过 + PERF_OPT 算子指纹锁 + SHA-256 防偷改 + 10 轮返修仲裁熔断（当前显示 ${items.length}/${allItems.length} 次）</div>
+                    <div class="xq-muted">v13.1 蓝色常驻联网审稿池（3 槽分片并行 + 3/3 全票硬锁）：免 70% 换代 · PERF_OPT 算子锁 · SHA-256 防偷改 · 10 轮仲裁熔断（当前显示 ${items.length}/${allItems.length} 次）</div>
                     <div class="flex flex-wrap gap-1 pt-1">
                       <button class="btn py-0 px-2 ${activeSlot === 0 ? "btn-blue-soft" : ""}" data-ext-slot="0">全部槽位 (${allItems.length})</button>
-                      ${[1, 2, 3].map(s => `<button class="btn py-0 px-2 ${activeSlot === s ? "btn-blue-soft" : ""}" data-ext-slot="${s}">外援 #${s} (${slotCounts[s]})</button>`).join("")}
+                      ${[1, 2, 3].map(s => {
+                        const so = extGate.perSlot ? extGate.perSlot[String(s)] : null;
+                        const sv = mapExtSlotVisual(so, s);
+                        return `<button class="btn py-0 px-2 ${activeSlot === s ? "btn-blue-soft" : ""}" data-ext-slot="${s}">#${s} ${esc(sv.compactMark)} (${slotCounts[s]})</button>`;
+                      }).join("")}
                     </div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
               </div>
-              <div class="xq-sub p-2.5 space-y-1.5 border ${extGate.arbitrationNeeded ? "border-rose-500/50" : "border-blue-500/25"}">
+              <div class="xq-sub p-2.5 space-y-1.5 border ${drawerNeedArb ? "border-rose-500/50" : "border-blue-500/25"}">
                 <div class="flex flex-wrap items-center justify-between gap-2">
-                  <span><strong class="xq-blue">闸门（${esc(extGate.stage)}/#${extGate.iteration}${extGate.reviewRound ? `·R${extGate.reviewRound}` : ""}）：</strong>${esc(statusTextMap[extGate.status] || statusTextMap.PENDING)}</span>
+                  <span><strong class="xq-blue">外援全票门控：</strong><span class="font-semibold">${esc(extGate.unanimousText)}</span></span>
                   <span class="pill pill-blue mono">免换代·常驻</span>
                 </div>
-                ${extGate.staleFiles.length ? `<div class="xq-amber mono">变动文件：${extGate.staleFiles.map(f => `${esc(f.path)}(${esc(f.reason)})`).join("、")}</div>` : ""}
-                ${perExpKeys.length ? `<div class="flex flex-wrap gap-1">${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; return `<span class="pill ${ev.status === "APPROVED" ? "pill-emerald" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"} mono">${esc(k)}:${esc(ev.status)}</span>`; }).join("")}</div>` : ""}
+                <div class="xq-muted"><strong>${esc(extGate.stage)}/#${extGate.iteration}${extGate.reviewRound ? `·R${extGate.reviewRound}` : ""}：</strong>${esc(statusTextMap[extGate.status] || statusTextMap.PENDING)}</div>
+                ${slotDetail ? `<div class="p-2 rounded bg-[#050c14] border border-blue-500/25 space-y-1">
+                  <div class="flex flex-wrap items-center gap-1.5"><span class="font-semibold xq-blue">槽 #${activeSlot} 独立分片状态</span><span class="pill ${slotVis.pillCls} mono">${esc(slotVis.badgeText)}</span>${slotDetail.review_round ? `<span class="pill pill-slate mono">R${safeNum(slotDetail.review_round, 1)}</span>` : ""}${slotDetail.shard_scope ? `<span class="pill pill-cyan">范围：${esc(slotDetail.shard_scope)}</span>` : `<span class="xq-muted">分片范围未标注</span>`}</div>
+                  <div class="xq-muted mono">阻塞项 ${slotOpenBlockers.length} 项 · 绑定指纹 ${slotBoundFiles.length} 文件${slotDetail.stale_files?.length ? ` · 过期 ${slotDetail.stale_files.length} 文件` : ""}</div>
+                  ${slotBoundFiles.length ? `<div class="mono xq-muted break-all">哈希文件：${esc(slotBoundFiles.slice(0, 8).join("、"))}${slotBoundFiles.length > 8 ? ` …等 ${slotBoundFiles.length} 份` : ""}</div>` : ""}
+                  ${slotOpenBlockers.length ? `<div class="xq-rose">待闭环阻塞：${slotOpenBlockers.map(b => `[${esc(b.id)}] ${esc(clipVisual(b.description || "", 48))}`).join("；")}</div>` : ""}
+                  ${slotDetail.live_log_path ? `<div class="mono xq-muted break-all">流式日志：${esc(slotDetail.live_log_path)}</div>` : ""}
+                  ${slotDetail.report_md_path ? `<div class="mono xq-muted break-all">落盘报告：${esc(slotDetail.report_md_path)}</div>` : ""}
+                </div>` : ""}
+                ${extGate.staleFiles.length ? `<div class="xq-amber mono">变动文件：${extGate.staleFiles.map(f => `${f.expert_slot ? `[#${f.expert_slot}]` : ""}${esc(f.path)}(${esc(f.reason)})`).join("、")}</div>` : ""}
+                ${perExpKeys.length ? `<div class="flex flex-wrap gap-1">${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; const pss = ev.per_slot_status || {}; const vTxt = pss.required_count ? ` ${safeNum(pss.approved_count, 0)}/${safeNum(pss.required_count, 3)}` : ""; return `<span class="pill ${ev.status === "APPROVED" ? "pill-emerald" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "CONFLICT", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"} mono">${esc(k)}:${esc(ev.status)}${esc(vTxt)}</span>`; }).join("")}</div>` : ""}
                 ${extGate.conflictDetected && !extGate.arbitrationNeeded ? `<div class="xq-amber">⚠ 提示：当前外援结论与内部审查官存在分歧（内部=${esc(extGate.internalAuditStatus || "冲突")}），请重点核验争议证据。</div>` : ""}
-                ${extGate.arbitrationNeeded ? `<div class="flex flex-wrap gap-1.5 pt-1"><span class="xq-rose font-semibold">⚖ 仲裁拍板：</span><button class="btn btn-emerald-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='ACCEPT_APPROVE'${arbExpArg}, reason='用户复核证据后拍板放行')">✓ 仲裁放行</button><button class="btn btn-amber-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='FORCE_REVISE'${arbExpArg}, reason='按指定要求继续整改重审')">↻ 继续整改</button><button class="btn btn-rose-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='RECOMMEND_REWIND'${arbExpArg}, reason='方向存致命缺陷，触发回退/斩杀')">↩ 建议回退/斩杀</button></div>` : ""}
+                ${drawerNeedArb ? `<div class="flex flex-wrap gap-1.5 pt-1"><span class="xq-rose font-semibold">⚖ 仲裁拍板：</span><button class="btn btn-emerald-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='ACCEPT_APPROVE'${arbExpArg}${arbSlotArg}, reason='用户复核证据后拍板放行')">✓ 仲裁放行</button><button class="btn btn-amber-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='FORCE_REVISE'${arbExpArg}${arbSlotArg}, reason='按指定要求继续整改重审')">↻ 继续整改</button><button class="btn btn-rose-soft py-0.5 px-2" data-copy-cmd="执行外援仲裁 resolve_external_arbitration(decision='RECOMMEND_REWIND'${arbExpArg}${arbSlotArg}, reason='方向存致命缺陷，触发回退/斩杀')">↩ 建议回退/斩杀</button></div>` : ""}
               </div>
               <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center gap-1.5">
@@ -104,7 +127,7 @@
       return `
                 <div class="io-card p-3 space-y-2 border border-blue-500/25">
                   <div class="flex flex-wrap justify-between gap-2 border-b border-blue-500/20 pb-1.5">
-                    <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-blue">#${items.length - idx}</span><span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span><span class="pill ${c.mode === "DISCUSSION" ? "pill-cyan" : "pill-blue"} mono">${esc(c.mode || "GATE_REVIEW")}</span><span class="pill pill-slate mono">${esc(c.kind)}${c.review_round ? `·R${safeNum(c.review_round, 1)}` : ""}</span>${c.experiment_id ? `<span class="pill pill-teal mono">${esc(c.experiment_id)}</span>` : ""}${c.stage ? `<span class="pill pill-slate mono">${esc(c.stage)}/#${safeNum(c.iteration, 1)}</span>` : ""}<span class="font-semibold">${esc(c.title)}</span></div>
+                    <div class="flex flex-wrap items-center gap-1.5"><span class="mono font-bold xq-blue">#${items.length - idx}</span><span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span><span class="pill ${c.mode === "DISCUSSION" ? "pill-cyan" : "pill-blue"} mono">${esc(c.mode || "GATE_REVIEW")}</span><span class="pill pill-slate mono">槽#${getSlot(c)}</span>${c.shard_scope ? `<span class="pill pill-cyan">${esc(clipVisual(c.shard_scope, 20))}</span>` : ""}<span class="pill pill-slate mono">${esc(c.kind)}${c.review_round ? `·R${safeNum(c.review_round, 1)}` : ""}</span>${c.experiment_id ? `<span class="pill pill-teal mono">${esc(c.experiment_id)}</span>` : ""}${c.stage ? `<span class="pill pill-slate mono">${esc(c.stage)}/#${safeNum(c.iteration, 1)}</span>` : ""}<span class="font-semibold">${esc(c.title)}</span></div>
                     <span class="mono xq-muted">${esc(c.created_at || "")} · ${safeNum(c.duration_sec, 0)}s</span>
                   </div>
                   ${c.downgraded_reason ? `<div class="p-2 rounded bg-amber-950/40 border border-amber-500/35 xq-amber">⚠ 安全降级：${esc(c.downgraded_reason)}</div>` : ""}
@@ -119,8 +142,9 @@
                     <div class="font-semibold xq-blue">📤 Codex (${esc(c.model || "gpt-6.3-astra")} / ${esc(c.effort || "max")}) 只读裁定与回复</div>
                     <pre class="io-pre">${esc(c.response_body || c.error || c.summary || "")}</pre>
                     <div class="flex flex-wrap gap-1 pt-1">
-                      ${c.session_id ? `<button class="btn btn-blue-soft py-0 px-1.5" data-copy-cmd="继续追问外援专家 Codex (resume=${esc(c.session_id)}): ">🔄 复制续聊指令</button>` : ""}
+                      ${c.session_id ? `<button class="btn btn-blue-soft py-0 px-1.5" data-copy-cmd="继续追问外援专家 Codex #${getSlot(c)} (resume=${esc(c.session_id)}): ">🔄 复制续聊指令</button>` : ""}
                       ${c.report_md_path ? `<span class="pill pill-blue mono">${esc(c.report_md_path)}</span>` : ""}
+                      ${c.live_log_path ? `<span class="pill pill-slate mono">日志:${esc(c.live_log_path)}</span>` : ""}
                     </div>
                   </div>
                 </div>`;
