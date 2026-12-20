@@ -3657,6 +3657,33 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.register_audit(st_par, audit_id="AUD-PA2", auditor_agent_id="PA-2", target_subject="fairness", audit_type="FAIRNESS_AUDIT", verdict="PASS", summary="fair")
             self.assertEqual([v["audit_id"] for v in lr.get_unresolved_stage_vetoes(st_par, "EXP_PLAN")], ["AUD-PA1"])
 
+            # Default 3-pair governance pool (3 handoff_auditor + 3 archivist_scribe) and 3 concurrent Codex slots
+            self.assertEqual(lr.GOVERNANCE_PAIR_POOL_SIZE, 3)
+            self.assertEqual(lr.EXTERNAL_EXPERT_POOL_SIZE, 3)
+            lr.upsert_agent(st_par, agent_id="HO-3", role_id="handoff_auditor", scope_tag="ho_c", conversation_id="cid-ho-3")
+            for i, tag in enumerate(("ar_a", "ar_b", "ar_c"), 1):
+                lr.upsert_agent(st_par, agent_id=f"AR-{i}", role_id="archivist_scribe", scope_tag=tag, conversation_id=f"cid-ar-{i}")
+            def _ok_disc_runner(cmd, **kw):
+                import subprocess
+                return subprocess.CompletedProcess(
+                    cmd, 0,
+                    stdout="\n".join([
+                        json.dumps({"type": "thread.started", "thread_id": "tid-slot"}),
+                        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": "note\nVERDICT: DISCUSSION_NOTE"}}),
+                    ]),
+                    stderr="",
+                )
+            r_s1 = lr.consult_external_expert(st_par, kind="CUSTOM", mode="DISCUSSION", expert_slot=1, title="s1", question="q1", workdir=base, codex_bin="codex", runner=_ok_disc_runner)
+            r_s2 = lr.consult_external_expert(st_par, kind="CUSTOM", mode="DISCUSSION", expert_slot=2, title="s2", question="q2", workdir=base, codex_bin="codex", runner=_ok_disc_runner)
+            r_s3 = lr.consult_external_expert(st_par, kind="CUSTOM", mode="DISCUSSION", expert_slot=3, title="s3", question="q3", workdir=base, codex_bin="codex", runner=_ok_disc_runner)
+            self.assertEqual([r_s1["expert_slot"], r_s2["expert_slot"], r_s3["expert_slot"]], [1, 2, 3])
+            for bad_slot in (0, 4, True, "1"):
+                with self.assertRaises(ValueError):
+                    lr.consult_external_expert(st_par, kind="CUSTOM", mode="DISCUSSION", expert_slot=bad_slot, title="bad", question="q", workdir=base, codex_bin="codex", runner=_ok_disc_runner)
+            pool_st = lr.get_external_expert_pool_status(st_par)
+            self.assertEqual([p["slot"] for p in pool_st], [1, 2, 3])
+            self.assertTrue(all(p["consult_count"] == 1 for p in pool_st))
+
             # paper_fetcher.normalize_arxiv_id rejects path traversal characters while keeping valid URLs
             import paper_fetcher as pf
             self.assertEqual(pf.normalize_arxiv_id("https://arxiv.org/abs/2501.00001v2"), "2501.00001v2")

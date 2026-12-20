@@ -31,6 +31,7 @@
     const ui = {
       tab: "stage",
       selectedAgentId: null,
+      selectedExternalSlot: 0,
       drawerTab: "io",
       selectedHandoffId: (asArr(STATE.handoffs)[0]?.handoff_id) || null,
       selectedVaultId: (asArr(STATE.archived_agents)[0]?.agent_id) || null,
@@ -336,7 +337,7 @@
       }, 2);
       const colW = Math.max(412, maxAudRow * 192 + 44), killedColW = 260, scoutStep = 205, t2Step = 225;
       const canvasW = Math.max(
-        1060,
+        1504,
         Math.max(1, exps.length) * colW + 240,
         (ui.showKilledExps ? Math.max(1, killedExps.length) * killedColW + 240 : 0),
         scouts.length * scoutStep + 240,
@@ -362,21 +363,46 @@
         addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", !STATE.global_frozen);
       }
 
-      addNode({
-        id: "NODE_EXTERNAL_CODEX",
-        kind: "external_expert",
-        role_id: "external_expert",
-        title: extCnt ? `外援·Codex(${extCnt}次)` : "外援·Codex",
-        effort: "max",
-        subtag: "gpt-6.3-astra",
-        extGate,
-        r: 25,
-        baseX: cx + 272,
-        baseY: 294,
-        ctx: 0,
-        dimmedTone: false
+      const allExtConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const getExtSlot = (c, idx) => {
+        const s = Number(c && c.expert_slot);
+        if (Number.isInteger(s) && s >= 1 && s <= 3) return s;
+        return 1 + (idx % 3);
+      };
+      [1, 2, 3].forEach((slot) => {
+        const slotRecs = allExtConsults.filter((c, idx) => getExtSlot(c, idx) === slot);
+        const sLatest = slotRecs[0] || null;
+        const slotMeta = slot === 1
+          ? extGate
+          : (sLatest
+            ? {
+                ...extGate,
+                badgeText: sLatest.verdict === "APPROVE" || sLatest.verdict === "ADVISORY_PASS" ? "✓认可" : (sLatest.verdict === "DISCUSSION_NOTE" ? "讨论" : (sLatest.verdict === "REVISE" || sLatest.verdict === "ADVISORY_CONCERNS" ? "⚠整改" : (sLatest.verdict === "REJECT_FATAL" || sLatest.verdict === "ADVISORY_BLOCKER" || sLatest.verdict === "ERROR" ? "✗打回" : "待审"))),
+                badgeStroke: ["APPROVE", "ADVISORY_PASS"].includes(sLatest.verdict) ? "#34d399" : (sLatest.verdict === "DISCUSSION_NOTE" ? "#22d3ee" : (["REVISE", "ADVISORY_CONCERNS"].includes(sLatest.verdict) ? "#fbbf24" : "#fb7185")),
+                badgeColor: ["APPROVE", "ADVISORY_PASS"].includes(sLatest.verdict) ? "#6ee7b7" : (sLatest.verdict === "DISCUSSION_NOTE" ? "#67e8f9" : (["REVISE", "ADVISORY_CONCERNS"].includes(sLatest.verdict) ? "#fde68a" : "#fda4af")),
+                subLine: `并发槽#${slot} · ${slotRecs.length}次`,
+              }
+            : { ...extGate, badgeText: "待命", badgeStroke: "#60a5fa", badgeColor: "#93c5fd", subLine: `并发槽#${slot} · 待命` });
+        const nid = `NODE_EXTERNAL_CODEX_${slot}`;
+        addNode({
+          id: nid,
+          kind: "external_expert",
+          role_id: "external_expert",
+          external_slot: slot,
+          title: slotRecs.length ? `外援·Codex #${slot}(${slotRecs.length}次)` : `外援·Codex #${slot}`,
+          effort: "max",
+          subtag: "gpt-6.3-astra",
+          extGate: slotMeta,
+          r: 25,
+          baseX: cx + 252 + (slot - 1) * 192,
+          baseY: 294,
+          ctx: 0,
+          dimmedTone: false
+        });
       });
-      addEdge(chiefNodeId, "NODE_EXTERNAL_CODEX", extGate.edgeKind, extGate.edgeLabel, !extGate.approved);
+      addEdge(chiefNodeId, "NODE_EXTERNAL_CODEX_1", extGate.edgeKind, extGate.edgeLabel, !extGate.approved);
+      addEdge("NODE_EXTERNAL_CODEX_1", "NODE_EXTERNAL_CODEX_2", "external", "并发#2", false);
+      addEdge("NODE_EXTERNAL_CODEX_2", "NODE_EXTERNAL_CODEX_3", "external", "并发#3", false);
 
       const roleCmdLabel = {
         survey_synthesizer: "阶段1·综述",
@@ -551,7 +577,7 @@
         });
       } else if (showGovRow) {
         hoNodeId = "NODE_HANDOFF_STANDBY";
-        addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "待命·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
+        addNode({ id: hoNodeId, kind: "standby_gov", role_id: "handoff_auditor", title: "工作交接审核员", effort: "high", subtag: "常备3席·70%10闸", r: 23, baseX: hoX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
       if (archs.length) {
         archs.forEach((ar, i) => {
@@ -562,7 +588,7 @@
         });
       } else if (showGovRow) {
         archNodeId = "NODE_ARCHIVIST_STANDBY";
-        addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "待命·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
+        addNode({ id: archNodeId, kind: "standby_gov", role_id: "archivist_scribe", title: "学术档案与沉淀编纂员", effort: "high", subtag: "常备3席·封存尸检", r: 22, baseX: archX, baseY: bottomY, ctx: 0, dimmedTone: true });
       }
       if (hoNodeId && archNodeId) {
         addEdge(hoNodeId, archNodeId, (hoAud && arch) ? "archive" : "killed", "10闸过审→沉淀", false);

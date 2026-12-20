@@ -1,5 +1,14 @@
     function renderExternalExpertDrawer() {
-      const items = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const allItems = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const getSlot = (c, idx) => {
+        const s = Number(c && c.expert_slot);
+        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : (1 + (idx % 3));
+      };
+      const slotCounts = { 1: 0, 2: 0, 3: 0 };
+      allItems.forEach((c, idx) => { slotCounts[getSlot(c, idx)] += 1; });
+      const activeSlot = [1, 2, 3].includes(ui.selectedExternalSlot) ? ui.selectedExternalSlot : 0;
+      const items = activeSlot ? allItems.filter((c, idx) => getSlot(c, idx) === activeSlot) : allItems;
+      const slotArg = activeSlot ? `, expert_slot=${activeSlot}` : "";
       const extGate = getExternalGateMeta();
       const extCls = (v) => ["ADVISORY_PASS", "APPROVE", "ARBITRATION_APPROVED"].includes(v) ? "pill-emerald" : ["ADVISORY_CONCERNS", "REVISE", "STALE"].includes(v) ? "pill-amber" : ["ADVISORY_BLOCKER", "REJECT_FATAL", "ARBITRATION_NEEDED", "ERROR"].includes(v) ? "pill-rose" : v === "DISCUSSION_NOTE" ? "pill-cyan" : "pill-blue";
       const STAGE_GATE_KINDS = {
@@ -51,13 +60,17 @@
                   ${renderRoleSVG("external_expert", 46, "blue")}
                   <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-1.5">
-                      <span class="text-sm font-semibold xq-blue">外援专家 · Codex</span>
+                      <span class="text-sm font-semibold xq-blue">外援专家 · Codex${activeSlot ? ` #${activeSlot}` : "（3 槽位并发池）"}</span>
                       <span class="pill pill-blue mono">max</span>
                       <span class="pill pill-blue mono">gpt-6.3-astra</span>
                       <span class="pill pill-slate">只读·联网检索</span>
                       <span class="pill ${extGate.pillCls} mono">${esc(extGate.badgeText)}</span>
                     </div>
-                    <div class="xq-muted">v13.0 蓝色常驻联网审稿闸门：免 70% 生命周期换代 · 阶段 1–7 全必过 + PERF_OPT 算子指纹锁 + SHA-256 防偷改 + 10 轮返修仲裁熔断（已记录 ${items.length} 次）</div>
+                    <div class="xq-muted">v13.0 蓝色常驻联网审稿池（3 个并发槽位）：免 70% 换代 · 阶段 1–7 全必过 + PERF_OPT 算子指纹锁 + SHA-256 防偷改 + 10 轮返修仲裁熔断（当前显示 ${items.length}/${allItems.length} 次）</div>
+                    <div class="flex flex-wrap gap-1 pt-1">
+                      <button class="btn py-0 px-2 ${activeSlot === 0 ? "btn-blue-soft" : ""}" data-ext-slot="0">全部槽位 (${allItems.length})</button>
+                      ${[1, 2, 3].map(s => `<button class="btn py-0 px-2 ${activeSlot === s ? "btn-blue-soft" : ""}" data-ext-slot="${s}">外援 #${s} (${slotCounts[s]})</button>`).join("")}
+                    </div>
                   </div>
                 </div>
                 <button class="btn py-1 px-2.5" data-close-drawer="1">✕</button>
@@ -75,11 +88,11 @@
               <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="xq-blue font-semibold">🛡 正式送审（挂闸门·绑指纹）：</span>
-                  ${gateKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=GATE_REVIEW, kind=${k}) 自动打包证据并绑定 SHA-256 指纹正式审核，返回结构化 JSON 裁定并刷新大屏">📋 ${lbl}</button>`).join("")}
+                  ${gateKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=GATE_REVIEW, kind=${k}${slotArg}) 自动打包证据并绑定 SHA-256 指纹正式审核，返回结构化 JSON 裁定并刷新大屏">📋 ${lbl}</button>`).join("")}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="xq-cyan font-semibold">💬 自由讨论（永不碰闸门）：</span>
-                  ${chatKinds.map(([k, lbl]) => `<button class="btn py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=DISCUSSION, kind=${k}) 进行实时联网协作讨论（不触碰阶段闸门）">💬 ${lbl}</button>`).join("")}
+                  ${chatKinds.map(([k, lbl]) => `<button class="btn py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=DISCUSSION, kind=${k}${slotArg}) 进行实时联网协作讨论（不触碰阶段闸门）">💬 ${lbl}</button>`).join("")}
                 </div>
               </div>
             </div>
@@ -119,7 +132,7 @@
 
     function renderAgentDrawer() {
       if (!ui.selectedAgentId) return "";
-      if (ui.selectedAgentId === "NODE_EXTERNAL_CODEX") return renderExternalExpertDrawer();
+      if (ui.selectedAgentId === "NODE_EXTERNAL_CODEX" || /^NODE_EXTERNAL_CODEX_[1-3]$/.test(ui.selectedAgentId)) return renderExternalExpertDrawer();
       const ag = asArr(STATE.agents).find(a => a && a.agent_id === ui.selectedAgentId);
       if (!ag) return "";
       const p = safeNum(ag.context_pct, 0);
@@ -303,6 +316,7 @@
     function bindEvents() {
       const root = document.getElementById("app");
       root.querySelectorAll("[data-switch-tab]").forEach(el => el.addEventListener("click", () => { ui.tab = el.dataset.switchTab; ui.selectedAgentId = null; renderFull(); }));
+      root.querySelectorAll("[data-ext-slot]").forEach(el => el.addEventListener("click", () => { ui.selectedExternalSlot = Number(el.dataset.extSlot) || 0; renderFull(); }));
       root.querySelectorAll("[data-close-drawer]").forEach(el => el.addEventListener("click", () => { ui.selectedAgentId = null; renderFull(); }));
       root.querySelectorAll("[data-drawer-tab]").forEach(el => el.addEventListener("click", () => { ui.drawerTab = el.dataset.drawerTab; renderFull(); }));
       root.querySelectorAll("[data-close-modal]").forEach(el => el.addEventListener("click", () => { ui.modal = null; renderFull(); }));
@@ -359,7 +373,14 @@
             svg.querySelectorAll(".net-node").forEach(nd => nd.classList.remove("dimmed"));
           });
           nodeEl.addEventListener("click", () => {
-            if (kind === "agent" || kind === "external_expert") { ui.selectedAgentId = nid; ui.drawerTab = "io"; renderFull(); }
+            if (kind === "external_expert") {
+              const m = String(nid).match(/^NODE_EXTERNAL_CODEX_([1-3])$/);
+              ui.selectedExternalSlot = m ? Number(m[1]) : 0;
+              ui.selectedAgentId = nid;
+              ui.drawerTab = "io";
+              renderFull();
+            }
+            else if (kind === "agent") { ui.selectedAgentId = nid; ui.drawerTab = "io"; renderFull(); }
             else if (kind === "papers") { ui.tab = "papers"; renderFull(); }
             else if (kind === "vault") { ui.tab = "vault"; renderFull(); }
             else if (kind === "standby_gov") {

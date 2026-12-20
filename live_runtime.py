@@ -231,6 +231,8 @@ EXTERNAL_MANDATORY_STAGES = {
 }
 EXTERNAL_OPTIONAL_STAGES = {"IDLE"}
 EXTERNAL_MAX_REVISE_ROUNDS = 10
+GOVERNANCE_PAIR_POOL_SIZE = 3   # 默认常备 3 对并行池（3 位工作交接审核员 + 3 位学术档案与沉淀编纂员）
+EXTERNAL_EXPERT_POOL_SIZE = 3   # 默认常备 3 个并发蓝色常驻联网外援槽位（Codex #1/#2/#3）
 
 # 七阶段严格专职子 Agent 隔离表：每个专业角色仅归属唯一阶段，严禁跨阶段混用！
 STAGE_DEDICATED_ROLES: dict[str, tuple[str, ...]] = {
@@ -3921,6 +3923,31 @@ def get_external_consults(state: dict[str, Any], *, kind: str = "") -> list[dict
     return [x for x in items if str(x.get("kind") or "").upper() == clean_k]
 
 
+def get_external_expert_pool_status(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """返回 3 个并发蓝色常驻联网外援槽位（Codex #1/#2/#3）的统计与最新记录摘要。"""
+    consults = [c for c in state.get("external_consults", []) if isinstance(c, dict)]
+    out: list[dict[str, Any]] = []
+    for slot in range(1, EXTERNAL_EXPERT_POOL_SIZE + 1):
+        slot_recs = []
+        for idx, c in enumerate(consults):
+            raw_s = c.get("expert_slot")
+            eff_s = raw_s if (isinstance(raw_s, int) and not isinstance(raw_s, bool) and 1 <= raw_s <= EXTERNAL_EXPERT_POOL_SIZE) else (1 + (idx % EXTERNAL_EXPERT_POOL_SIZE))
+            if eff_s == slot:
+                slot_recs.append(c)
+        latest = slot_recs[0] if slot_recs else None
+        out.append({
+            "slot": slot,
+            "node_id": f"NODE_EXTERNAL_CODEX_{slot}",
+            "consult_count": len(slot_recs),
+            "latest_consult_id": str(latest.get("consult_id") or "") if latest else "",
+            "latest_verdict": str(latest.get("verdict") or "") if latest else "",
+            "latest_mode": str(latest.get("mode") or "") if latest else "",
+            "latest_kind": str(latest.get("kind") or "") if latest else "",
+            "latest_title": str(latest.get("title") or "") if latest else "",
+        })
+    return out
+
+
 def consult_external_expert(
     state: dict[str, Any],
     *,
@@ -3929,6 +3956,7 @@ def consult_external_expert(
     question: str,
     mode: str = "",
     experiment_id: str = "",
+    expert_slot: Optional[int] = None,
     requested_by: str = "唯一科研主管",
     workdir: str | Path = "",
     attached_files: Optional[list[str]] = None,
@@ -3987,6 +4015,20 @@ def consult_external_expert(
 
     if not isinstance(enable_web_search, bool):
         raise ValueError(f"INVALID_WEB_SEARCH_FLAG: enable_web_search 必须为布尔值（当前 {enable_web_search!r}）！")
+    if expert_slot is not None:
+        if isinstance(expert_slot, bool) or not isinstance(expert_slot, int) or not (1 <= expert_slot <= EXTERNAL_EXPERT_POOL_SIZE):
+            raise ValueError(f"INVALID_EXTERNAL_EXPERT_SLOT: expert_slot 必须为 1..{EXTERNAL_EXPERT_POOL_SIZE} 的整数（当前 {expert_slot!r}）！")
+        resolved_slot = expert_slot
+    else:
+        existing_th = state["external_expert_threads"].get(target_key) if eff_mode == "GATE_REVIEW" else None
+        prev_slot = existing_th.get("expert_slot") if isinstance(existing_th, dict) else None
+        if isinstance(prev_slot, int) and not isinstance(prev_slot, bool) and 1 <= prev_slot <= EXTERNAL_EXPERT_POOL_SIZE:
+            resolved_slot = prev_slot
+        elif eff_mode == "GATE_REVIEW":
+            resolved_slot = 1 + (len(state["external_expert_threads"]) % EXTERNAL_EXPERT_POOL_SIZE)
+        else:
+            existing_cnt = len(state.get("external_consults") or []) if isinstance(state.get("external_consults"), list) else 0
+            resolved_slot = 1 + (existing_cnt % EXTERNAL_EXPERT_POOL_SIZE)
     if eff_mode == "GATE_REVIEW":
         if curr_stage in PER_EXPERIMENT_STAGES:
             iter_exps = [
@@ -4064,6 +4106,7 @@ def consult_external_expert(
     rec["stage"] = curr_stage
     rec["iteration"] = curr_iter
     rec["target_key"] = target_key
+    rec["expert_slot"] = resolved_slot
     rec["lifecycle_exempt"] = EXTERNAL_EXPERT_LIFECYCLE_EXEMPT
     rec["dropped_files"] = list(dropped_files)
 
@@ -4077,6 +4120,7 @@ def consult_external_expert(
             # 工具超时/失败绝不能抹除上一轮未闭环 open_issues / file_hashes，也不虚增有效审稿轮次
             state["external_expert_threads"][target_key] = {
                 "session_id": rec.get("session_id") or prev_t.get("session_id", ""),
+                "expert_slot": resolved_slot,
                 "round": max(0, _safe_nonneg_int(prev_t.get("round"), 0)),
                 "open_issues": list(prev_t.get("open_issues") or []),
                 "file_hashes": dict(prev_t.get("file_hashes") or {}),
@@ -4105,6 +4149,7 @@ def consult_external_expert(
                     seen_bids.add(oid)
             state["external_expert_threads"][target_key] = {
                 "session_id": rec.get("session_id") or prev_t.get("session_id", ""),
+                "expert_slot": resolved_slot,
                 "round": rec["review_round"],
                 "open_issues": [] if rec["approved"] else open_issues,
                 "file_hashes": rec.get("file_hashes") or {},
@@ -4142,7 +4187,7 @@ def consult_external_expert(
         target_label=f"[{eff_mode}/{rec['kind']}{(':' + clean_eid) if clean_eid else ''}] {rec['title']}",
         action=f"EXTERNAL_CODEX_{rec['verdict']}",
         detail=(
-            f"{gate_note} [{rec['consult_id']}] R{rec['review_round']} "
+            f"{gate_note} [{rec['consult_id']}] slot=#{resolved_slot} R{rec['review_round']} "
             f"({rec['model']}/{rec['effort']}, web={rec.get('web_search_enabled', True)}, {rec['duration_sec']}s, stage={curr_stage}, iter=#{curr_iter}, "
             f"files={len(rec.get('file_hashes') or {})}{(' · 移除了上轮文件:' + ','.join(dropped_files)) if dropped_files else ''}, session={rec.get('session_id','')[:12] or 'N/A'}) {rec['summary']}"
         ),
