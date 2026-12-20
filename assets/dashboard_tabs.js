@@ -455,7 +455,7 @@
             </div>
             <button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, mode=GATE_REVIEW) 只读正式送审当前阶段产出并输出结构化 JSON 裁定，写入大屏">📋 正式送审指令</button>
           </div>
-          ${perExpKeys.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="xq-muted">分实验组独立闸门（阶段 4/5/6）：</span>${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; const cls = ev.status === "APPROVED" ? "pill-emerald" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"; return `<span class="pill ${cls} mono">${esc(k)}: ${esc(ev.status)}${ev.open_blocker_count ? `(${ev.open_blocker_count})` : ""}</span>`; }).join("")}</div>` : ""}
+          ${perExpKeys.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="xq-muted">分实验组独立闸门（阶段 4/5/6）：</span>${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; const pss = ev.per_slot_status || {}; const vTxt = pss.required_count ? ` ${safeNum(pss.approved_count, 0)}/${safeNum(pss.required_count, 3)}` : ""; const cls = ev.status === "APPROVED" ? "pill-emerald" : ev.status === "RUNNING" ? "pill-cyan" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "CONFLICT", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"; return `<span class="pill ${cls} mono">${esc(k)}: ${esc(ev.status)}${esc(vTxt)}${ev.open_blocker_count ? `(${ev.open_blocker_count})` : ""}</span>`; }).join("")}</div>` : ""}
           ${extConsults.length ? extConsults.map(c => {
             const bis = asArr(c.blocking_issues).filter(b => b && typeof b === "object");
             const mns = asArr(c.minor_notes).filter(m => m && typeof m === "object");
@@ -466,7 +466,7 @@
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="pill ${extCls(c.verdict)} mono">${esc(c.verdict)}</span>
                   <span class="pill ${c.mode === "DISCUSSION" ? "pill-cyan" : "pill-blue"} mono">${esc(c.mode || "GATE_REVIEW")}</span>
-                  <span class="pill pill-slate mono">槽#${(Number.isInteger(Number(c.expert_slot)) && Number(c.expert_slot) >= 1 && Number(c.expert_slot) <= 3) ? Number(c.expert_slot) : 1}</span>
+                  <span class="pill pill-slate mono">槽#${getExtSlot(c)}</span>
                   ${c.shard_scope ? `<span class="pill pill-cyan">${esc(clipVisual(c.shard_scope, 20))}</span>` : ""}
                   <span class="mono font-semibold xq-blue">${esc(c.consult_id)}</span>
                   <span class="pill pill-slate mono">${esc(c.kind)}${c.review_round ? `·R${safeNum(c.review_round, 1)}` : ""}</span>
@@ -485,7 +485,7 @@
               ${c.report_md_path ? `<div class="mono xq-muted">落盘报告：${esc(c.report_md_path)}</div>` : ""}
               ${c.live_log_path ? `<div class="mono xq-muted">流式日志：${esc(c.live_log_path)}</div>` : ""}
             </div>`;
-          }).join("") : `<div class="xq-muted text-center p-2">尚无外援审核记录。阶段 1–7 推进前均须获蓝色联网外援「外援·Codex」APPROVE（阶段 0 按需）；点击主图主管右侧蓝色节点可切换「正式送审」或「协作讨论」。</div>`}
+          }).join("") : `<div class="xq-muted text-center p-2">尚无外援审核记录。阶段 1–7 推进前均须通过 consult_external_expert_parallel() 完成 3 槽分片审查并获 3/3 全票 APPROVE（阶段 0 按需）；点击主图主管右侧蓝色节点可切换「正式送审」或「协作讨论」。</div>`}
         </div>`;
       return `
         <div class="space-y-3 text-xs">

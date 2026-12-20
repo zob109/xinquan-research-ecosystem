@@ -1240,6 +1240,7 @@ def emergency_stop(
         ag["state_detail"] = f"全局急停冻结：{reason[:60]}"
     state["global_frozen"] = True
     state["freeze_reason"] = reason
+    state["external_expert_running"] = {}
     _sync_active_chief_pointers(state)
     append_log(
         state,
@@ -1404,6 +1405,8 @@ def adopt_workspace_in_new_session(
     if unfreeze:
         state["global_frozen"] = False
         state["freeze_reason"] = ""
+    # 接管新会话时清理前序会话残留的外援 RUNNING 心跳，防止蓝线永久空转
+    state["external_expert_running"] = {}
 
     best_singleton_id: dict[str, str] = {}
     for srole in SINGLETON_ROLES:
@@ -2572,8 +2575,16 @@ def get_external_expert_gate_status(
             agg["target_key"] = _external_target_key(target_stage, target_iter, "")
             agg["approved"] = all(v["approved"] for v in per_exp.values())
             agg["open_blocker_count"] = sum(v["open_blocker_count"] for v in per_exp.values())
-            agg["open_blockers"] = [b for v in per_exp.values() for b in v["open_blockers"]]
-            agg["stale_files"] = [sf for v in per_exp.values() for sf in v["stale_files"]]
+            agg["open_blockers"] = [
+                {**b, "experiment_id": b.get("experiment_id") or v["experiment_id"]}
+                for v in per_exp.values()
+                for b in v["open_blockers"]
+            ]
+            agg["stale_files"] = [
+                {**sf, "experiment_id": sf.get("experiment_id") or v["experiment_id"]}
+                for v in per_exp.values()
+                for sf in v["stale_files"]
+            ]
             agg["conflict_detected"] = any(v["conflict_detected"] for v in per_exp.values())
             agg["arbitration_needed"] = any(v["arbitration_needed"] for v in per_exp.values())
             agg["stage_consult_count"] = sum(
@@ -2831,8 +2842,9 @@ def advance_stage(
             primary_wd = str(BASE_DIR)
             for s in EXTERNAL_GATE_REQUIRED_SLOTS:
                 _, th = _lookup_external_slot_thread(state, "PERF_OPT", curr_iter, eid, s)
-                s_hashes = dict(th["file_hashes"]) if (isinstance(th, dict) and isinstance(th.get("file_hashes"), dict) and th["file_hashes"]) else {}
-                s_cid = str(th.get("last_consult_id") or "") if isinstance(th, dict) else ""
+                th_approved = isinstance(th, dict) and _canonical_external_verdict(str(th.get("last_verdict") or "")) in ("APPROVE", "ARBITRATION_APPROVED")
+                s_hashes = dict(th["file_hashes"]) if (th_approved and isinstance(th.get("file_hashes"), dict) and th["file_hashes"]) else {}
+                s_cid = str(th.get("last_consult_id") or "") if th_approved else ""
                 prev_g = next(
                     (
                         c for c in state.get("external_consults", [])
@@ -2878,6 +2890,11 @@ def advance_stage(
                     "locked_at": now_ts(),
                 }
 
+    if isinstance(state.get("external_expert_running"), dict):
+        state["external_expert_running"] = {
+            k: v for k, v in state["external_expert_running"].items()
+            if isinstance(v, dict) and str(v.get("stage") or "").strip() != curr_stage
+        }
     state["research_stage"] = next_stage
     state["stage_gate"] = {
         "stage": next_stage,
@@ -3133,6 +3150,7 @@ def rewind_stage(
                 exp["killed_at"] = now_ts()
 
     # 3. 封存并准备回收所有归属阶段 >= target_idx 的非治理专职子会话（保护科研主管存活！）
+    state["external_expert_running"] = {}
     protected_cids = {
         str(state.get("router_conversation_id") or ""),
         str(state.get("active_chief_conversation_id") or ""),
@@ -4475,14 +4493,14 @@ def _prepare_external_consult_request(
                 if norm_af not in seen_norm:
                     all_files.append(af)
                     seen_norm.add(norm_af)
+        _, prev_thread = _lookup_external_slot_thread(state, curr_stage, curr_iter, clean_eid, resolved_slot)
+        if prev_thread and not clean_scope:
+            clean_scope = str(prev_thread.get("shard_scope") or "").strip()
         if clean_scope:
             scope_header = f"【本槽位分片审查范围（外援·Codex #{resolved_slot}）】{clean_scope}\n请重点针对本分片范围逐项严审，并在 JSON `blocking_issues` / `summary` 中保持精确文件行号溯源。"
             eff_extra = f"{scope_header}\n\n{eff_extra}".strip() if eff_extra else scope_header
 
-        _, prev_thread = _lookup_external_slot_thread(state, curr_stage, curr_iter, clean_eid, resolved_slot)
         if prev_thread:
-            if not clean_scope:
-                clean_scope = str(prev_thread.get("shard_scope") or "").strip()
             if not fresh_session and not eff_resume and prev_thread.get("session_id"):
                 eff_resume = str(prev_thread["session_id"]).strip()
             review_round = _safe_nonneg_int(prev_thread.get("round"), 0) + 1
@@ -4818,15 +4836,22 @@ def consult_external_expert_parallel(
     if isinstance(max_workers, bool) or not isinstance(max_workers, int) or max_workers < 1:
         raise ValueError(f"INVALID_MAX_WORKERS: max_workers 必须为 >=1 的整数（当前 {max_workers!r}）！")
 
-    prepared: list[dict[str, Any]] = []
+    # 两遍分配：先锁定显式指定 expert_slot 的任务，再给未指定槽位的任务自动分配空闲槽（杜绝 [None, 1] 误碰撞！）
     reserved_slots: set[int] = set()
-    seen_gate_keys: set[str] = set()
     for idx, raw_task in enumerate(tasks):
         if not isinstance(raw_task, dict):
             raise ValueError(f"INVALID_PARALLEL_TASK: tasks[{idx}] 必须为字典！")
+        exp_s = raw_task.get("expert_slot")
+        if exp_s is not None:
+            reserved_slots.add(_normalize_external_slot(exp_s))  # type: ignore[arg-type]
+
+    prepared: list[dict[str, Any]] = []
+    auto_reserved: set[int] = set(reserved_slots)
+    seen_gate_keys: set[str] = set()
+    for idx, raw_task in enumerate(tasks):
         t = dict(raw_task)
         t.pop("record_to_state", None)
-        req = _prepare_external_consult_request(state, reserved_slots=reserved_slots, **t)
+        req = _prepare_external_consult_request(state, reserved_slots=auto_reserved, **t)
         slot = req["expert_slot"]
         if req["mode"] == "GATE_REVIEW":
             if req["target_key"] in seen_gate_keys:
@@ -4834,15 +4859,20 @@ def consult_external_expert_parallel(
                     f"DUPLICATE_PARALLEL_EXTERNAL_SLOT: 并发批次中存在重复门控目标 {req['target_key']}，请为每个分片指定不同 expert_slot (1/2/3)！"
                 )
             seen_gate_keys.add(req["target_key"])
-        reserved_slots.add(slot)
+        auto_reserved.add(slot)
         prepared.append(req)
 
     run_tok = mk_id("PAR")
     if mark_running:
+        marked_slots: set[int] = set()
         for req in prepared:
+            s = req["expert_slot"]
+            # 同槽混跑 GATE_REVIEW 与 DISCUSSION 时优先展示 GATE_REVIEW 运行态
+            if s in marked_slots and req["mode"] != "GATE_REVIEW":
+                continue
             mark_external_expert_slot_running(
                 state,
-                expert_slot=req["expert_slot"],
+                expert_slot=s,
                 stage=req["stage"],
                 iteration=req["iteration"],
                 experiment_id=req["experiment_id"],
@@ -4853,6 +4883,7 @@ def consult_external_expert_parallel(
                 run_token=run_tok,
                 persist=False,
             )
+            marked_slots.add(s)
         save_state(state)
         if render_on_start:
             try:
@@ -4861,6 +4892,7 @@ def consult_external_expert_parallel(
                 pass
 
     results: list[dict[str, Any]] = [{} for _ in prepared]
+    merge_done = False
     try:
         workers = min(max_workers, len(prepared))
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -4923,10 +4955,16 @@ def consult_external_expert_parallel(
         if mark_running:
             for req in prepared:
                 clear_external_expert_slot_running(state, expert_slot=req["expert_slot"], run_token=run_tok, persist=False)
+            if not merge_done:
+                try:
+                    save_state(state)
+                except OSError:
+                    pass
 
     merged: list[dict[str, Any]] = []
     for rec in results:
         merged.append(record_external_consult_result(state, rec, persist=False, run_token=run_tok))
+    merge_done = True
     save_state(state)
     return merged
 

@@ -171,6 +171,12 @@
       return hasOwn(map, roleId) ? map[roleId] : map.literature_scout;
     }
 
+    // 历史未标注 expert_slot 的记录默认严格归属 1 号槽位，绝不假均摊到 2/3 号槽位（拒绝 bool/字符串）
+    function getExtSlot(c) {
+      const s = c && c.expert_slot;
+      return (typeof s === "number" && Number.isInteger(s) && s >= 1 && s <= 3) ? s : 1;
+    }
+
     function mapExtSlotVisual(sObj, slot) {
       const st = asStr(sObj?.status || "PENDING").toUpperCase();
       const obCnt = safeNum(sObj?.open_blocker_count ?? asArr(sObj?.open_blockers).length, 0);
@@ -204,10 +210,6 @@
         ? STATE.external_gate_snapshot
         : null;
       const optionalStages = new Set(["IDLE"]);
-      const getExtSlot = (c) => {
-        const s = Number(c && c.expert_slot);
-        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : 1;
-      };
       const mapCanonical = (v) => {
         const up = asStr(v).trim().toUpperCase();
         if (up === "ADVISORY_PASS" || up === "APPROVE" || up === "PASS") return "APPROVE";
@@ -351,7 +353,7 @@
           activeExps.forEach(e => {
             const eid = asStr(e.exp_id).trim();
             const r = evalOne(eid);
-            perExp[eid] = { status: r.status, approved: r.approved, open_blocker_count: r.openBlockers.length, arbitration_needed: r.arbitrationNeeded, per_slot: r.perSlot, per_slot_status: r.perSlotStatus };
+            perExp[eid] = { status: r.status, approved: r.approved, open_blocker_count: r.openBlockers.length, arbitration_needed: r.arbitrationNeeded, conflict_detected: r.conflictDetected, per_slot: r.perSlot, per_slot_status: r.perSlotStatus };
           });
           const worst = prio.find(st => activeExps.some(e => perExp[asStr(e.exp_id).trim()].status === st)) || "APPROVED";
           const wEid = asStr(activeExps.find(e => perExp[asStr(e.exp_id).trim()].status === worst).exp_id).trim();
@@ -499,18 +501,14 @@
       }
 
       const allExtConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
-      // 历史未标注 expert_slot 的记录全部归属 1 号槽位，绝不假均摊到新建的 2/3 号空闲槽位！
-      const getExtSlot = (c) => {
-        const s = Number(c && c.expert_slot);
-        return (Number.isInteger(s) && s >= 1 && s <= 3) ? s : 1;
-      };
       const extBusY = 250;
       const extJunctionX = cx + 136;
       [1, 2, 3].forEach((slot) => {
         const slotRecs = allExtConsults.filter((c) => getExtSlot(c) === slot);
         const slotObj = (extGate.perSlot && typeof extGate.perSlot[String(slot)] === "object") ? extGate.perSlot[String(slot)] : null;
         const vis = mapExtSlotVisual(slotObj, slot);
-        const isSlotRunning = Boolean(slotObj && slotObj.status === "RUNNING");
+        const isSlotRunning = Boolean(slotObj && (slotObj.status === "RUNNING" || slotObj.running));
+        const isDiscRunning = isSlotRunning && asStr(slotObj?.running_mode || "").toUpperCase() === "DISCUSSION";
         const slotMeta = {
           ...extGate,
           status: asStr(slotObj?.status || "PENDING").toUpperCase(),
@@ -520,7 +518,7 @@
           badgeColor: vis.badgeColor,
           pillCls: vis.pillCls,
           subLine: vis.subLine,
-          edgeLabel: vis.edgeLabel,
+          edgeLabel: isDiscRunning ? `槽#${slot}讨论中` : vis.edgeLabel,
           edgeKind: vis.edgeKind,
           running: isSlotRunning,
           shardScope: asStr(slotObj?.shard_scope || ""),
@@ -534,7 +532,7 @@
           external_slot: slot,
           title: slotRecs.length ? `外援·Codex #${slot}(${slotRecs.length}次)` : `外援·Codex #${slot}`,
           effort: "max",
-          subtag: isSlotRunning ? "● 审稿中" : "gpt-6.3-astra",
+          subtag: isSlotRunning ? (isDiscRunning ? "● 讨论中" : "● 审稿中") : "gpt-6.3-astra",
           extGate: slotMeta,
           r: 25,
           baseX: nx,
@@ -544,9 +542,9 @@
         });
         const chiefNode = byId[chiefNodeId];
         if (slot === 1) {
-          addEdge(chiefNodeId, nid, vis.edgeKind, vis.edgeLabel, isSlotRunning, {
+          addEdge(chiefNodeId, nid, vis.edgeKind, slotMeta.edgeLabel, isSlotRunning, {
             customPath: `M ${chiefNode.x + chiefNode.r + 5} ${chiefY} L ${nx - 34} ${chiefY}`,
-            labelX: cx + 92,
+            labelX: cx + 84,
             labelY: chiefY,
           });
         } else {

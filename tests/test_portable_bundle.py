@@ -3966,6 +3966,71 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("外援全票门控：", leg_html)
             self.assertIn("per_slot_status", leg_html)
 
+            # 8. Audit bugfix regressions:
+            # (a) Round 2 omitting shard_scope MUST still inherit prev_thread shard_scope into prompt header!
+            st_inh = lr.create_empty_state(router_conversation_id="r-inh", artifact_dir=td)
+            st_inh["research_stage"] = "EXP_PLAN"
+            inh_inputs: list[str] = []
+            def _cap_runner(payload, sid):
+                reply = "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+                def _r(cmd, **kw):
+                    inh_inputs.append(str(kw.get("input", "")))
+                    pathlib.Path(cmd[cmd.index("-o") + 1]).write_text(reply, encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 0, stdout="\n".join([
+                        json.dumps({"type": "thread.started", "thread_id": sid}),
+                        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": reply}}),
+                    ]), stderr="")
+                return _r
+            lr.consult_external_expert(st_inh, kind="PLAN_REVIEW", expert_slot=2, shard_scope="显存与通信开销", title="R1", question="q1", workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "REVISE", "summary": "r1"}, "55555555-5555-5555-5555-555555555555"))
+            lr.consult_external_expert(st_inh, kind="PLAN_REVIEW", expert_slot=2, title="R2", question="q2", workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "APPROVE", "summary": "r2"}, "55555555-5555-5555-5555-555555555555"))
+            self.assertIn("显存与通信开销", inh_inputs[-1])
+
+            # (b) Two-pass parallel slot allocation: [None, 1] assigns task 0 to slot 2 without false collision!
+            par_mix = lr.consult_external_expert_parallel(
+                st_inh,
+                [
+                    {"kind": "PLAN_REVIEW", "expert_slot": None, "title": "auto slot", "question": "q", "workdir": base, "codex_bin": "codex", "runner": _cap_runner({"verdict": "APPROVE", "summary": "auto"}, "66666666-6666-6666-6666-666666666661")},
+                    {"kind": "PLAN_REVIEW", "expert_slot": 1, "title": "explicit slot 1", "question": "q", "workdir": base, "codex_bin": "codex", "runner": _cap_runner({"verdict": "APPROVE", "summary": "s1"}, "66666666-6666-6666-6666-666666666662")},
+                ],
+                max_workers=2,
+            )
+            self.assertEqual([r["expert_slot"] for r in par_mix], [2, 1])
+
+            # (c) Lifecycle hooks clear stuck external_expert_running markers
+            lr.mark_external_expert_slot_running(st_inh, expert_slot=1, stage="EXP_PLAN", mode="GATE_REVIEW", title="stuck", persist=False)
+            lr.emergency_stop(st_inh, reason="stop clears running")
+            self.assertEqual(st_inh["external_expert_running"], {})
+            st_inh = lr.resume_ecosystem(st_inh, note="resume")
+            lr.mark_external_expert_slot_running(st_inh, expert_slot=3, stage="EXP_PLAN", mode="GATE_REVIEW", title="stuck2", persist=False)
+            st_inh, _ = lr.rewind_stage(st_inh, "SURVEY", reason="reset", rewind_kind="SCOPE_RESET")
+            self.assertEqual(st_inh["external_expert_running"], {})
+            lr.mark_external_expert_slot_running(st_inh, expert_slot=2, stage="SURVEY", mode="GATE_REVIEW", title="stuck3", persist=False)
+            st_inh = lr.adopt_workspace_in_new_session(st_inh, router_conversation_id="r-adopt-clear", artifact_dir=td, live_subagents=[])
+            self.assertEqual(st_inh["external_expert_running"], {})
+
+            # (d) PERF_OPT -> EXP_EXECUTION override lock MUST ignore rejected (REVISE) thread hashes
+            st_ov = lr.create_empty_state(router_conversation_id="r-ov", artifact_dir=td)
+            st_ov["research_stage"] = "PERF_OPT"
+            lr.register_experiment(st_ov, exp_id="EXP-OV", name="OverrideLock")
+            bad_f = base / "rejected_draft.py"
+            ok_f = base / "approved_op.py"
+            bad_f.write_text("# rejected\n", encoding="utf-8")
+            ok_f.write_text("# approved\n", encoding="utf-8")
+            lr.consult_external_expert(st_ov, kind="PERF_OPT_REVIEW", experiment_id="EXP-OV", expert_slot=1, title="ok1", question="q", attached_files=[str(ok_f)], workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "APPROVE", "summary": "ok"}, "77777777-7777-7777-7777-777777777771"))
+            lr.consult_external_expert(st_ov, kind="PERF_OPT_REVIEW", experiment_id="EXP-OV", expert_slot=2, title="rej2", question="q", attached_files=[str(bad_f)], workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "REVISE", "summary": "bad", "blocking_issues": [{"id": "B9", "description": "slow", "status": "OPEN"}]}, "77777777-7777-7777-7777-777777777772"))
+            st_ov, _ = lr.advance_stage(st_ov, "EXP_EXECUTION", supreme_override_reason="test lock skips rejected")
+            self.assertEqual(set(st_ov["perf_locked_hashes"]["iter1#EXP-OV"]["file_hashes"].keys()), {"approved_op.py"})
+
+            # (e) Multi-experiment aggregate tags experiment_id on stale_files & open_blockers
+            bad_f.write_text("# changed\n", encoding="utf-8")
+            st_me = lr.create_empty_state(router_conversation_id="r-me", artifact_dir=td)
+            st_me["research_stage"] = "CODE_IMPL"
+            lr.register_experiment(st_me, exp_id="EXP-A", name="A")
+            lr.register_experiment(st_me, exp_id="EXP-B", name="B")
+            lr.consult_external_expert(st_me, kind="CODE_REVIEW", experiment_id="EXP-A", expert_slot=1, title="a1", question="q", attached_files=[str(bad_f)], workdir=base, codex_bin="codex", runner=_cap_runner({"verdict": "REVISE", "summary": "bad", "blocking_issues": [{"id": "BA", "description": "bug A", "status": "OPEN"}]}, "88888888-8888-8888-8888-888888888881"))
+            g_me = lr.get_external_expert_gate_status(st_me)
+            self.assertEqual(g_me["open_blockers"][0]["experiment_id"], "EXP-A")
+
 
 if __name__ == "__main__":
     unittest.main()
