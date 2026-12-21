@@ -2602,7 +2602,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertEqual(rec["raw_verdict"], "ADVISORY_BLOCKER")
             self.assertEqual(rec["mode"], "GATE_REVIEW")
             self.assertEqual(rec["model"], "gpt-6.3-astra")
-            self.assertEqual(rec["effort"], "max")
+            self.assertEqual(rec["effort"], "high")
             self.assertEqual(rec["session_id"], "11111111-2222-3333-4444-555555555555")
             self.assertTrue(pathlib.Path(rec["report_md_path"]).is_file())
             self.assertTrue(pathlib.Path(rec["report_json_path"]).is_file())
@@ -4770,6 +4770,180 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             boot_u = lr.build_successor_bootstrap_prompt(disk_after_ooo, handoff_id="HO-UNCONSUMED", new_task_brief="Resume src/a.py")
             self.assertIn("U-1: dict blocker", boot_u)
             self.assertIn("纯字符串踩坑条目也应被注包", boot_u)
+
+    def test_v13_6_live_watcher_model_tiering_and_cross_shard_blocker_prune(self) -> None:
+        """v13.6: _infer_effort_from_model, global external_expert_effort/model inheritance, cross-shard blocker prune preserving unowned blockers, read-only live_context_watcher HTTP telemetry, CODE_REVIEW scope guardrail, and sync_to_workspace extra scripts."""
+        import hashlib
+        import subprocess
+        import sys
+        import urllib.request
+        from pathlib import Path
+
+        # 1. CODE_REVIEW template contains scope-convergence guardrail
+        import external_expert as ee
+        p_txt, _ = ee.build_expert_prompt(kind="CODE_REVIEW", title="Scope", question="check", mode="GATE_REVIEW")
+        self.assertIn("核心算法与实验主路径文件", p_txt)
+        self.assertIn("离线单线程静态辅助脚本", p_txt)
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            lr.set_base_dir(base)
+            fa = base / "src" / "a.py"
+            fb = base / "src" / "b.py"
+            cfg = base / "src" / "config.py"
+            fa.parent.mkdir(parents=True, exist_ok=True)
+            fa.write_text("# a\n", encoding="utf-8")
+            fb.write_text("# b\n", encoding="utf-8")
+            cfg.write_text("# cfg\n", encoding="utf-8")
+
+            st = lr.create_empty_state(project_name="v13.6 Upgrades", router_conversation_id="r-v136", artifact_dir=td)
+            self.assertEqual(st["external_expert_model"], "gpt-6.3-astra")
+            self.assertEqual(st["external_expert_effort"], "high")
+            st["research_stage"] = "CODE_IMPL"
+            lr.register_experiment(st, exp_id="EXP-1", name="E1")
+
+            # 2. _infer_effort_from_model on create AND update
+            ag = lr.upsert_agent(
+                st, agent_id="RE-H1", role_id="research_engineer",
+                experiment_id="EXP-1", model="Gemini Helium (XHigh)",
+                conversation_id="cid-reh1", live_state="running",
+            )
+            self.assertEqual(ag["thinking_effort"], "xhigh")
+            lr.upsert_agent(
+                st, agent_id="RE-H1", role_id="research_engineer",
+                experiment_id="EXP-1", model="Gemini Carbon (Medium)",
+                live_state="idle",
+            )
+            self.assertEqual(ag["thinking_effort"], "medium")
+
+            # 3. Global external_expert_effort / model inheritance + switching to max + running slot records model/effort
+            req_def = lr._prepare_external_consult_request(
+                st, kind="CODE_REVIEW", title="Default effort", question="q",
+                experiment_id="EXP-1", expert_slot=1, attached_files=[str(fa)],
+                auto_pack_evidence=False, workdir=base, codex_bin="codex",
+            )
+            self.assertEqual(req_def["model"], "gpt-6.3-astra")
+            self.assertEqual(req_def["effort"], "high")
+            st["external_expert_effort"] = "max"
+            st["external_expert_model"] = "gpt-6.3-astra-custom"
+            tok, req_p, _ = lr.prepare_and_mark_slot_async(
+                st, expert_slot=1, kind="CODE_REVIEW", title="Custom global",
+                question="q", experiment_id="EXP-1", attached_files=[str(fa)],
+                auto_pack_evidence=False, workdir=base, codex_bin="codex", render_now=False,
+            )
+            self.assertEqual(json.loads(req_p.read_text(encoding="utf-8"))["req"]["effort"], "max")
+            self.assertEqual(st["external_expert_running"]["1"]["effort"], "max")
+            self.assertEqual(st["external_expert_running"]["1"]["model"], "gpt-6.3-astra-custom")
+            lr.clear_external_expert_slot_running(st, expert_slot=1, run_token=tok, persist=False)
+
+            # Restore defaults & verify cross-shard blocker prune preserves unowned & single-letter-prefix blockers!
+            st["external_expert_effort"] = "high"
+            st["external_expert_model"] = "gpt-6.3-astra"
+            ha = hashlib.sha256(fa.read_bytes()).hexdigest()
+            hb = hashlib.sha256(fb.read_bytes()).hexdigest()
+            hc = hashlib.sha256(cfg.read_bytes()).hexdigest()
+            st["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"] = {
+                "session_id": "11111111-1111-1111-1111-111111111101",
+                "expert_slot": 1,
+                "shard_scope": "a.py",
+                "round": 1,
+                "open_issues": [
+                    {"id": "S1-1", "location": "src/a.py:1", "description": "belongs to slot 1"},
+                    {"id": "S2-1", "location": "src/b.py:1", "description": "moved to slot 2"},
+                    {"id": "B-1", "location": "", "description": "single-letter family without file MUST stay"},
+                    {"id": "ORPHAN-9", "location": "src/unassigned.py:5", "description": "unowned MUST stay"},
+                    {"id": "CFG-1", "location": "src/config.py:1", "description": "shared config MUST stay"},
+                    {"id": "MIX-2", "location": "src/a.py:1, src/b.py:1", "description": "touches slot 1 MUST stay"},
+                ],
+                "file_hashes": {"src/a.py": ha, "src/b.py": hb, "src/config.py": hc},
+                "last_verdict": "REVISE",
+                "last_consult_id": "CODEX-R1-S1",
+                "updated_at": "2026-12-21 17:00:00",
+            }
+            st["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot2"] = {
+                "session_id": "22222222-2222-2222-2222-222222222202",
+                "expert_slot": 2,
+                "shard_scope": "b.py",
+                "round": 1,
+                "open_issues": [
+                    {"id": "B-2", "location": "src/b.py:1", "description": "slot 2 single-letter family"},
+                    {"id": "S2-1", "location": "src/b.py:1", "description": "slot 2 owned"},
+                ],
+                "file_hashes": {"src/b.py": hb, "src/config.py": hc},
+                "last_verdict": "REVISE",
+                "last_consult_id": "CODEX-R1-S2",
+                "updated_at": "2026-12-21 17:01:00",
+            }
+            req_pruned = lr._prepare_external_consult_request(
+                st, kind="CODE_REVIEW", title="R2 narrowed slot 1", question="re-check a.py",
+                experiment_id="EXP-1", expert_slot=1, attached_files=[str(fa), str(cfg)],
+                auto_pack_evidence=False, allow_shard_narrowing=True, workdir=base, codex_bin="codex",
+            )
+            kept_ids = [b["id"] for b in req_pruned["prev_open_issues"]]
+            self.assertNotIn("S2-1", kept_ids)
+            self.assertEqual(kept_ids, ["S1-1", "B-1", "ORPHAN-9", "CFG-1", "MIX-2"])
+            self.assertEqual(req_pruned["dropped_files"], [])
+
+            # 4. live_context_watcher.py pure READ-ONLY HTTP server + port fallback + render_dashboard endpoint injection
+            tr_file = base / "ag_transcript.jsonl"
+            tr_file.write_text(
+                json.dumps({"type": "PLANNER_RESPONSE", "model": "Gemini Helium (XHigh)", "input_tokens": 120000, "cache_read_tokens": 5000, "output_tokens": 3000}) + "\n",
+                encoding="utf-8",
+            )
+            ag["transcript_uri"] = str(tr_file)
+            lr.save_state(st)
+            state_path = base / "runtime_state" / "state.json"
+            lock_path = base / "runtime_state" / "state.json.lock"
+            if lock_path.exists():
+                lock_path.unlink()
+            orig_state_bytes = state_path.read_bytes()
+            orig_state_sha = hashlib.sha256(orig_state_bytes).hexdigest()
+
+            sys.path.insert(0, str(REPO_ROOT / "scripts"))
+            import live_context_watcher as lcw
+
+            httpd1, _, _, ep1, _ = lcw.start_watcher_server(base, lr, port=0, write_discovery_files=True, quiet=True)
+            try:
+                bound_port = int(httpd1.server_address[1])
+                # Second server trying occupied port MUST fall back to a distinct free port!
+                httpd2, _, _, ep2, _ = lcw.start_watcher_server(base, lr, port=bound_port, fallback_free_port=True, write_discovery_files=False, quiet=True)
+                try:
+                    self.assertNotEqual(ep1, ep2)
+                    with urllib.request.urlopen(ep1, timeout=5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
+                        payload = json.loads(resp.read().decode("utf-8"))
+                    self.assertEqual(payload["agents"]["RE-H1"]["context_used_tokens"], 128000)
+                    # Strictly read-only: state.json untouched and no state.json.lock created!
+                    self.assertEqual(hashlib.sha256(state_path.read_bytes()).hexdigest(), orig_state_sha)
+                    self.assertFalse(lock_path.exists())
+                finally:
+                    httpd2.shutdown()
+                    httpd2.server_close()
+
+                html_out = lr.render_dashboard(st, artifact_html_path=base / "dash.html", mirror_html_path=None)
+                html_txt = html_out.read_text(encoding="utf-8")
+                self.assertIn(ep1, html_txt)
+                self.assertIn("data-ctx-ring=", html_txt)
+                self.assertIn("startLiveContextPoller", html_txt)
+                self.assertIn("Gemini Helium", html_txt)
+            finally:
+                httpd1.shutdown()
+                httpd1.server_close()
+
+            # 5. sync_to_workspace.py syncs scripts/live_context_watcher.py & keeps runtime_state/ untouched
+            sync_dst = base / "ws_sync_v136"
+            sentinel = sync_dst / "runtime_state" / "state.json"
+            sentinel.parent.mkdir(parents=True, exist_ok=True)
+            sentinel.write_text('{"keep_v136": true}', encoding="utf-8")
+            sync_proc = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "sync_to_workspace.py"), "--target", str(sync_dst)],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("scripts/live_context_watcher.py", sync_proc.stdout)
+            self.assertTrue((sync_dst / "scripts" / "live_context_watcher.py").is_file())
+            self.assertTrue((sync_dst / "scripts" / "run_external_slot_async.py").is_file())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), '{"keep_v136": true}')
 
 
 if __name__ == "__main__":

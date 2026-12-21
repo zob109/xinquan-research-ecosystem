@@ -438,4 +438,61 @@
     }
 
     renderFull();
+
+    // 零闪烁原位实时上下文热更新（仅修改进度环/百分比/Token文本节点，绝不重载整页）
+    (function startLiveContextPoller() {
+      const url = (STATE && STATE.live_ctx_endpoint) ? String(STATE.live_ctx_endpoint) : "http://127.0.0.1:18765/live_ctx.json";
+      let busy = false;
+      async function tick() {
+        if (busy || document.hidden) return;
+        busy = true;
+        try {
+          const resp = await fetch(url, { cache: "no-store" });
+          if (!resp.ok) return;
+          const data = await resp.json();
+          const map = data && typeof data.agents === "object" ? data.agents : null;
+          if (!map) return;
+          const svg = document.getElementById("ecosystem-svg");
+          asArr(STATE.agents).forEach(ag => {
+            if (!ag || typeof ag !== "object") return;
+            const aid = asStr(ag.agent_id);
+            const live = map[aid];
+            if (!live) return;
+            const pct = Math.max(0, Math.min(100, safeNum(live.context_pct, ag.context_pct)));
+            const used = safeNum(live.context_used_tokens, ag.context_used_tokens);
+            const lim = safeLim(live.context_limit_tokens || ag.context_limit_tokens);
+            const changed = (used !== safeNum(ag.context_used_tokens, 0)) || (Math.abs(pct - safeNum(ag.context_pct, 0)) >= 0.05);
+            ag.context_pct = pct;
+            ag.context_used_tokens = used;
+            ag.context_limit_tokens = lim;
+            if (live.status) ag.status = live.status;
+            if (!changed || !svg) return;
+            const escId = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(aid) : aid.replace(/"/g, '\\"');
+            const isDanger = pct >= 70 || ["HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION"].includes(asStr(ag.status));
+            const isWarn = !isDanger && pct >= 60;
+            const isChief = ag.role_id === "chief_director";
+            const isRun = asStr(ag.live_state) === "running";
+            const col = isDanger ? "#fb7185" : isWarn ? "#fbbf24" : (isChief || isRun) ? "#22d3ee" : "#2dd4bf";
+            const ring = svg.querySelector(`[data-ctx-ring="${escId}"]`);
+            if (ring) {
+              const circ = parseFloat(ring.getAttribute("data-ctx-circ") || "0");
+              if (circ > 0) ring.setAttribute("stroke-dashoffset", (circ * (1 - pct / 100)).toFixed(1));
+              ring.setAttribute("stroke", col);
+            }
+            const badge = svg.querySelector(`[data-ctx-badge="${escId}"]`);
+            if (badge) badge.setAttribute("stroke", col);
+            const pctEl = svg.querySelector(`[data-ctx-pct="${escId}"]`);
+            if (pctEl) { pctEl.textContent = `${Math.round(pct)}%`; pctEl.setAttribute("fill", col); }
+            const tokEl = svg.querySelector(`[data-ctx-tok="${escId}"]`);
+            if (tokEl) { tokEl.textContent = `${fmtTok(used)} / ${fmtTok(lim)} tok`; tokEl.setAttribute("fill", col); }
+          });
+        } catch (_) {
+          // 监听服务未启动或预览窗禁用回环 fetch 时静默退化，绝不报错
+        } finally {
+          busy = false;
+        }
+      }
+      setTimeout(tick, 600);
+      setInterval(tick, 2500);
+    })();
   })();

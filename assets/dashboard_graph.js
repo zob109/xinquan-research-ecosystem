@@ -481,6 +481,30 @@
       const cx = canvasW / 2;
 
       const isRunning = (ag) => Boolean(ag && typeof ag === "object" && asStr(ag.live_state) === "running");
+      const parseAgentEffort = (ag, fallback = "high") => {
+        const rawM = asStr(ag?.model).toLowerCase();
+        if (rawM.includes("xhigh") || rawM.includes("extra high")) return "xhigh";
+        if (rawM.includes("medium") || /\(med\)|-med\b/.test(rawM)) return "med";
+        if (rawM.includes("low")) return "low";
+        if (rawM.includes("high")) return "high";
+        if (rawM.includes("max")) return "max";
+        const te = asStr(ag?.thinking_effort).toLowerCase().trim();
+        if (te) return te === "medium" ? "med" : te;
+        return fallback;
+      };
+      const formatAgentModel = (ag) => {
+        const raw = asStr(ag?.model).trim();
+        if (!raw) return "未标模型";
+        const lo = raw.toLowerCase();
+        if (lo.includes("helium")) return "Gemini Helium";
+        if (lo.includes("neon")) return "Gemini 4 Neon";
+        if (lo.includes("carbon")) return "Gemini Carbon";
+        if (lo.includes("hydrogen")) return "Gemini Hydrogen";
+        if (lo.includes("flash_lite") || lo.includes("flash-lite")) return "Flash Lite";
+        if (lo.includes("flash")) return "Gemini Flash";
+        if (lo.includes("pro")) return "Gemini Pro";
+        return raw.replace(/\s*\((xhigh|high|medium|low|max)\)\s*/ig, "").replace(/-(xhigh|high|medium|low|max)$/ig, "").trim() || raw;
+      };
       const anyRunning = agents.some(isRunning);
       addNode({ id: "NODE_USER", kind: "user", role_id: "user_supreme", title: "最高权限用户（你）", effort: "", subtag: "主聊天框发令", r: 22, baseX: cx, baseY: 42, ctx: 0 });
       addNode({ id: "NODE_GUARDIAN", kind: "guardian", role_id: "router_guardian", title: "极简守护与换代外壳", effort: "", subtag: "同级平铺·防误杀", r: 22, baseX: cx, baseY: 158, ctx: 0 });
@@ -493,14 +517,15 @@
       const chiefNodeId = chief ? asStr(chief.agent_id) : "NODE_CHIEF_IDLE";
       const chiefY = 308;
       if (chief) {
-        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: "xhigh", subtag: chief.conversation_id ? `独立:${tailId(chief.conversation_id, 6)}` : "独立子会话", r: 30, baseX: cx, baseY: chiefY, ctx: safeNum(chief.context_pct, 0), ctx_used: safeNum(chief.context_used_tokens, 0), ctx_limit: safeLim(chief.context_limit_tokens), live_state: asStr(chief.live_state, "idle") });
+        addNode({ id: asStr(chief.agent_id), kind: "agent", agent: chief, role_id: "chief_director", title: displayName(chief), effort: parseAgentEffort(chief, "xhigh"), subtag: formatAgentModel(chief), r: 30, baseX: cx, baseY: chiefY, ctx: safeNum(chief.context_pct, 0), ctx_used: safeNum(chief.context_used_tokens, 0), ctx_limit: safeLim(chief.context_limit_tokens), live_state: asStr(chief.live_state, "idle") });
         addEdge("NODE_GUARDIAN", asStr(chief.agent_id), "command", "70%可真换代", isRunning(chief));
       } else {
-        addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "等待拉起 Gen-1", r: 29, baseX: cx, baseY: chiefY, ctx: 0 });
+        addNode({ id: "NODE_CHIEF_IDLE", kind: "standby", role_id: "chief_director", title: STATE.global_frozen ? "科研主管（已冻结）" : "独立科研主管（待命）", effort: "xhigh", subtag: STATE.global_frozen ? "等待解冻重启" : "Gemini 4 Neon", r: 29, baseX: cx, baseY: chiefY, ctx: 0 });
         addEdge("NODE_GUARDIAN", "NODE_CHIEF_IDLE", "command", STATE.global_frozen ? "全局冻结" : "等待立项", false);
       }
 
       const allExtConsults = asArr(STATE.external_consults).filter(x => x && typeof x === "object");
+      const extRunMap = (STATE.external_expert_running && typeof STATE.external_expert_running === "object") ? STATE.external_expert_running : {};
       const extBusY = 250;
       const extJunctionX = cx + 136;
       [1, 2, 3].forEach((slot) => {
@@ -509,6 +534,10 @@
         const vis = mapExtSlotVisual(slotObj, slot);
         const isSlotRunning = Boolean(slotObj && (slotObj.status === "RUNNING" || slotObj.running));
         const isDiscRunning = isSlotRunning && asStr(slotObj?.running_mode || "").toUpperCase() === "DISCUSSION";
+        const runInfo = (extRunMap[String(slot)] && typeof extRunMap[String(slot)] === "object") ? extRunMap[String(slot)] : null;
+        const latestRec = slotRecs.length ? slotRecs[0] : null;
+        const slotModel = asStr(isSlotRunning ? (runInfo?.model || STATE.external_expert_model || latestRec?.model) : (STATE.external_expert_model || runInfo?.model || latestRec?.model)) || "gpt-6.3-astra";
+        const slotEffort = asStr(isSlotRunning ? (runInfo?.effort || STATE.external_expert_effort || latestRec?.effort) : (STATE.external_expert_effort || runInfo?.effort || latestRec?.effort)).toLowerCase() || "high";
         const slotMeta = {
           ...extGate,
           status: asStr(slotObj?.status || "PENDING").toUpperCase(),
@@ -531,8 +560,8 @@
           role_id: "external_expert",
           external_slot: slot,
           title: slotRecs.length ? `外援·Codex #${slot}(${slotRecs.length}次)` : `外援·Codex #${slot}`,
-          effort: "max",
-          subtag: isSlotRunning ? (isDiscRunning ? "● 讨论中" : "● 审稿中") : "gpt-6.3-astra",
+          effort: slotEffort,
+          subtag: isSlotRunning ? (isDiscRunning ? `● 讨论·${slotModel}` : `● ${slotModel}`) : slotModel,
           extGate: slotMeta,
           r: 25,
           baseX: nx,
@@ -575,7 +604,7 @@
       t2.forEach((ag, i) => {
         const bx = t2.length === 1 ? cx : (t2.length === 2 ? (i === 0 ? cx - t2Span : cx + t2Span) : t2StartX + i * t2Span);
         const agId = asStr(ag.agent_id);
-        addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 24, baseX: bx, baseY: 450, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
+        addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: parseAgentEffort(ag, "high"), subtag: formatAgentModel(ag), r: 24, baseX: bx, baseY: 450, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
         addEdge(chiefNodeId, agId, "command", hasOwn(roleCmdLabel, ag.role_id) ? roleCmdLabel[ag.role_id] : "专职调度", isRunning(ag));
       });
       const pairLinks = [
@@ -613,8 +642,8 @@
           const scId = asStr(sc.agent_id);
           addNode({
             id: scId, kind: "agent", agent: sc, role_id: "literature_scout",
-            title: displayName(sc), effort: "high",
-            subtag: sc.conversation_id ? `会话:${tailId(sc.conversation_id, 6)}` : asStr(sc.live_state, "idle"),
+            title: displayName(sc), effort: parseAgentEffort(sc, "high"),
+            subtag: formatAgentModel(sc),
             r: 22, baseX: startX + i * scoutStep, baseY: 594, ctx: safeNum(sc.context_pct, 0), ctx_used: safeNum(sc.context_used_tokens, 0), ctx_limit: safeLim(sc.context_limit_tokens), live_state: asStr(sc.live_state, "idle")
           });
           addEdge(chiefNodeId, scId, "command", asStr(sc.scope_tag || "专项深挖"), isRunning(sc));
@@ -642,7 +671,7 @@
           const spreadX = (center, idx, total, step = 192) => total <= 1 ? center : center + (idx - (total - 1) / 2) * step;
           engs.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, engs.length), baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: parseAgentEffort(ag, "high"), subtag: formatAgentModel(ag), r: 22, baseX: spreadX(ex, idx, engs.length), baseY: expBaseY + 14, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
             addEdge(chiefNodeId, agId, "command", expId, isRunning(ag));
           });
           const audY = engs.length ? expBaseY + 148 : expBaseY + 44;
@@ -653,12 +682,12 @@
           audRow.forEach(({ ag, edgeLabel }, idx) => {
             const agId = asStr(ag.agent_id);
             const ax = audRow.length === 1 ? ((ag.role_id === "code_auditor" || ag.role_id === "perf_equiv_auditor") ? ex - 96 : ex + 96) : spreadX(ex, idx, audRow.length, 192);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: parseAgentEffort(ag, "high"), subtag: formatAgentModel(ag), r: 22, baseX: ax, baseY: audY, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
             engs.forEach(en => addEdge(asStr(en.agent_id), agId, "audit", edgeLabel, isRunning(ag)));
           });
           vers.forEach((ag, idx) => {
             const agId = asStr(ag.agent_id);
-            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: "high", subtag: ag.conversation_id ? `会话:${tailId(ag.conversation_id, 6)}` : asStr(ag.live_state, "idle"), r: 22, baseX: spreadX(ex, idx, vers.length), baseY: audY + 132, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
+            addNode({ id: agId, kind: "agent", agent: ag, role_id: ag.role_id, title: displayName(ag), effort: parseAgentEffort(ag, "high"), subtag: formatAgentModel(ag), r: 22, baseX: spreadX(ex, idx, vers.length), baseY: audY + 132, ctx: safeNum(ag.context_pct, 0), ctx_used: safeNum(ag.context_used_tokens, 0), ctx_limit: safeLim(ag.context_limit_tokens), live_state: asStr(ag.live_state, "idle") });
             addEdge(agId, chiefNodeId, "feedback", "验真回传", isRunning(ag));
           });
         });
@@ -731,7 +760,7 @@
           const hid = asStr(h.agent_id);
           if (i === hoAuds.length - 1) hoLinkNodeId = hid;
           const bx = hoAuds.length === 1 ? hoX : hoX + (i - (hoAuds.length - 1) / 2) * hoStep;
-          addNode({ id: hid, kind: "agent", agent: h, role_id: "handoff_auditor", title: displayName(h), effort: "high", subtag: h.conversation_id ? `会话:${tailId(h.conversation_id, 6)}` : asStr(h.live_state, "idle"), r: 24, baseX: bx, baseY: bottomY, ctx: safeNum(h.context_pct, 0), ctx_used: safeNum(h.context_used_tokens, 0), ctx_limit: safeLim(h.context_limit_tokens), live_state: asStr(h.live_state, "idle") });
+          addNode({ id: hid, kind: "agent", agent: h, role_id: "handoff_auditor", title: displayName(h), effort: parseAgentEffort(h, "high"), subtag: formatAgentModel(h), r: 24, baseX: bx, baseY: bottomY, ctx: safeNum(h.context_pct, 0), ctx_used: safeNum(h.context_used_tokens, 0), ctx_limit: safeLim(h.context_limit_tokens), live_state: asStr(h.live_state, "idle") });
         });
       } else if (showGovRow) {
         hoLinkNodeId = "NODE_HANDOFF_STANDBY";
@@ -745,7 +774,7 @@
           const aid = asStr(ar.agent_id);
           if (i === 0) archLinkNodeId = aid;
           const bx = archs.length === 1 ? archX : archX + (i - (archs.length - 1) / 2) * hoStep;
-          addNode({ id: aid, kind: "agent", agent: ar, role_id: "archivist_scribe", title: displayName(ar), effort: "high", subtag: ar.conversation_id ? `会话:${tailId(ar.conversation_id, 6)}` : asStr(ar.live_state, "idle"), r: 23, baseX: bx, baseY: bottomY, ctx: safeNum(ar.context_pct, 0), ctx_used: safeNum(ar.context_used_tokens, 0), ctx_limit: safeLim(ar.context_limit_tokens), live_state: asStr(ar.live_state, "idle") });
+          addNode({ id: aid, kind: "agent", agent: ar, role_id: "archivist_scribe", title: displayName(ar), effort: parseAgentEffort(ar, "high"), subtag: formatAgentModel(ar), r: 23, baseX: bx, baseY: bottomY, ctx: safeNum(ar.context_pct, 0), ctx_used: safeNum(ar.context_used_tokens, 0), ctx_limit: safeLim(ar.context_limit_tokens), live_state: asStr(ar.live_state, "idle") });
         });
       } else if (showGovRow) {
         archLinkNodeId = "NODE_ARCHIVIST_STANDBY";
@@ -859,29 +888,32 @@
         const sc = (n.r * 1.48) / 64;
         const effBg = isExt ? "rgba(59,130,246,0.24)" : n.effort === "xhigh" ? "rgba(34,211,238,0.28)" : "rgba(45,212,191,0.12)";
         const effCol = isExt ? "#93c5fd" : n.effort === "xhigh" ? "#67e8f9" : "#5eead4";
-        const nodeSub = isRun ? "● 正在干活" : (n.kind === "agent" && n.live_state === "stopped" ? "⏸ 已停止" : (n.kind === "agent" && agSt === "PAUSED_BY_USER" ? "⏸ 已挂起" : (n.kind === "agent" && isHandoffLock ? "⚠ 待70%换代" : (n.subtag || ""))));
+        const baseSub = n.subtag || "";
+        const nodeSub = n.kind === "agent"
+          ? (isRun ? `● ${baseSub}` : (n.live_state === "stopped" ? `⏸ ${baseSub}` : (agSt === "PAUSED_BY_USER" ? `⏸ ${baseSub}` : (isHandoffLock ? `⚠ ${baseSub}` : baseSub))))
+          : baseSub;
         const isAgentCtx = n.kind === "agent";
         const tokLabel = isAgentCtx ? `${fmtTok(n.ctx_used)} / ${fmtTok(n.ctx_limit || 512000)} tok` : (isExt ? extMeta.subLine : "");
         const cardH = (isAgentCtx || isExt) ? 59 : (n.effort ? 44 : 38);
         const cardStroke = isDimmedKilled ? "rgba(148,163,184,0.3)" : isExt ? "rgba(59,130,246,0.62)" : (isChief || isRun) ? "rgba(34,211,238,0.55)" : "rgba(45,212,191,0.24)";
         const extBadgeW = isExt ? Math.max(56, Math.ceil([...extMeta.badgeText].reduce((acc, ch) => acc + (ch.charCodeAt(0) > 127 ? 11.4 : 6.6), 0) + 16)) : 56;
         const badgeHtml = isAgentCtx
-          ? `<rect x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>`
+          ? `<rect data-ctx-badge="${esc(n.id)}" x="${n.r - 12}" y="${-n.r - 8}" width="40" height="17" rx="8.5" fill="#040a0f" stroke="${ringCol}" stroke-width="1.2"/><text data-ctx-pct="${esc(n.id)}" x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${ringCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${Math.round(ctxPct)}%</text>`
           : (isExt ? `<rect x="${n.r + 8 - extBadgeW / 2}" y="${-n.r - 8}" width="${extBadgeW}" height="17" rx="8.5" fill="#040a0f" stroke="${extMeta.badgeStroke}" stroke-width="1.2"/><text x="${n.r + 8}" y="${-n.r + 4}" text-anchor="middle" fill="${extMeta.badgeColor}" font-size="11" font-weight="700">${esc(extMeta.badgeText)}</text>` : "");
         const line3Color = isExt ? (extMeta.approved && extMeta.status === "APPROVED" ? "#6ee7b7" : ["BLOCKED", "ERROR", "ARBITRATION"].includes(extMeta.status) ? "#fda4af" : ["NEEDS_REVISION", "STALE"].includes(extMeta.status) ? "#fde68a" : "#60a5fa") : ringCol;
         return `
           <g class="net-node" data-net-node="${esc(n.id)}" data-node-kind="${esc(n.kind)}" transform="translate(${n.x}, ${n.y})" ${isDimmedKilled ? 'opacity="0.62"' : ""}>
             ${(isChief || isRun || isExt) ? `<circle r="${n.r + 10}" fill="${ringCol}" opacity="${isRun ? "0.18" : isExt ? "0.14" : "0.1"}"/>` : ""}
             <circle r="${n.r + 4}" fill="none" stroke="${isExt ? "rgba(96,165,250,0.42)" : "rgba(127,160,173,0.2)"}" stroke-width="3.2" ${isDimmedKilled || (isExt && !extMeta.approved) ? 'stroke-dasharray="4 3"' : ""}/>
-            ${isAgentCtx ? `<circle r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
+            ${isAgentCtx ? `<circle data-ctx-ring="${esc(n.id)}" data-ctx-circ="${circ.toFixed(3)}" style="transition:stroke-dashoffset 0.55s ease,stroke 0.35s ease" r="${n.r + 4}" fill="none" stroke="${ringCol}" stroke-width="3.4" stroke-dasharray="${circ.toFixed(1)}" stroke-dashoffset="${dashOff.toFixed(1)}" stroke-linecap="round" transform="rotate(-90)"/><line x1="${m1x.toFixed(1)}" y1="${m1y.toFixed(1)}" x2="${m2x.toFixed(1)}" y2="${m2y.toFixed(1)}" stroke="#fb7185" stroke-width="2.2" stroke-linecap="round"/>` : ""}
             <circle r="${n.r}" fill="#050c13" stroke="${ringCol}" stroke-width="${isChief || isRun || isExt ? 2.2 : 1.5}" ${isDimmedKilled ? 'stroke-dasharray="3 3"' : ""}/>
             <g transform="translate(${(-32 * sc).toFixed(1)}, ${(-32 * sc).toFixed(1)}) scale(${sc.toFixed(3)})" fill="none" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">${getRoleSVGPaths(n.role_id, ringCol, subCol)}</g>
             ${(isRun || (isExt && extMeta.running)) ? `<circle cx="${-n.r + 3}" cy="${-n.r + 3}" r="5" fill="#22d3ee"><animate attributeName="opacity" values="1;0.25;1" dur="1.1s" repeatCount="indefinite"/></circle>` : ""}
             ${badgeHtml}
             <rect x="-88" y="${n.r + 9}" width="176" height="${cardH}" rx="8" fill="rgba(6,12,18,0.95)" stroke="${cardStroke}" stroke-width="1"/>
             <text x="0" y="${n.r + 25}" text-anchor="middle" fill="${isDimmedKilled ? "#94a3b8" : isExt ? "#dbeafe" : "#e8f6f8"}" font-size="12" font-weight="600" ${n.kind === "killed_exp" ? 'text-decoration="line-through"' : ""}>${esc(clipVisual(n.title, 22))}</text>
-            ${n.effort ? `<rect x="-82" y="${n.r + 31}" width="42" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-61" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="12" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="22" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : isExt ? "#93c5fd" : "#8fb3c0"}" font-size="12" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 15))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 23))}</text>`}
-            ${(isAgentCtx || isExt) ? `<text x="0" y="${n.r + 61}" text-anchor="middle" fill="${line3Color}" font-size="12" font-family="ui-monospace,monospace" font-weight="600">${esc(tokLabel)}</text>` : ""}
+            ${n.effort ? `<rect x="-83" y="${n.r + 31}" width="44" height="17" rx="8.5" fill="${effBg}" stroke="${ringCol}" stroke-opacity="0.4" stroke-width="1"/><text x="-61" y="${n.r + 43}" text-anchor="middle" fill="${effCol}" font-size="11.5" font-family="ui-monospace,monospace" font-weight="700">${esc(n.effort)}</text><text x="24" y="${n.r + 43}" text-anchor="middle" fill="${isRun ? "#67e8f9" : isExt ? "#93c5fd" : (baseSub.includes("Helium") ? "#5eead4" : "#8fb3c0")}" font-size="11.5" font-family="ui-monospace,monospace">${esc(clipVisual(nodeSub, 17))}</text>` : `<text x="0" y="${n.r + 41}" text-anchor="middle" fill="${isDimmedKilled ? "#64748b" : "#8fb3c0"}" font-size="12">${esc(clipVisual(nodeSub, 23))}</text>`}
+            ${(isAgentCtx || isExt) ? `<text ${isAgentCtx ? `data-ctx-tok="${esc(n.id)}"` : ""} x="0" y="${n.r + 61}" text-anchor="middle" fill="${line3Color}" font-size="12" font-family="ui-monospace,monospace" font-weight="600">${esc(tokLabel)}</text>` : ""}
           </g>`;
       }).join("");
 

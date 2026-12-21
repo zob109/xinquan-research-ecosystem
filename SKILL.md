@@ -1,6 +1,6 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`〕 + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 10 轮返修熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
+description: 运行「心泉科研生态系统 v13.6」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`；主管及阶段 2/3 构思角色 `inherit`，其余默认推荐 `Gemini Helium (XHigh)`〕 + 零闪烁纯只读 2.5s 上下文热更新服务 `live_context_watcher.py` + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / 全局默认 `high` 可切回 `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 10 轮返修熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
 ---
 # 心泉科研生态系统 v13.0（Antigravity 原生 · 七阶段严格专职隔离 + 极致提速算子阶段 + 全阶段联网蓝色外援）
 
@@ -75,18 +75,18 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 38779 | `761a7224e387` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 39655 | `880dd3ff6de1` |
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58968 | `6729a9b010aa` |
-| `live_runtime.py` | `live_runtime.py` | 305373 | `4f19a59e4315` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra` 只读外援会诊，全局默认 `effort="high"` 可切回 `"max"`） | 59362 | `e71c11aee363` |
+| `live_runtime.py` | `live_runtime.py` | 311812 | `881adf4c7ce4` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 72964 | `395a531a8f57` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 74972 | `1a14fdfab076` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52857 | `bc9fb88be76e` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 40927 | `0615c0e0da57` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 44159 | `740a6dd39e85` |
 
-> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）。
+> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI 与零闪烁只读监听服务：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）、`scripts/live_context_watcher.py`（`12940 B` / SHA-256 前缀 `16ae48274b0e`）。
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -97,6 +97,15 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
    - 如需从历史检查点（如 `CP-022`）起步，先调用 `st, _ = lr.rollback_checkpoint(st, "CP-XXX")`（已内置自动清理旧阶段遗留节点）；
    - **必须紧接着调用 `st = lr.adopt_workspace_in_new_session(st, router_conversation_id=<当前会话ID>, artifact_dir=<当前制品目录>, live_subagents=manage_subagents(list), unfreeze=True)`**：一次性把前序会话/云端所有不可达旧子会话无损封存入 `vault/`（100% 保留全部实证论文、严审单与尸检报告），随后 `lr.render_dashboard(st)`，确保主图 **0 旧会话幽灵节点**！
 5. 拉起本会话全新的唯一独立科研主管 `xq_chief_session`（`Model="inherit"`），按铁律 2 立刻亮灯并附 `[Chief Director Gen-1](conversation://<cid>)` 链接。
+6. **启动零闪烁纯只读实时上下文热更新服务（`IsDaemon=true` 常驻拉起）**：
+   - 大屏首次渲染后，以 `run_command(..., IsDaemon=true)` 常驻启动：
+     `python <Workspace>/xinquan_research_ecosystem/scripts/live_context_watcher.py --workspace <Workspace>/xinquan_research_ecosystem --port 18765`
+   - 若多项目并发导致 `18765` 被占用，脚本会自动绑定 OS 空闲端口并将真实 URL 写入 `runtime_state/live_context_watcher.endpoint`（`render_dashboard()` 自动注入 `live_ctx_endpoint`；亦支持 `--port 0` 强制自动选口）；
+   - 服务**纯只读**：每 2.5s 增量读取活跃子智能体 `transcript.jsonl` 并通过 `/live_ctx.json`（带 CORS）供前端原位补丁更新 SVG 进度环/百分比/Token 文本，**绝不写 `state.json`、绝不建 `.lock`、绝不重写 `.html`**（消除整页闪烁与 Windows `WinError 5` 锁冲突）。
+7. **默认模型分层提速规范**：
+   - 唯一科研主管（`xq_chief_session`）与阶段 2 Idea（`xq_theory_architect`）/ 阶段 3 Plan（`xq_experiment_designer`）构思类角色：保持 `Model="inherit"`（强推理主模型，如 Gemini 4 Neon）；
+   - 其余工程实现、算子优化、代码/等价/实验审核、文献抓取以及 3 对治理席位（`xq_handoff_auditor` / `xq_archivist_scribe`）：默认推荐 `Model="Gemini Helium (XHigh)"`（兼顾高精度与显著提速；`live_runtime.upsert_agent()` 会通过 `_infer_effort_from_model()` 自动推断真实 `thinking_effort`，大屏在 `● 干活` 态同样保留真实模型名）；
+   - 蓝色常驻外援 Codex：默认全局 `state["external_expert_model"]="gpt-6.3-astra"` 与 `state["external_expert_effort"]="high"`（可随时按需切回 `"max"`），历史审稿日志忠实保留当轮实际使用的 `effort`。
 
 ---
 
@@ -178,13 +187,14 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 ---
 
-## 五、蓝色常驻联网外援专家全阶段硬闸门（v13.0 · 本地 Codex CLI · `codex --search exec -s read-only` · `gpt-6.3-astra` / `max`）
+## 五、蓝色常驻联网外援专家全阶段硬闸门（v13.6 · 本地 Codex CLI · `codex --search exec -s read-only` · `gpt-6.3-astra` / 全局默认 `high` 可切回 `max`）
 
 外援专家 Codex 在大屏中以**主管右侧的 3 个并发蓝色子 Agent 风格节点**（`外援·Codex #1/#2/#3`，`expert_slot=1/2/3`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert_parallel()` / `consult_external_expert(..., expert_slot=..., shard_scope=...)` 调用本机 Codex CLI（可用 `live_runtime.get_external_expert_pool_status(state)` 查看 3 槽位负载、运行态、分片范围与全票状态）：
 1. **3 槽流式异步（Stream-on-RedTeam-PASS）+ 3/3 全票通过硬锁（`EXTERNAL_GATE_REQUIRED_SLOTS = (1, 2, 3)`）**：
    - **红队过审即刻流式送审铁律**：开工即预先划定 3 槽互斥文件边界（`auto_pack_evidence=False`、`allow_shard_narrowing=True` 默认开启、`attached_files` 互不重叠，不把其他分片未定稿文件或汇总文件塞进本槽；仅当本槽自身声明文件变更才触发本槽 `STALE`），**任意槽位对应的内部红队审计官一出 `PASS`，下一轮立刻调用 `prepare_and_mark_slot_async()` + 后台 `run_command("python scripts/run_external_slot_async.py --req <req> --out <out> --artifact-html <html>", WaitMsBeforeAsync=1500)` 非阻塞点亮该外援槽位开审**，其余模块继续并发修改与审计，严禁攒齐所有模块才阻塞调用 `consult_external_expert_parallel()`；
    - **跨进程文件锁 `state.json.lock`**：`live_runtime.state_file_lock()`（Windows `msvcrt` / POSIX `fcntl`，线程可重入）保护 `load_state` / `save_state` / `mark_external_expert_slot_running` / `clear_external_expert_slot_running` / `record_external_consult_result` / `upsert_agent` / `retire_completed_agent` / `complete_agent_rotation` 原子读写；子进程仅在拿到有效裁定（`APPROVE` / `REVISE` / `REJECT_FATAL` / `DISCUSSION_NOTE`）后在锁下重读磁盘最新 `state.json` 并原子合入；若遇网络/风控等 `ERROR`，仅清理该槽 `RUNNING` 态、另存 `.err.log` 并返回退出码 `2`，**绝不覆盖原有效门控状态**；
-   - **外援学术化表述与 Windows 只读沙箱护栏**：所有发给外援的审查 Prompt 及内部审计报告统一采用标准学术软件工程与数值复现术语（如“数据划分隔离核验 / 文件权限边界单元测试 / 双文件原子提交一致性测试 / 负例回归验证”），避免使用易触发上游内容风控误报的对抗性黑话；`external_expert.py` 自动注入宿主精确 `sys.executable` 路径并禁止 Codex 在 Windows 只读沙箱内盲扫其他 conda/venv 环境加载原生 PyTorch/MKL DLL（防 `0xC0000005` 弹窗）；
+   - **外援学术化表述、审稿范围收敛护栏与 Windows 只读沙箱护栏**：所有发给外援的审查 Prompt 及内部审计报告统一采用标准学术软件工程与数值复现术语，避免使用易触发上游内容风控误报的对抗性黑话；`CODE_REVIEW` 模板显式区分「核心算法与实验主路径文件」和「离线单线程静态辅助脚本」，在辅助脚本通过核心正确性与强制入口校验后聚焦真实影响实验可信度的缺陷，避免 10+ 轮脱离实际场景的 OS 内核级多线程故障注入 Fuzzing；`external_expert.py` 自动注入宿主精确 `sys.executable` 路径并禁止 Codex 在 Windows 只读沙箱内盲扫其他 conda/venv 环境加载原生 PyTorch/MKL DLL（防 `0xC0000005` 弹窗）；
+   - **3 槽拆片跨分片旧 blocker 精确剥离**：`allow_shard_narrowing=True` 时，不仅不将移出本槽的其他分片文件误报为 `dropped_files`，还会精确剥离已明确归属其他活跃并发槽位且不涉及本槽文件的跨分片历史旧 blocker（排除公共只读 `config.py`，且严禁丢弃未归属任何其他槽位的无主 blocker 或单字母前缀误撞）；
    - 保留 `consult_external_expert_parallel()` 向后兼容；每个出口闸门仍须 **3 个必审槽位全部 `APPROVE`（或经 `resolve_external_arbitration(..., expert_slot=...)` 仲裁放行）且各自 `stale_files == []`、`conflict_detected == False`** 才准许推进阶段；
    - 历史兼容：旧 `state.json` 中无 `expert_slot` 的单槽记录与未分槽线程键默认严格归属 1 号槽位，绝不假均摊到 2/3 号槽位。
 2. **默认启用实时联网检索 + 只读安全沙箱**：默认构造 `codex --search exec -s read-only`（`--search` 严格置于 `exec` 之前，实测兼容 `codex-cli 0.177.1` 的 `exec` 与 `exec resume`；可显式 `--no-web-search` 关闭）；`shell=False` + 敏感凭据自动拦截 + 全局急停冻结态禁止调用。**任何经 Codex 联网搜回的候选论文仍须经内部 `paper_fetcher.py` 实盘下载 PDF 并校验 64 位 SHA-256 与三态接收状态方可入库！**

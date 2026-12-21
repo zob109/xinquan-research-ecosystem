@@ -26,6 +26,7 @@ CORE_FILES = [
 ]
 EXTRA_SYNC_FILES = [
     "scripts/run_external_slot_async.py",
+    "scripts/live_context_watcher.py",
 ]
 
 

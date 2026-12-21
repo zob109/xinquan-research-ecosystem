@@ -188,6 +188,10 @@ def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
         st["external_expert_running"] = {}
     if not isinstance(st.get("perf_locked_hashes"), dict):
         st["perf_locked_hashes"] = {}
+    if not str(st.get("external_expert_model") or "").strip():
+        st["external_expert_model"] = "gpt-6.3-astra"
+    if not str(st.get("external_expert_effort") or "").strip():
+        st["external_expert_effort"] = "high"
     return st
 
 
@@ -783,6 +787,8 @@ def create_empty_state(
         "paper_taxonomy": [],
         "audits": [],
         "external_consults": [],
+        "external_expert_model": "gpt-6.3-astra",
+        "external_expert_effort": "high",
         "external_expert_threads": {},
         "external_expert_running": {},
         "perf_locked_hashes": {},
@@ -2422,6 +2428,8 @@ def mark_external_expert_slot_running(
     kind: str = "",
     shard_scope: str = "",
     title: str = "",
+    model: str = "",
+    effort: str = "",
     run_token: str = "",
     persist: bool = True,
 ) -> dict[str, Any]:
@@ -2444,6 +2452,8 @@ def mark_external_expert_slot_running(
         "kind": str(kind or "").strip().upper(),
         "shard_scope": str(shard_scope or "").strip(),
         "title": str(title or "").strip(),
+        "model": str(model or "").strip(),
+        "effort": str(effort or "").strip().lower(),
         "run_token": str(run_token or "").strip(),
         "started_at": now_ts(),
     }
@@ -4050,6 +4060,20 @@ def _upsert_agent_unlocked(
         )
     )
 
+    def _infer_effort_from_model(m_name: str, fallback_eff: str) -> str:
+        low = str(m_name or "").strip().lower()
+        if "xhigh" in low or "extra high" in low:
+            return "xhigh"
+        if "medium" in low or "(med)" in low or low.endswith("-med"):
+            return "medium"
+        if "low" in low:
+            return "low"
+        if "high" in low:
+            return "high"
+        if "max" in low:
+            return "max"
+        return str(fallback_eff or "high")
+
     if existing:
         if clean_cid:
             existing["conversation_id"] = clean_cid
@@ -4060,6 +4084,10 @@ def _upsert_agent_unlocked(
         existing["live_state"] = live_state
         if model:
             existing["model"] = model
+            existing["thinking_effort"] = _infer_effort_from_model(model, str(existing.get("thinking_effort") or meta["effort"]))
+        elif harvest and harvest.get("model"):
+            existing["model"] = harvest["model"]
+            existing["thinking_effort"] = _infer_effort_from_model(harvest["model"], str(existing.get("thinking_effort") or meta["effort"]))
         if context_limit_tokens is not None or _safe_nonneg_int(existing.get("context_limit_tokens"), 0) <= 0:
             existing["context_limit_tokens"] = eff_limit
         if harvest and harvest["found"]:
@@ -4078,6 +4106,8 @@ def _upsert_agent_unlocked(
         return existing
 
     init_pct = harvest["context_pct"] if (harvest and harvest["found"]) else 0.9
+    eff_model = model or (harvest.get("model") if (harvest and harvest.get("model")) else "") or state.get("default_model", "Gemini 4 Neon")
+    eff_thinking = _infer_effort_from_model(eff_model, meta["effort"])
     ag = {
         "agent_id": agent_id,
         "role_id": role_id,
@@ -4088,8 +4118,8 @@ def _upsert_agent_unlocked(
         "scope_tag": scope_tag,
         "module_target": _norm_module_target(module_target),
         "experiment_id": experiment_id,
-        "model": model or (harvest.get("model") if (harvest and harvest.get("model")) else "") or state.get("default_model", "Gemini 4 Neon"),
-        "thinking_effort": meta["effort"],
+        "model": eff_model,
+        "thinking_effort": eff_thinking,
         "conversation_id": clean_cid,
         "transcript_uri": eff_transcript,
         "transcript_bytes": harvest["bytes"] if harvest else 0,
@@ -5178,8 +5208,8 @@ def _prepare_external_consult_request(
     auto_pack_evidence: bool = True,
     allow_shard_narrowing: bool = False,
     fresh_session: bool = False,
-    model: str = "gpt-6.3-astra",
-    effort: str = "max",
+    model: str = "",
+    effort: str = "",
     resume_session_id: str = "",
     enable_web_search: bool = True,
     timeout_sec: int = 600,
@@ -5295,6 +5325,76 @@ def _prepare_external_consult_request(
                 # 分片互斥收窄模式：未纳入本槽当前 attached_files 的其他模块不误报为 dropped_files（本槽已声明文件仍严格 SHA-256 校验！）
                 changed_files = [cf for cf in raw_changed if not cf.endswith(" (REMOVED)")]
                 dropped_files = []
+                # 精确剥离“已明确归属其他活跃并发槽位且不涉及本槽文件”的跨分片旧 blocker，
+                # 防止单槽→3槽拆片后槽#1 误背槽#2/#3 旧缺陷（严禁丢弃未归属任何其他槽位的无主 blocker！）
+                def _is_shared_config(p_txt: str) -> bool:
+                    return Path(_norm_module_target(p_txt)).name.lower() == "config.py"
+
+                curr_slot_files = {
+                    _norm_module_target(f)
+                    for f in all_files
+                    if str(f or "").strip() and not _is_shared_config(str(f))
+                }
+                curr_slot_basenames = {Path(f).name for f in curr_slot_files if f}
+                other_slot_files: set[str] = set()
+                other_slot_basenames: set[str] = set()
+                other_slot_issue_ids: set[str] = set()
+                other_slot_issue_families: set[str] = set()
+                for s_other in EXTERNAL_GATE_REQUIRED_SLOTS:
+                    if s_other == resolved_slot:
+                        continue
+                    _, oth_th = _lookup_external_slot_thread(state, curr_stage, curr_iter, clean_eid, s_other)
+                    if not isinstance(oth_th, dict):
+                        continue
+                    oth_sources = list(oth_th.get("attached_files") or []) + list((oth_th.get("file_hashes") or {}).keys())
+                    for f_oth in oth_sources:
+                        nf = _norm_module_target(f_oth)
+                        if nf and not _is_shared_config(nf):
+                            other_slot_files.add(nf)
+                            other_slot_basenames.add(Path(nf).name)
+                    for oiss in (oth_th.get("open_issues") or []):
+                        if isinstance(oiss, dict):
+                            oid = str(oiss.get("id") or "").strip().upper()
+                            if oid:
+                                other_slot_issue_ids.add(oid)
+                                fam = oid.split("-", 1)[0]
+                                if len(fam) >= 2:
+                                    other_slot_issue_families.add(fam)
+
+                if (other_slot_files or other_slot_issue_ids or other_slot_issue_families) and prev_open_issues:
+                    kept_issues: list[dict[str, Any]] = []
+                    for iss in prev_open_issues:
+                        if not isinstance(iss, dict):
+                            continue
+                        iss_id = str(iss.get("id") or "").strip().upper()
+                        iss_fam = iss_id.split("-", 1)[0] if iss_id else ""
+                        loc_txt = str(iss.get("location") or "").replace("\\", "/")
+                        mentioned_py = [
+                            _norm_module_target(m)
+                            for m in re.findall(r"[A-Za-z0-9_./-]+\.py", loc_txt)
+                            if not _is_shared_config(m)
+                        ]
+                        non_test_py = [m for m in mentioned_py if not Path(m).name.startswith("test_")]
+                        touches_curr = any(
+                            (m in curr_slot_files) or (Path(m).name in curr_slot_basenames and "/" not in m)
+                            for m in non_test_py
+                        )
+                        all_owned_other_files = bool(mentioned_py) and not touches_curr and all(
+                            (m in other_slot_files) or (Path(m).name in other_slot_basenames and "/" not in m)
+                            for m in mentioned_py
+                        )
+                        owned_by_other_id = bool(iss_id) and (iss_id in other_slot_issue_ids) and not touches_curr
+                        owned_by_other_fam = (
+                            bool(iss_fam)
+                            and len(iss_fam) >= 2
+                            and (iss_fam in other_slot_issue_families)
+                            and not touches_curr
+                            and not any(m in curr_slot_files for m in mentioned_py)
+                        )
+                        if all_owned_other_files or owned_by_other_id or owned_by_other_fam:
+                            continue
+                        kept_issues.append(iss)
+                    prev_open_issues = kept_issues
             else:
                 changed_files = raw_changed
                 dropped_files = [cf for cf in changed_files if cf.endswith(" (REMOVED)")]
@@ -5322,8 +5422,8 @@ def _prepare_external_consult_request(
         "attached_files": all_files,
         "extra_context": eff_extra,
         "requested_by": requested_by,
-        "model": model,
-        "effort": effort,
+        "model": str(model or state.get("external_expert_model") or "gpt-6.3-astra").strip(),
+        "effort": str(effort or state.get("external_expert_effort") or "high").strip().lower(),
         "resume_session_id": eff_resume,
         "enable_web_search": enable_web_search,
         "timeout_sec": timeout_sec,
@@ -5566,8 +5666,8 @@ def prepare_and_mark_slot_async(
     auto_pack_evidence: bool = False,
     allow_shard_narrowing: bool = True,
     fresh_session: bool = False,
-    model: str = "gpt-6.3-astra",
-    effort: str = "max",
+    model: str = "",
+    effort: str = "",
     resume_session_id: str = "",
     enable_web_search: bool = True,
     timeout_sec: int = 600,
@@ -5635,6 +5735,8 @@ def prepare_and_mark_slot_async(
                 kind=req["kind"],
                 shard_scope=req["shard_scope"],
                 title=req["title"],
+                model=req["model"],
+                effort=req["effort"],
                 run_token=run_token,
                 persist=True,
             )
@@ -5671,8 +5773,8 @@ def consult_external_expert(
     auto_pack_evidence: bool = True,
     allow_shard_narrowing: bool = False,
     fresh_session: bool = False,
-    model: str = "gpt-6.3-astra",
-    effort: str = "max",
+    model: str = "",
+    effort: str = "",
     resume_session_id: str = "",
     enable_web_search: bool = True,
     timeout_sec: int = 600,
@@ -5729,6 +5831,8 @@ def consult_external_expert(
         kind=req["kind"],
         shard_scope=req["shard_scope"],
         title=req["title"],
+        model=req["model"],
+        effort=req["effort"],
         run_token=run_tok,
         persist=True,
     )
@@ -5806,6 +5910,8 @@ def consult_external_expert_parallel(
                 kind=req["kind"],
                 shard_scope=req["shard_scope"],
                 title=req["title"],
+                model=req["model"],
+                effort=req["effort"],
                 run_token=run_tok,
                 persist=False,
             )
@@ -6114,6 +6220,15 @@ def render_dashboard(
     """
     target_path = resolve_artifact_html_path(state=state, artifact_html_path=artifact_html_path)
     render_state = dict(state)
+    if not str(render_state.get("live_ctx_endpoint") or "").strip():
+        ep_file = RUNTIME_DIR / "live_context_watcher.endpoint"
+        if ep_file.is_file():
+            try:
+                ep_url = ep_file.read_text(encoding="utf-8").strip()
+                if re.match(r"^http://127\.0\.0\.1:\d+/live_ctx\.json$", ep_url):
+                    render_state["live_ctx_endpoint"] = ep_url
+            except OSError:
+                pass
     try:
         render_state["external_gate_snapshot"] = get_external_expert_gate_status(state, check_disk_hashes=True)
     except Exception:
