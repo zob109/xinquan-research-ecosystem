@@ -556,13 +556,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             # 2. retire_completed_agent requires real archivist_scribe & real non-boilerplate life_summary
             real_ls = _good_handoff_pkg()["life_summary"]
             with self.assertRaises(PermissionError) as ctx_arch:
-                lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-CHIEF-1")
+                lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-CHIEF-1", require_external_approval=False)
             self.assertIn("ARCHIVIST_SCRIBE_REQUIRED", str(ctx_arch.exception))
 
             lr.upsert_agent(state, agent_id="AGT-ARCH-1", role_id="archivist_scribe", conversation_id="cid-arch1")
             with self.assertRaises(ValueError) as ctx_boiler:
                 lr.retire_completed_agent(
-                    state, agent_id="AGT-BASE-1", archivist_agent_id="AGT-ARCH-1",
+                    state, agent_id="AGT-BASE-1", archivist_agent_id="AGT-ARCH-1", require_external_approval=False,
                     life_summary={"core_contributions": ["done"], "mistakes_and_reflections": ["阶段切换/回退自动归档：stub"], "advice_to_successor": ["ok"]},
                 )
             self.assertIn("LIFE_SUMMARY_BOILERPLATE_FORBIDDEN", str(ctx_boiler.exception))
@@ -575,7 +575,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
 
             # Simulate legacy pre-v13.3 archive of baseline_inspector at 100% WITHOUT handoff audit -> disguising Gen-2 as generation=1 MUST still fail!
             next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 65.0
-            state, killed_b1 = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", reason="Wave 1B 结项")
+            state, killed_b1 = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", reason="Wave 1B 结项", require_external_approval=False)
             next(a for a in state["archived_agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
             self.assertEqual(killed_b1, "cid-b1")
             self.assertIn("学术档案与沉淀编纂员", state["archived_agents"][0]["archived_by"])
@@ -585,7 +585,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
 
             # Meanwhile a scout on a DIFFERENT scope_tag ("Track2-ICLR2027") is allowed even after Track1-FP4 archived at 100%!
             next(a for a in state["agents"] if a["agent_id"] == "AGT-SCOUT-T1")["context_pct"] = 65.0
-            state, _ = lr.retire_completed_agent(state, agent_id="AGT-SCOUT-T1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+            state, _ = lr.retire_completed_agent(state, agent_id="AGT-SCOUT-T1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", require_external_approval=False)
             next(a for a in state["archived_agents"] if a["agent_id"] == "AGT-SCOUT-T1")["context_pct"] = 100.0
             lr.upsert_agent(state, agent_id="AGT-SCOUT-T2", role_id="literature_scout", scope_tag="Track2-ICLR2027", conversation_id="cid-s2")
 
@@ -720,7 +720,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_v133.exception))
             # Simulate pre-v13.3 legacy archived >=70% record to verify retroactive deadlock breaker remains intact
             next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 65.0
-            state, _ = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+            state, _ = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", require_external_approval=False)
             next(a for a in state["archived_agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
 
             # Without retroactive handoff, spawning replacement is blocked
@@ -1678,7 +1678,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_b6_o70.exception))
             # Also verify legacy pre-v13.3 archived record tagging another agent's handoff_id cannot bypass replacement audit lock
             st_b6["agents"][0]["context_pct"] = 65.0
-            lr.retire_completed_agent(st_b6, agent_id="LS2", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS")
+            lr.retire_completed_agent(st_b6, agent_id="LS2", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS", require_external_approval=False)
             next(a for a in st_b6["archived_agents"] if a["agent_id"] == "LS2")["context_pct"] = 75.0
             with self.assertRaises(PermissionError) as ctx_b6:
                 lr.upsert_agent(st_b6, agent_id="LS3", role_id="literature_scout", scope_tag="A", generation=1, conversation_id="ls3")
@@ -4133,8 +4133,8 @@ class TestPortableEcosystemBundle(unittest.TestCase):
 
             # 3. retire_completed_agent with omitted archivist_agent_id balances AR-2 -> AR-3 (skips 47.2% AR-1!)
             real_ls = _good_handoff_pkg()["life_summary"]
-            st, _ = lr.retire_completed_agent(st, agent_id="SC-1", life_summary=real_ls, reason="wave1")
-            st, _ = lr.retire_completed_agent(st, agent_id="SC-2", life_summary=real_ls, reason="wave2")
+            st, _ = lr.retire_completed_agent(st, agent_id="SC-1", life_summary=real_ls, reason="wave1", require_external_approval=False)
+            st, _ = lr.retire_completed_agent(st, agent_id="SC-2", life_summary=real_ls, reason="wave2", require_external_approval=False)
             by_ret = {a["agent_id"]: a["archived_by"] for a in st["archived_agents"]}
             self.assertIn("slot_2", by_ret["SC-1"])
             self.assertIn("slot_3", by_ret["SC-2"])
@@ -4158,7 +4158,7 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st_no_ar["research_stage"] = "SURVEY"
             lr.upsert_agent(st_no_ar, agent_id="SC-LONELY", role_id="literature_scout", conversation_id="cid-lonely")
             with self.assertRaises(PermissionError) as ctx_noar:
-                lr.retire_completed_agent(st_no_ar, agent_id="SC-LONELY", life_summary=real_ls)
+                lr.retire_completed_agent(st_no_ar, agent_id="SC-LONELY", life_summary=real_ls, require_external_approval=False)
             self.assertIn("ARCHIVIST_SCRIBE_REQUIRED", str(ctx_noar.exception))
 
     def test_v13_3_stream_async_filelock_handoff_lock_and_bootstrap(self) -> None:
@@ -4382,9 +4382,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 lr.retire_completed_agent(st_post_err, agent_id="SC-70", life_summary=real_ls, archivist_agent_id="AR-1")
             self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_o70.exception))
 
-            # <70% with module_target retired directly -> re-spinning same module_target MUST raise MODULE_HANDOFF_AUDIT_REQUIRED!
+            # <70% with module_target retired directly (after its approved_slot=1 external APPROVE) -> re-spinning same module_target MUST raise MODULE_HANDOFF_AUDIT_REQUIRED!
             lr.upsert_agent(st_post_err, agent_id="SC-MOD1", role_id="literature_scout", scope_tag="m1", module_target="replay_and_scorer.py", conversation_id="cid-m1", live_state="idle")["context_pct"] = 35.0
-            lr.retire_completed_agent(st_post_err, agent_id="SC-MOD1", life_summary=real_ls, archivist_agent_id="AR-1")
+            lr.retire_completed_agent(st_post_err, agent_id="SC-MOD1", life_summary=real_ls, archivist_agent_id="AR-1", approved_slot=1)
             with self.assertRaises(PermissionError) as ctx_mod:
                 lr.upsert_agent(st_post_err, agent_id="SC-MOD2", role_id="literature_scout", scope_tag="m2", module_target="replay_and_scorer.py", conversation_id="cid-m2", live_state="idle")
             self.assertIn("MODULE_HANDOFF_AUDIT_REQUIRED", str(ctx_mod.exception))
@@ -4438,6 +4438,155 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("scripts/run_external_slot_async.py", sync_proc.stdout)
             self.assertTrue((sync_dst / "scripts" / "run_external_slot_async.py").is_file())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), '{"keep": true}')
+
+    def test_v13_4_premature_retire_lock_monotonic_gen_and_windows_sandbox_guard(self) -> None:
+        """v13.4: PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL, allow_shard_narrowing default True, OVER70 exact lock, scope_tag/module_target + generation monotonicity, unresolved_blockers bootstrap, and Windows sandbox Python guardrail."""
+        import hashlib
+        import inspect
+        import sys
+        from pathlib import Path
+
+        # 0. prepare_and_mark_slot_async defaults: auto_pack_evidence=False, allow_shard_narrowing=True
+        sig = inspect.signature(lr.prepare_and_mark_slot_async)
+        self.assertIs(sig.parameters["auto_pack_evidence"].default, False)
+        self.assertIs(sig.parameters["allow_shard_narrowing"].default, True)
+
+        # 1. external_expert.build_expert_prompt injects exact sys.executable and DLL blind-scan prohibition
+        import external_expert as ee
+        prompt_text, _ = ee.build_expert_prompt(
+            kind="CODE_REVIEW",
+            title="Unit check",
+            question="Verify atomic dual-file consistency and data split isolation",
+            mode="GATE_REVIEW",
+        )
+        self.assertIn(sys.executable, prompt_text)
+        self.assertIn("conda/venv", prompt_text)
+        self.assertIn("PyTorch", prompt_text)
+        self.assertIn("0xC0000005", prompt_text)
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            lr.set_base_dir(base)
+            mod_file = base / "replay_and_scorer.py"
+            mod_bytes = b"def replay():\n    return 1\n"
+            mod_file.write_bytes(mod_bytes)
+            mod_sha12 = hashlib.sha256(mod_bytes).hexdigest()[:12]
+
+            st = lr.create_empty_state(project_name="v13.4 Hard Locks", router_conversation_id="r-v134", artifact_dir=td)
+            st["research_stage"] = "CODE_IMPL"
+            lr.register_experiment(st, exp_id="EXP-1", name="Exp-1")
+            lr.upsert_agent(st, agent_id="CHIEF-1", role_id="chief_director", conversation_id="cid-c1")
+            lr.upsert_agent(st, agent_id="HO-1", role_id="handoff_auditor", scope_tag="slot_1", conversation_id="cid-ho1", live_state="idle")
+            lr.upsert_agent(st, agent_id="AR-1", role_id="archivist_scribe", scope_tag="slot_1", conversation_id="cid-ar1", live_state="idle")
+            re1 = lr.upsert_agent(
+                st, agent_id="RE-1", role_id="research_engineer",
+                experiment_id="EXP-1", scope_tag="replay", module_target="replay_and_scorer.py",
+                conversation_id="cid-re1", live_state="idle",
+            )
+            re1["context_pct"] = 28.0
+            real_ls = _good_handoff_pkg()["life_summary"]
+
+            # 2. Hard Lock A: <70% before external APPROVE MUST raise PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL (both full 3/3 and specific approved_slot)
+            with self.assertRaises(PermissionError) as ctx_pre_all:
+                lr.retire_completed_agent(st, agent_id="RE-1", archivist_agent_id="AR-1", life_summary=real_ls)
+            self.assertIn("PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL", str(ctx_pre_all.exception))
+            with self.assertRaises(PermissionError) as ctx_pre_s1:
+                lr.retire_completed_agent(st, agent_id="RE-1", archivist_agent_id="AR-1", life_summary=real_ls, approved_slot=1)
+            self.assertIn("PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL", str(ctx_pre_s1.exception))
+            with self.assertRaises(ValueError) as ctx_bad_slot:
+                lr.retire_completed_agent(st, agent_id="RE-1", archivist_agent_id="AR-1", life_summary=real_ls, approved_slot=4)
+            self.assertIn("INVALID_EXTERNAL_SLOT", str(ctx_bad_slot.exception))
+            with self.assertRaises(ValueError) as ctx_bool_slot:
+                lr.retire_completed_agent(st, agent_id="RE-1", archivist_agent_id="AR-1", life_summary=real_ls, approved_slot=True)  # type: ignore[arg-type]
+            self.assertIn("INVALID_EXTERNAL_SLOT", str(ctx_bool_slot.exception))
+
+            # Approve slot 1 ONLY (with file hash pinned) -> approved_slot=1 succeeds, while full 3/3 still blocks another <70% worker!
+            lr.record_external_consult_result(
+                st,
+                {
+                    "consult_id": "CODEX-V134-S1",
+                    "mode": "GATE_REVIEW",
+                    "kind": "CODE_REVIEW",
+                    "stage": "CODE_IMPL",
+                    "iteration": 1,
+                    "experiment_id": "EXP-1",
+                    "expert_slot": 1,
+                    "shard_scope": "replay_and_scorer.py",
+                    "review_round": 1,
+                    "status": "COMPLETED",
+                    "verdict": "APPROVE",
+                    "approved": True,
+                    "session_id": "11111111-1111-1111-1111-111111111101",
+                    "summary": "slot 1 approved",
+                    "blocking_issues": [],
+                    "non_blocking_notes": [],
+                    "file_hashes": {"replay_and_scorer.py": hashlib.sha256(mod_bytes).hexdigest()},
+                    "workdir": str(base),
+                },
+                persist=False,
+            )
+            ca1 = lr.upsert_agent(
+                st, agent_id="CA-1", role_id="code_auditor",
+                experiment_id="EXP-1", scope_tag="audit_all", conversation_id="cid-ca1", live_state="idle",
+            )
+            ca1["context_pct"] = 32.0
+            with self.assertRaises(PermissionError) as ctx_ca_pre:
+                lr.retire_completed_agent(st, agent_id="CA-1", archivist_agent_id="AR-1", life_summary=real_ls)
+            self.assertIn("PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL", str(ctx_ca_pre.exception))
+
+            # Slot 1 APPROVE allows retiring RE-1 with approved_slot=1
+            lr.retire_completed_agent(st, agent_id="RE-1", archivist_agent_id="AR-1", life_summary=real_ls, approved_slot=1)
+
+            # 3. Hard Lock C: same scope_tag (empty module_target) & module_target without PASS handoff blocked, AND generation must be >= prev_gen + 1
+            re_sc1 = lr.upsert_agent(
+                st, agent_id="RE-SC1", role_id="research_engineer",
+                experiment_id="EXP-1", scope_tag="shared_track", conversation_id="cid-resc1", live_state="idle",
+            )
+            re_sc1["context_pct"] = 22.0
+            lr.retire_completed_agent(st, agent_id="RE-SC1", archivist_agent_id="AR-1", life_summary=real_ls, approved_slot=1)
+            with self.assertRaises(PermissionError) as ctx_sc_blk:
+                lr.upsert_agent(
+                    st, agent_id="RE-SC2", role_id="research_engineer",
+                    experiment_id="EXP-1", scope_tag="shared_track", conversation_id="cid-resc2", live_state="idle",
+                )
+            self.assertIn("MODULE_HANDOFF_AUDIT_REQUIRED", str(ctx_sc_blk.exception))
+
+            # Retroactive PASS handoff for RE-1 -> generation=1 MUST fail with GENERATION_MONOTONIC_VIOLATION, generation=2 succeeds!
+            pkg_boot = _good_handoff_pkg(extra_blockers=["BLK-77: 验证边界零溢出"])
+            pkg_boot["artifact_files"] = [str(mod_file)]
+            ho_re = lr.audit_runtime_handoff(
+                st, handoff_id="HO-RE1-RETRO", outgoing_agent_id="RE-1", incoming_label="RE Gen-2",
+                auditor_agent_id="HO-1", pkg_dict=pkg_boot, auto_inject_blockers=False,
+            )
+            self.assertEqual(ho_re["verdict"], "PASS")
+            with self.assertRaises(ValueError) as ctx_gen:
+                lr.upsert_agent(
+                    st, agent_id="RE-2-BADGEN", role_id="research_engineer", generation=1,
+                    experiment_id="EXP-1", scope_tag="replay", module_target="replay_and_scorer.py",
+                    conversation_id="cid-re2b", handoff_id="HO-RE1-RETRO", live_state="idle",
+                )
+            self.assertIn("GENERATION_MONOTONIC_VIOLATION", str(ctx_gen.exception))
+            lr.upsert_agent(
+                st, agent_id="RE-2", role_id="research_engineer", generation=2,
+                experiment_id="EXP-1", scope_tag="replay", module_target="replay_and_scorer.py",
+                conversation_id="cid-re2", handoff_id="HO-RE1-RETRO", live_state="idle",
+            )
+
+            # 4. Hard Lock B exact wording + build_successor_bootstrap_prompt includes unresolved_blockers & exact_resume_breakpoint
+            ca1["context_pct"] = 74.0
+            with self.assertRaises(PermissionError) as ctx_o70_msg:
+                lr.retire_completed_agent(st, agent_id="CA-1", archivist_agent_id="AR-1", life_summary=real_ls)
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED: 超70%红线工位严禁跳过10闸交接审核直接退役！", str(ctx_o70_msg.exception))
+
+            boot = lr.build_successor_bootstrap_prompt(st, handoff_id="HO-RE1-RETRO", new_task_brief="继续完成 replay 模块修复")
+            self.assertIn("HO-RE1-RETRO", boot)
+            self.assertIn(f"{len(mod_bytes)} B", boot)
+            self.assertIn(mod_sha12, boot)
+            self.assertIn("冷启动断点：", boot)
+            self.assertIn("unresolved_blockers", boot)
+            self.assertIn("BLK-77: 验证边界零溢出", boot)
+            self.assertIn("首轮未显式列出硬件带宽约束，二轮已补全", boot)
+            self.assertIn("严格遵守 70% 硬锁，严禁拖延交接", boot)
 
 
 if __name__ == "__main__":

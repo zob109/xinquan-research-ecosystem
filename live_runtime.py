@@ -1207,15 +1207,44 @@ def retire_completed_agent(
     reason: str = "",
     handoff_id: str = "",
     require_archivist: bool = True,
+    require_external_approval: bool = True,
+    approved_slot: Optional[int] = None,
 ) -> tuple[dict[str, Any], str]:
     """
     正式公开接口：将「一次性完工且不再同型接棒」的在岗子会话经【学术档案与沉淀编纂员】核验编纂真实人生总结后封存入沉淀库。
     铁律：
-    1. 严禁用来绕过【工作交接审核员】进行同型 Gen-(N+1) 换代（若同阶段同角色随后再开继任者，upsert_agent 会硬拦截要求 10 闸 PASS 交接单！）；
-    2. 强制校验真实非空 life_summary（拒收占位模板）；
-    3. 默认 require_archivist=True，必须由在岗的 xq_archivist_scribe (archivist_agent_id) 核验编纂落盘，彻底杜绝沉淀库灌水！
-    返回 (state, old_conversation_id_to_kill)。
+    1. 硬锁 A（PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL）：未满 70% 且处于当前阶段的专职执行/审核工位，
+       须留岗待命（idle）直至对应外援槽位（approved_slot 或全 3/3）正式 APPROVE 且零 STALE，严禁内部红队过审即提前清场！
+    2. 硬锁 B（OVER70_HANDOFF_AUDIT_REQUIRED）：context_pct >= 70% 或处于交接锁定态的工位严禁跳过 10 闸交接审核直接退役！
+    3. 强制校验真实非空 life_summary（拒收占位模板），默认 require_archivist=True，必须由在岗 xq_archivist_scribe 核验落盘！
+    4. 全程受跨进程文件锁 `state.json.lock` 保护，返回 (state, old_conversation_id_to_kill)。
     """
+    with state_file_lock():
+        return _retire_completed_agent_unlocked(
+            state,
+            agent_id=agent_id,
+            life_summary=life_summary,
+            archivist_agent_id=archivist_agent_id,
+            reason=reason,
+            handoff_id=handoff_id,
+            require_archivist=require_archivist,
+            require_external_approval=require_external_approval,
+            approved_slot=approved_slot,
+        )
+
+
+def _retire_completed_agent_unlocked(
+    state: dict[str, Any],
+    *,
+    agent_id: str,
+    life_summary: dict[str, Any],
+    archivist_agent_id: str = "",
+    reason: str = "",
+    handoff_id: str = "",
+    require_archivist: bool = True,
+    require_external_approval: bool = True,
+    approved_slot: Optional[int] = None,
+) -> tuple[dict[str, Any], str]:
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行常规结项退役！")
     ag = next((a for a in state.get("agents", []) if isinstance(a, dict) and a.get("agent_id") == agent_id), None)
@@ -1247,8 +1276,41 @@ def retire_completed_agent(
         ) if handoff_id else None
         if ho_match is None:
             raise PermissionError(
-                f"OVER70_HANDOFF_AUDIT_REQUIRED: 节点 {display_name(ag)} 上下文已达 {ag.get('context_pct', 0.0)}% >= 70% 或处于交接锁定态 ({ag.get('status')})，"
-                f"严禁跳过 audit_runtime_handoff() 直接结项退役！请先取得在岗 xq_handoff_auditor 签发的 PASS handoff_id 并传入（若需同职责接棒请直接走 complete_agent_rotation()）。"
+                f"OVER70_HANDOFF_AUDIT_REQUIRED: 超70%红线工位严禁跳过10闸交接审核直接退役！"
+                f"节点 {display_name(ag)} 上下文已达 {ag.get('context_pct', 0.0)}% >= 70% 或处于交接锁定态 ({ag.get('status')})，"
+                f"请先取得在岗 xq_handoff_auditor 签发的 PASS handoff_id 并传入（若需同职责接棒请直接走 complete_agent_rotation()）。"
+            )
+    elif (
+        require_external_approval
+        and ag.get("role_id") not in GOVERNANCE_ROLES
+        and ag.get("owner_stage") == state.get("research_stage")
+        and ag.get("owner_stage") in EXTERNAL_MANDATORY_STAGES
+    ):
+        if approved_slot is not None:
+            if isinstance(approved_slot, bool) or not isinstance(approved_slot, int) or approved_slot not in EXTERNAL_GATE_REQUIRED_SLOTS:
+                raise ValueError(
+                    f"INVALID_EXTERNAL_SLOT: approved_slot 必须为 {EXTERNAL_GATE_REQUIRED_SLOTS} 之一（当前 {approved_slot!r}）！"
+                )
+            req_slots: tuple[int, ...] = (int(approved_slot),)
+        else:
+            req_slots = EXTERNAL_GATE_REQUIRED_SLOTS
+        ag_stage = str(ag.get("owner_stage") or state.get("research_stage") or "")
+        ag_iter = max(1, _safe_nonneg_int(state.get("research_iteration"), 1) or 1)
+        ag_exp = str(ag.get("experiment_id") or "")
+        gate = get_external_expert_gate_status(
+            state,
+            stage=ag_stage,
+            iteration=ag_iter,
+            experiment_id=ag_exp,
+            check_disk_hashes=True,
+            required_slots=req_slots,
+        )
+        if not gate.get("approved"):
+            pss = gate.get("per_slot_status") if isinstance(gate.get("per_slot_status"), dict) else {}
+            raise PermissionError(
+                f"PREMATURE_RETIRE_BEFORE_EXTERNAL_APPROVAL: 未满70%的工位须留岗待命直至对应外援正式APPROVE，严禁内部红队过审即提前清场！"
+                f"（节点={display_name(ag)}, stage={ag_stage}, exp={ag_exp or 'STAGE'}, slots={list(req_slots)}, "
+                f"status={gate.get('status')}, approved_slots={pss.get('approved_slots', [])}, stale_slots={pss.get('stale_slots', [])}）"
             )
 
     clean_ls = _validate_real_life_summary(life_summary)
@@ -3575,6 +3637,46 @@ def upsert_agent(
     allow_legacy_update: bool = False,
     allow_frozen: bool = False,
 ) -> dict[str, Any]:
+    with state_file_lock():
+        return _upsert_agent_unlocked(
+            state,
+            agent_id=agent_id,
+            role_id=role_id,
+            generation=generation,
+            conversation_id=conversation_id,
+            transcript_uri=transcript_uri,
+            live_state=live_state,
+            scope_tag=scope_tag,
+            module_target=module_target,
+            experiment_id=experiment_id,
+            model=model,
+            spawned_by=spawned_by,
+            context_limit_tokens=context_limit_tokens,
+            handoff_id=handoff_id,
+            allow_legacy_update=allow_legacy_update,
+            allow_frozen=allow_frozen,
+        )
+
+
+def _upsert_agent_unlocked(
+    state: dict[str, Any],
+    *,
+    agent_id: str,
+    role_id: str,
+    generation: int = 1,
+    conversation_id: str = "",
+    transcript_uri: str = "",
+    live_state: str = "running",
+    scope_tag: str = "",
+    module_target: str = "",
+    experiment_id: str = "",
+    model: str = "",
+    spawned_by: str = "唯一科研主管",
+    context_limit_tokens: Optional[int] = None,
+    handoff_id: str = "",
+    allow_legacy_update: bool = False,
+    allow_frozen: bool = False,
+) -> dict[str, Any]:
     if role_id not in ROLE_META:
         raise ValueError(f"UNKNOWN_ROLE_ID: 未知角色 {role_id!r}，合法角色为 {sorted(ROLE_META.keys())}")
     clean_agent_id = str(agent_id or "").strip()
@@ -3731,9 +3833,33 @@ def upsert_agent(
                 )
             consumed_direct_ho = cand_ho
         else:
-            # 1) 同模块/同职责血脉硬锁（即使前任 <70%，返修接棒也必须经 10 闸 PASS 交接单！）
+            # 1) 封堵伪装 generation=1 替换同阶段同岗满 70% 退役前任的后门；若前任已退役则支持补审 retroactive handoff 解锁（绝不死锁！）
+            prior_unreviewed_70 = [
+                a for a in state.get("archived_agents", [])
+                if isinstance(a, dict)
+                and a.get("role_id") == role_id
+                and a.get("archived_in_stage") == stage
+                and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
+                and (a.get("scope_tag") or "") == (scope_tag or "")
+                and (a.get("experiment_id") or "") == (experiment_id or "")
+                and _safe_float(a.get("context_pct"), 0.0) >= (_safe_float(a.get("handoff_threshold_pct"), 70.0) or 70.0)
+                and (
+                    str(a.get("handoff_id") or "") not in all_passed_handoffs
+                    or all_passed_handoffs[str(a.get("handoff_id") or "")].get("outgoing_agent_id") != a.get("agent_id")
+                )
+                and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
+            ]
+            if prior_unreviewed_70:
+                if handoff_id and handoff_id in unconsumed_handoffs and _ho_matches_target(unconsumed_handoffs[handoff_id]):
+                    consumed_direct_ho = unconsumed_handoffs[handoff_id]
+                else:
+                    prev_ids = [a.get("agent_id") for a in prior_unreviewed_70]
+                    raise PermissionError(
+                        f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（任意非单例角色并行拆分新子任务时，显式传不同 scope_tag 即可自由多开）。"
+                    )
+            # 2) 同模块/同职责（module_target 或非空 scope_tag）血脉硬锁（即使前任 <70%，返修接棒也必须经 10 闸 PASS 交接单并升级代际！）
             clean_mod = str(module_target or "").strip()
-            if clean_mod:
+            if consumed_direct_ho is None and clean_mod:
                 prior_same_mod = [
                     a for a in state.get("archived_agents", [])
                     if isinstance(a, dict)
@@ -3753,29 +3879,54 @@ def upsert_agent(
                             f"MODULE_HANDOFF_AUDIT_REQUIRED: 模块/轨道 {clean_mod!r} 的前任工位 {prev_ids} 已退场/返修但无 10 闸 PASS 交接单，"
                             f"严禁跳过 audit_runtime_handoff() → complete_agent_rotation() 直接裸开继任者！"
                         )
-            # 2) 封堵伪装 generation=1 替换同阶段同岗满 70% 退役前任的后门；若前任已退役则支持补审 retroactive handoff 解锁（绝不死锁！）
-            prior_unreviewed_70 = [
-                a for a in state.get("archived_agents", [])
-                if isinstance(a, dict)
-                and a.get("role_id") == role_id
-                and a.get("archived_in_stage") == stage
-                and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
-                and (a.get("scope_tag") or "") == (scope_tag or "")
-                and (a.get("experiment_id") or "") == (experiment_id or "")
-                and _safe_float(a.get("context_pct"), 0.0) >= (_safe_float(a.get("handoff_threshold_pct"), 70.0) or 70.0)
-                and (
-                    str(a.get("handoff_id") or "") not in all_passed_handoffs
-                    or all_passed_handoffs[str(a.get("handoff_id") or "")].get("outgoing_agent_id") != a.get("agent_id")
-                )
-                and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
-            ]
-            if consumed_direct_ho is None and prior_unreviewed_70:
-                if handoff_id and handoff_id in unconsumed_handoffs and _ho_matches_target(unconsumed_handoffs[handoff_id]):
-                    consumed_direct_ho = unconsumed_handoffs[handoff_id]
-                else:
-                    prev_ids = [a.get("agent_id") for a in prior_unreviewed_70]
+            if consumed_direct_ho is None and scope_tag:
+                prior_same_scope = [
+                    a for a in state.get("archived_agents", [])
+                    if isinstance(a, dict)
+                    and a.get("role_id") == role_id
+                    and a.get("archived_in_stage") == stage
+                    and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
+                    and (a.get("experiment_id") or "") == (experiment_id or "")
+                    and (a.get("scope_tag") or "") == scope_tag
+                    and str(a.get("module_target") or "").strip() == clean_mod
+                    and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
+                ]
+                if prior_same_scope:
+                    if handoff_id and handoff_id in unconsumed_handoffs and _ho_matches_target(unconsumed_handoffs[handoff_id]):
+                        consumed_direct_ho = unconsumed_handoffs[handoff_id]
+                    else:
+                        prev_ids = [a.get("agent_id") for a in prior_same_scope]
+                        raise PermissionError(
+                            f"MODULE_HANDOFF_AUDIT_REQUIRED: 同职责赛道 {scope_tag!r} 的前任工位 {prev_ids} 已退场/返修但无 10 闸 PASS 交接单，"
+                            f"严禁换新 agent_id 跳过 audit_runtime_handoff() → complete_agent_rotation() 直接裸开继任者！"
+                        )
+
+            if consumed_direct_ho is None and str(handoff_id or "").strip():
+                clean_ho_arg = str(handoff_id or "").strip()
+                if clean_ho_arg in unconsumed_handoffs:
+                    cand_ho1 = unconsumed_handoffs[clean_ho_arg]
+                    if not _ho_matches_target(cand_ho1):
+                        raise PermissionError(
+                            f"HANDOFF_SCOPE_MISMATCH: 交接单 {clean_ho_arg} 不属于当前实验组/赛道（experiment_id={experiment_id!r}, scope_tag={scope_tag!r}），严禁跨分支偷用交接单！"
+                        )
+                    consumed_direct_ho = cand_ho1
+                elif clean_ho_arg in all_passed_handoffs:
                     raise PermissionError(
-                        f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（任意非单例角色并行拆分新子任务时，显式传不同 scope_tag 即可自由多开）。"
+                        f"HANDOFF_ALREADY_CONSUMED: 交接单 {clean_ho_arg} 已被换代消费，严禁重放！"
+                    )
+
+        if consumed_direct_ho is not None:
+            out_ref_id = str(consumed_direct_ho.get("outgoing_agent_id") or "")
+            prev_ag_ref = next(
+                (a for a in (*state.get("archived_agents", []), *state.get("agents", [])) if isinstance(a, dict) and a.get("agent_id") == out_ref_id),
+                None,
+            )
+            if prev_ag_ref is not None:
+                prev_gen = max(1, _safe_nonneg_int(prev_ag_ref.get("generation"), 1) or 1)
+                if int(generation) < prev_gen + 1:
+                    raise ValueError(
+                        f"GENERATION_MONOTONIC_VIOLATION: 继任者 {agent_id} 接棒前任 {out_ref_id} (Gen-{prev_gen}) "
+                        f"必须满足 generation >= {prev_gen + 1}（推荐 {prev_gen + 1}），严禁以 Gen-{generation} 伪装新工位！"
                     )
 
     eff_cid = clean_cid or (str(existing.get("conversation_id") or "").strip() if existing else "")
@@ -4494,8 +4645,30 @@ def complete_agent_rotation(
     1. 校验全局未冻结、交接单归属本 outgoing_agent_id & role_id、最新一轮 10 闸严审为 PASS、且严禁重放已消费的 APPROVED_TRANSFERRED 交接单；
     2. 校验真实非空 life_summary（支持可选 archivist_agent_id 核验署名），将旧代永久原子封存入 runtime_state/vault/ 与 state["archived_agents"]；
     3. 激活新代 Gen-(N+1) 接管路由（若是主管，更新 active_chief_* 且保持全部同级科研下属 100% 存活）；
-    4. 原子落盘 state.json 并返回需由外层守护层 manage_subagents(kill) 回收的旧代 conversation_id。
+    4. 全程受跨进程文件锁 `state.json.lock` 保护，原子落盘 state.json 并返回需由外层守护层 manage_subagents(kill) 回收的旧代 conversation_id。
     """
+    with state_file_lock():
+        return _complete_agent_rotation_unlocked(
+            state,
+            handoff_id=handoff_id,
+            outgoing_agent_id=outgoing_agent_id,
+            incoming_agent_id=incoming_agent_id,
+            incoming_conversation_id=incoming_conversation_id,
+            life_summary=life_summary,
+            archivist_agent_id=archivist_agent_id,
+        )
+
+
+def _complete_agent_rotation_unlocked(
+    state: dict[str, Any],
+    *,
+    handoff_id: str,
+    outgoing_agent_id: str,
+    incoming_agent_id: str,
+    incoming_conversation_id: str,
+    life_summary: dict[str, Any],
+    archivist_agent_id: str = "",
+) -> str:
     ensure_dirs()
     if state.get("global_frozen"):
         raise RuntimeError(f"ECOSYSTEM_FROZEN: 全局已冻结（{state.get('freeze_reason', '')}），严禁执行换代！")
@@ -4780,6 +4953,7 @@ def build_successor_bootstrap_prompt(
     advices = _as_str_list(ls.get("advice_to_successor"))
     bp = pkg.get("exact_resume_breakpoint") if isinstance(pkg.get("exact_resume_breakpoint"), dict) else {}
     pitfalls = pkg.get("known_pitfalls_and_failures") if isinstance(pkg.get("known_pitfalls_and_failures"), list) else []
+    unresolved = _as_str_list(pkg.get("unresolved_blockers")) or _as_str_list(ho.get("unresolved_blockers"))
 
     mod_tag = str(ho.get("module_target") or "")
     lines = [
@@ -4792,6 +4966,10 @@ def build_successor_bootstrap_prompt(
         lines.append(f"- 沉淀库档案：`{vf_str}`")
     if bp:
         lines.append(f"- 冷启动断点：当前态={bp.get('current_state', '')} | 首步动作={bp.get('first_atomic_action', '')} | 阻塞={bp.get('blockers', '')}")
+    if unresolved:
+        lines.append("- 未闭环阻塞项（unresolved_blockers）：")
+        for ub in unresolved[:10]:
+            lines.append(f"  - {ub}")
     if fp_lines:
         lines.append("- 前任交付/审计文件指纹：")
         lines.extend(fp_lines[:20])
@@ -5236,7 +5414,7 @@ def prepare_and_mark_slot_async(
     attached_files: Optional[list[str]] = None,
     extra_context: str = "",
     auto_pack_evidence: bool = False,
-    allow_shard_narrowing: bool = False,
+    allow_shard_narrowing: bool = True,
     fresh_session: bool = False,
     model: str = "gpt-6.3-astra",
     effort: str = "max",

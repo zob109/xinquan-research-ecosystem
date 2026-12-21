@@ -435,6 +435,17 @@ def _safe_round(val: Any) -> int:
         return 1
 
 
+def _build_windows_sandbox_python_guardrail() -> str:
+    """生成 Windows 只读沙箱 Python 探测护栏，注入宿主精确 sys.executable 并禁止盲扫其他 conda/venv DLL。"""
+    py_exe = str(sys.executable or "").strip() or "python"
+    return "\n".join([
+        "## 执行环境护栏（Windows 只读沙箱 · Python 复用约束）",
+        f"- 宿主已验证 Python 解释器精确路径：`{py_exe}`。",
+        "- 在只读沙箱内若确需运行轻量核验脚本，请优先直接复用上述已验证解释器，或采用纯静态阅读 / 纯内存小规模数值校验。",
+        "- **严禁**盲目遍历或探测本机其他 conda/venv 目录下的 `python.exe`，亦严禁在只读沙箱内无必要地批量导入大型原生 DLL（如 PyTorch / MKL），以免触发 Windows `0xC0000005`（`python.exe` 应用程序错误）弹窗或无意义崩溃。",
+    ])
+
+
 def build_expert_prompt(
     *,
     kind: str,
@@ -462,7 +473,7 @@ def build_expert_prompt(
     )
     if not isinstance(enable_web_search, bool):
         raise ValueError(f"INVALID_WEB_SEARCH_FLAG: enable_web_search 必须为布尔值（当前 {enable_web_search!r}）！")
-    parts = [header, _KIND_GUIDANCE[clean_kind]]
+    parts = [header, _KIND_GUIDANCE[clean_kind], _build_windows_sandbox_python_guardrail()]
     if not enable_web_search:
         parts.append("（本轮已显式关闭联网 `--no-web-search`，请仅基于本地只读材料与内联附件分析。）")
     if eff_mode == "GATE_REVIEW" and clean_round >= 2:
