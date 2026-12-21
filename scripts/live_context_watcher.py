@@ -26,6 +26,7 @@ from typing import Any
 
 
 DEFAULT_PORT = 18765
+STALL_THRESHOLD_SEC = 600
 
 
 class _WatcherHTTPServer(ThreadingHTTPServer):
@@ -101,7 +102,25 @@ def _read_agent_rows(state_path: Path, lr: Any) -> list[dict[str, Any]]:
     return out
 
 
-def build_telemetry_payload(rows: list[dict[str, Any]], lr: Any) -> tuple[bytes, bool, list[str]]:
+def _stat_mtime_sec(path_str: str) -> float | None:
+    if not path_str:
+        return None
+    try:
+        return float(os.stat(path_str).st_mtime)
+    except OSError:
+        return None
+
+
+def build_telemetry_payload(
+    rows: list[dict[str, Any]],
+    lr: Any,
+    *,
+    now_ts: float | None = None,
+    stall_threshold_sec: int = STALL_THRESHOLD_SEC,
+    reharvest: bool = True,
+) -> tuple[bytes, bool, list[str]]:
+    curr_now = time.time() if now_ts is None else float(now_ts)
+    thr_sec = max(1, int(stall_threshold_sec))
     agents_map: dict[str, dict[str, Any]] = {}
     changes: list[str] = []
 
@@ -112,7 +131,7 @@ def build_telemetry_payload(rows: list[dict[str, Any]], lr: Any) -> tuple[bytes,
         pct = r["context_pct"]
         status = r["status"]
         tpath = r["transcript_uri"]
-        if tpath:
+        if reharvest and tpath:
             hv = lr.harvest_transcript(tpath, lim)
             if hv.get("found"):
                 new_lim = hv.get("context_limit_tokens", lim)
@@ -127,15 +146,27 @@ def build_telemetry_payload(rows: list[dict[str, Any]], lr: Any) -> tuple[bytes,
                     r["context_limit_tokens"] = new_lim
                     r["status"] = status
                 lim, used, pct = new_lim, new_used, new_pct
+        mtime_sec = _stat_mtime_sec(tpath)
+        idle_sec: int | None = max(0, int(curr_now - mtime_sec)) if mtime_sec is not None else None
+        stalled = bool(r["live_state"] == "running" and idle_sec is not None and idle_sec >= thr_sec)
+        prev_stalled = bool(r.get("_last_stalled", False))
+        if stalled != prev_stalled:
+            r["_last_stalled"] = stalled
+            if stalled:
+                changes.append(f"{aid}: STALLED idle={idle_sec}s")
+            else:
+                changes.append(f"{aid}: RESUMED")
         agents_map[aid] = {
             "context_used_tokens": used,
             "context_limit_tokens": lim,
             "context_pct": round(pct, 1),
             "status": status,
             "live_state": r["live_state"],
+            "idle_sec": idle_sec,
+            "stalled": stalled,
         }
 
-    payload = json.dumps({"ts": time.time(), "agents": agents_map}, ensure_ascii=False).encode("utf-8")
+    payload = json.dumps({"ts": curr_now, "agents": agents_map}, ensure_ascii=False).encode("utf-8")
     return payload, bool(changes), changes
 
 
@@ -298,9 +329,15 @@ def main() -> int:
                         last_sigs[r["agent_id"]] = sig
 
                 if not dirty:
+                    # 即使 transcript.jsonl 未新增写入，也要持续刷新 idle_sec / stalled 看门狗状态（100% 纯只读！）
+                    if any(r.get("live_state") == "running" and r.get("transcript_uri") for r in cached_rows):
+                        payload, changed, changes = build_telemetry_payload(cached_rows, lr, reharvest=False)
+                        store.set_payload(payload)
+                        if changed:
+                            print(f"[LiveCtx {time.strftime('%H:%M:%S')}] " + "; ".join(changes), flush=True)
                     continue
 
-                payload, changed, changes = build_telemetry_payload(cached_rows, lr)
+                payload, changed, changes = build_telemetry_payload(cached_rows, lr, reharvest=True)
                 store.set_payload(payload)
                 if changed:
                     print(f"[LiveCtx {time.strftime('%H:%M:%S')}] " + "; ".join(changes), flush=True)

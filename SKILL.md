@@ -1,8 +1,8 @@
 ---
 name: xinquan-research-ecosystem
-description: 运行「心泉科研生态系统 v13.6」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`；主管及阶段 2/3 构思角色 `inherit`，其余默认推荐 `Gemini Helium (XHigh)`〕 + 零闪烁纯只读 2.5s 上下文热更新服务 `live_context_watcher.py` + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / 全局默认 `high` 可切回 `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 10 轮返修熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
+description: 运行「心泉科研生态系统 v13.8」（自包含跨会话同步完整包：Antigravity 原生「极简守护层 + 同级平铺可 70% 真实换代科研主管 Gen-N + 七阶段严格专职隔离 18 角色子 Agent 群〔新增独立训练速度极致压缩/算子优化阶段 `PERF_OPT`；铁律 6 全链路事件驱动非阻塞 DAG 调度 + SSH 防静默死挂看门狗；主管及阶段 2/3 构思角色 `inherit`，其余默认推荐 `Gemini Helium (XHigh)`〕 + 零闪烁纯只读 2.5s 上下文热更新与 `>=600s` 停滞预警服务 `live_context_watcher.py` + 蓝色常驻免生命周期换代联网外援专家 Codex（默认 `codex --search exec -s read-only`、`gpt-6.3-astra` / 全局默认 `high` 可切回 `max`：阶段 1–7 全部必过出口闸门 + `SURVEY_SEARCH_PLAN` 联网扩检索 + `PERF_STRATEGY`/`PERF_OPT_REVIEW` 极致提速与算子验收 + `PERF_OPT`→`EXP_EXECUTION` 跨阶段 SHA-256 防偷改锁 + 阶段 4/5/6 逐实验组隔离 + 10 轮返修熔断用户仲裁 + 讨论/送审彻底解耦）」）：内置全部 10 个核心脚本与官方唯一黑底蓝绿圆形简笔画大屏前端资产，严禁另行手写前端。
 ---
-# 心泉科研生态系统 v13.0（Antigravity 原生 · 七阶段严格专职隔离 + 极致提速算子阶段 + 全阶段联网蓝色外援）
+# 心泉科研生态系统 v13.8（Antigravity 原生 · 七阶段严格专职隔离 + 全链路非阻塞 DAG 调度 + 全阶段联网蓝色外援）
 
 > **⛔ 最高优先级铁律 1 — 前端视觉零篡改红线（违者直接视为失败！）**
 > 1. **绝对禁止**任何会话自行手写、精简、重画或另起炉灶设计 HTML / CSS / SVG 前端界面！
@@ -54,6 +54,16 @@ description: 运行「心泉科研生态系统 v13.6」（自包含跨会话同�
 >    - **防死循环熔断预警**：累计斩杀 `>= 2` 项或回退 `>= 3` 次自动拉响 `REWIND_CIRCUIT_BREAKER_ALERT`，提醒升级回退阶段 1 或人工战略复盘；
 >    - **强制防失忆继承**：回退后新一轮阶段 2/3 派活受 `POSTMORTEM_INJECTION_REQUIRED` 硬门禁保护，杜绝失忆重蹈覆辙！
 
+> **⛔ 最高优先级铁律 6 — 全链路事件驱动非阻塞 DAG 调度与远程命令防静默死挂看门狗（All-Non-Blocking Pipeline Law，严禁跨分片“等齐再推”！）**
+> 1. **接口最小先行解耦（Two-Phase Unblock）**：凡存在共享 ABI/接口的模块，先交付并冻结最小接口立即回报放飞全部下游并发编码，再继续收尾自身其余文件，严禁做完整包才解封下游。
+> 2. **开发 → 内部审稿非阻塞（Audit-on-Shard-Ready）**：任意互斥分片或无依赖子模块一完成自测交付（如阶段 5 的 E3→A2、E4+E5→A3），**下一轮立刻拉起对应内部红队/等价审核官开审**，严禁等其他无关工程师全部完工才一起开审！
+> 3. **内部过审 → 外援槽位非阻塞（Stream-on-RedTeam-PASS）**：任意槽位对应的内部审核一签 `PASS`，**下一轮立刻用 `prepare_and_mark_slot_async()` + 后台 `run_external_slot_async.py` 非阻塞点亮该外援槽位开审**，严禁攒齐 3 槽内部审核再统一送审。
+> 4. **外援认可 → 单槽立刻沉淀退役非阻塞（Retire-on-Slot-Approve）**：任意外援槽位一获 `APPROVE`（且零 `STALE`），立刻并发派发空闲 `xq_archivist_scribe` 归档并回收该槽已完工子智能体，严禁等 3/3 全票后扎堆清理。
+> 5. **多份治理/返修全并行**：多份 10 闸交接单、沉淀档案与跨槽返修必须通过 `pick_governance_agent(..., exclude_ids=...)` 与独立工程师工位同步并发处理，绝不串行排队。
+> 6. **远程 SSH/GPU 防静默死挂硬规矩 & 停滞救援**：
+>    - 阶段 4/5/6 执行与审核角色凡执行远程 `ssh` / `scp` 命令，**必须**携带 `-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3`、使用无缓冲 `python -u`，并在异步执行时显式设置合理 `NotificationTimeoutSeconds`（默认 `180–300s`），彻底杜绝 TCP 静默断连后无输出空挂数十分钟；
+>    - 守护层/主管若发现任一 `running` 子会话超过 `8–10` 分钟无新事件推进（或大屏只读看门狗提示 `⚠ 停滞 Xm`），必须主动 `manage_subagents(list)` + 查其后台任务日志并立即 `send_message` 唤醒解死锁。
+
 ---
 
 ## 零、新会话一键冷启动自举 & 旧会话 Git 一键热同步（必须最先严格按序执行）
@@ -75,18 +85,18 @@ description: 运行「心泉科研生态系统 v13.6」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 39655 | `880dd3ff6de1` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 42182 | `3a354e5b3055` |
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra` 只读外援会诊，全局默认 `effort="high"` 可切回 `"max"`） | 59362 | `e71c11aee363` |
 | `live_runtime.py` | `live_runtime.py` | 313532 | `c08121171f84` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 75017 | `d8dfccd0b2ac` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 75245 | `6e664a69fdd8` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 53053 | `e54f867bca5d` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 44588 | `039065d1c40b` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 45820 | `a6234587a9c3` |
 
-> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI 与零闪烁只读监听服务：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）、`scripts/live_context_watcher.py`（`13690 B` / SHA-256 前缀 `fa4654cda2ab`）。
+> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI 与零闪烁只读监听服务：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）、`scripts/live_context_watcher.py`（`15343 B` / SHA-256 前缀 `73170cfd69d6`）。
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -101,7 +111,7 @@ description: 运行「心泉科研生态系统 v13.6」（自包含跨会话同�
    - 大屏首次渲染后，以 `run_command(..., IsDaemon=true)` 常驻启动：
      `python <Workspace>/xinquan_research_ecosystem/scripts/live_context_watcher.py --workspace <Workspace>/xinquan_research_ecosystem --port 18765`
    - 若多项目并发导致 `18765` 被占用，脚本会自动绑定 OS 空闲端口并将真实 URL 写入 `runtime_state/live_context_watcher.endpoint`（`render_dashboard()` 自动注入 `live_ctx_endpoint`；亦支持 `--port 0` 强制自动选口）；
-   - 服务**纯只读**：每 2.5s 增量读取活跃子智能体 `transcript.jsonl` 并通过 `/live_ctx.json`（带 CORS）供前端原位补丁更新 SVG 进度环/百分比/Token 文本，**绝不写 `state.json`、绝不建 `.lock`、绝不重写 `.html`**（消除整页闪烁与 Windows `WinError 5` 锁冲突）。
+   - 服务**纯只读**：每 2.5s 增量读取活跃子智能体 `transcript.jsonl` 并通过 `/live_ctx.json`（带 CORS）供前端原位补丁更新 SVG 进度环/百分比/Token 文本，同时计算 `idle_sec = now - transcript_mtime`，对 `live_state == "running"` 且 `idle_sec >= 600` 秒无新步记录的节点输出 `stalled: true, idle_sec: <int>`，前端原位高亮 `⚠ 停滞 Xm` 并在恢复写入后自动还原；**绝不写 `state.json`、绝不建 `.lock`、绝不重写 `.html`**（消除整页闪烁与 Windows `WinError 5` 锁冲突）。
 7. **默认模型分层提速规范**：
    - 唯一科研主管（`xq_chief_session`）与阶段 2 Idea（`xq_theory_architect`）/ 阶段 3 Plan（`xq_experiment_designer`）构思类角色：保持 `Model="inherit"`（强推理主模型，如 Gemini 4 Neon）；
    - 其余工程实现、算子优化、代码/等价/实验审核、文献抓取以及 3 对治理席位（`xq_handoff_auditor` / `xq_archivist_scribe`）：默认推荐 `Model="Gemini Helium (XHigh)"`（兼顾高精度与显著提速；`live_runtime.upsert_agent()` 会通过 `_infer_effort_from_model()` 自动推断真实 `thinking_effort`，大屏在 `● 干活` 态同样保留真实模型名）；

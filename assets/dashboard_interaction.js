@@ -462,13 +462,35 @@
             const used = safeNum(live.context_used_tokens, ag.context_used_tokens);
             const lim = safeLim(live.context_limit_tokens || ag.context_limit_tokens);
             const prevStatus = asStr(ag.status);
-            const changed = (used !== safeNum(ag.context_used_tokens, 0)) || (Math.abs(pct - safeNum(ag.context_pct, 0)) >= 0.05) || (Boolean(live.status) && asStr(live.status) !== prevStatus);
+            const isStalled = Boolean(live.stalled);
+            const idleSec = live.idle_sec == null ? null : Math.max(0, Math.floor(safeNum(live.idle_sec, 0)));
+            const idleMins = idleSec == null ? 0 : Math.max(1, Math.floor(idleSec / 60));
+            const prevStalled = Boolean(ag._live_stalled);
+            const prevIdleMin = safeNum(ag._live_idle_min, -1);
+            const stallChanged = (isStalled !== prevStalled) || (isStalled && idleMins !== prevIdleMin);
+            const ctxChanged = (used !== safeNum(ag.context_used_tokens, 0)) || (Math.abs(pct - safeNum(ag.context_pct, 0)) >= 0.05) || (Boolean(live.status) && asStr(live.status) !== prevStatus);
             ag.context_pct = pct;
             ag.context_used_tokens = used;
             ag.context_limit_tokens = lim;
+            ag.idle_sec = idleSec;
+            ag._live_stalled = isStalled;
+            ag._live_idle_min = isStalled ? idleMins : -1;
             if (live.status) ag.status = live.status;
-            if (!changed || !svg) return;
+            if ((!ctxChanged && !stallChanged) || !svg) return;
             const escId = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(aid) : aid.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+            if (stallChanged) {
+              const subEl = svg.querySelector(`[data-ctx-sub="${escId}"]`);
+              if (subEl) {
+                if (isStalled) {
+                  subEl.textContent = `⚠ 停滞 ${idleMins}m`;
+                  subEl.setAttribute("fill", "#fbbf24");
+                } else {
+                  subEl.textContent = subEl.getAttribute("data-ctx-sub-default") || "";
+                  subEl.setAttribute("fill", subEl.getAttribute("data-ctx-sub-color") || "#67e8f9");
+                }
+              }
+            }
+            if (!ctxChanged) return;
             const isDanger = pct >= 70 || ["HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION"].includes(asStr(ag.status));
             const isWarn = !isDanger && pct >= 60;
             const isChief = ag.role_id === "chief_director";

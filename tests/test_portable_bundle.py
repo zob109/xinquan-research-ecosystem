@@ -4983,6 +4983,98 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertTrue((sync_dst / "scripts" / "run_external_slot_async.py").is_file())
             self.assertEqual(sentinel.read_text(encoding="utf-8"), '{"keep_v136": true}')
 
+    def test_v13_8_nonblocking_dag_and_stall_watchdog(self) -> None:
+        """v13.8: read-only live_context_watcher stall watchdog (idle_sec/stalled), non-blocking DAG Iron Law 6, SSH keepalive prompts, and JS stall highlight."""
+        import hashlib
+        import os
+        import sys
+        from pathlib import Path
+
+        # 1. SKILL.md & subagent_specs.json contain Iron Law 6 + SSH anti-hang rules on exact 6 roles
+        skill_txt = (REPO_ROOT / "SKILL.md").read_text(encoding="utf-8")
+        for kw in ("最高优先级铁律 6", "Two-Phase Unblock", "Audit-on-Shard-Ready", "Stream-on-RedTeam-PASS", "Retire-on-Slot-Approve", "ServerAliveInterval=15", "NotificationTimeoutSeconds", "stalled"):
+            self.assertIn(kw, skill_txt)
+
+        specs = json.loads((REPO_ROOT / "references" / "subagent_specs.json").read_text(encoding="utf-8"))
+        by_name = {s["name"]: s["system_prompt"] for s in specs["subagents"]}
+        chief_p = by_name["xq_chief_session"]
+        for kw in ("Two-Phase Unblock", "Audit-on-Shard-Ready", "Stream-on-RedTeam-PASS", "Retire-on-Slot-Approve", "manage_subagents(list)"):
+            self.assertIn(kw, chief_p)
+        ssh_roles = {"xq_research_engineer", "xq_code_auditor", "xq_perf_kernel_engineer", "xq_perf_equiv_auditor", "xq_exp_runner", "xq_experiment_auditor"}
+        for name, prompt in by_name.items():
+            if name in ssh_roles:
+                self.assertIn("-o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=3", prompt, name)
+                self.assertIn("python -u", prompt, name)
+                self.assertIn("NotificationTimeoutSeconds", prompt, name)
+            elif name in ("xq_handoff_auditor", "xq_archivist_scribe", "xq_literature_scout"):
+                self.assertNotIn("ServerAliveInterval", prompt, name)
+
+        # 2. live_context_watcher.py computes idle_sec & stalled strictly read-only
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import live_context_watcher as lcw
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            lr.set_base_dir(base)
+            tr_run = base / "run.jsonl"
+            tr_idle = base / "idle.jsonl"
+            line_tok = json.dumps({"type": "PLANNER_RESPONSE", "model": "Gemini Helium (XHigh)", "input_tokens": 50000, "output_tokens": 1000}) + "\n"
+            tr_run.write_text(line_tok, encoding="utf-8")
+            tr_idle.write_text(line_tok, encoding="utf-8")
+            old_mtime = 1_700_000_000.0
+            os.utime(tr_run, (old_mtime, old_mtime))
+            os.utime(tr_idle, (old_mtime, old_mtime))
+
+            st = lr.create_empty_state(project_name="v13.8 Watchdog", router_conversation_id="r-v138", artifact_dir=td)
+            st["research_stage"] = "CODE_IMPL"
+            lr.register_experiment(st, exp_id="EXP-1", name="E1")
+            a_run = lr.upsert_agent(st, agent_id="RE-STALL", role_id="research_engineer", experiment_id="EXP-1", scope_tag="s1", conversation_id="cid-rs", live_state="running")
+            a_idle = lr.upsert_agent(st, agent_id="RE-IDLE", role_id="research_engineer", experiment_id="EXP-1", scope_tag="s2", conversation_id="cid-ri", live_state="idle")
+            a_run["transcript_uri"] = str(tr_run)
+            a_idle["transcript_uri"] = str(tr_idle)
+            lr.save_state(st)
+            state_path = base / "runtime_state" / "state.json"
+            lock_path = base / "runtime_state" / "state.json.lock"
+            if lock_path.exists():
+                lock_path.unlink()
+            orig_sha = hashlib.sha256(state_path.read_bytes()).hexdigest()
+
+            rows = lcw._read_agent_rows(state_path, lr)
+            # Before 600s -> stalled=False
+            raw_ok, _, _ = lcw.build_telemetry_payload(rows, lr, now_ts=old_mtime + 120.0)
+            p_ok = json.loads(raw_ok.decode("utf-8"))["agents"]
+            self.assertFalse(p_ok["RE-STALL"]["stalled"])
+            self.assertEqual(p_ok["RE-STALL"]["idle_sec"], 120)
+            self.assertFalse(p_ok["RE-IDLE"]["stalled"])
+
+            # At 725s -> running node stalled=True, idle node stays stalled=False!
+            raw_st, ch_st, msgs_st = lcw.build_telemetry_payload(rows, lr, now_ts=old_mtime + 725.0, reharvest=False)
+            p_st = json.loads(raw_st.decode("utf-8"))["agents"]
+            self.assertTrue(ch_st)
+            self.assertTrue(any("STALLED" in m for m in msgs_st))
+            self.assertTrue(p_st["RE-STALL"]["stalled"])
+            self.assertEqual(p_st["RE-STALL"]["idle_sec"], 725)
+            self.assertFalse(p_st["RE-IDLE"]["stalled"])
+
+            # Resuming transcript (newer mtime) -> stalled flips back to False!
+            os.utime(tr_run, (old_mtime + 730.0, old_mtime + 730.0))
+            raw_res, ch_res, msgs_res = lcw.build_telemetry_payload(rows, lr, now_ts=old_mtime + 735.0, reharvest=False)
+            p_res = json.loads(raw_res.decode("utf-8"))["agents"]
+            self.assertTrue(ch_res)
+            self.assertTrue(any("RESUMED" in m for m in msgs_res))
+            self.assertFalse(p_res["RE-STALL"]["stalled"])
+            self.assertEqual(p_res["RE-STALL"]["idle_sec"], 5)
+
+            # Strictly read-only: state.json untouched & no state.json.lock created!
+            self.assertEqual(hashlib.sha256(state_path.read_bytes()).hexdigest(), orig_sha)
+            self.assertFalse(lock_path.exists())
+
+            # 3. Dashboard HTML includes data-ctx-sub & stall highlight text logic
+            html_txt = lr.render_dashboard(st, artifact_html_path=base / "d138.html", mirror_html_path=None).read_text(encoding="utf-8")
+            self.assertIn("data-ctx-sub=", html_txt)
+            self.assertIn("data-ctx-sub-default=", html_txt)
+            self.assertIn("⚠ 停滞 ", html_txt)
+
 
 if __name__ == "__main__":
     unittest.main()
