@@ -483,11 +483,11 @@
       const isRunning = (ag) => Boolean(ag && typeof ag === "object" && asStr(ag.live_state) === "running");
       const parseAgentEffort = (ag, fallback = "high") => {
         const rawM = asStr(ag?.model).toLowerCase();
-        if (rawM.includes("xhigh") || rawM.includes("extra high")) return "xhigh";
-        if (rawM.includes("medium") || /\(med\)|-med\b/.test(rawM)) return "med";
-        if (rawM.includes("low")) return "low";
-        if (rawM.includes("high")) return "high";
-        if (rawM.includes("max")) return "max";
+        if (/\b(xhigh|extra[\s_-]*high)\b/.test(rawM)) return "xhigh";
+        if (/\b(medium|med)\b/.test(rawM)) return "med";
+        if (/\blow\b/.test(rawM)) return "low";
+        if (/\bhigh\b/.test(rawM)) return "high";
+        if (/\bmax\b/.test(rawM)) return "max";
         const te = asStr(ag?.thinking_effort).toLowerCase().trim();
         if (te) return te === "medium" ? "med" : te;
         return fallback;
@@ -537,7 +537,8 @@
         const runInfo = (extRunMap[String(slot)] && typeof extRunMap[String(slot)] === "object") ? extRunMap[String(slot)] : null;
         const latestRec = slotRecs.length ? slotRecs[0] : null;
         const slotModel = asStr(isSlotRunning ? (runInfo?.model || STATE.external_expert_model || latestRec?.model) : (STATE.external_expert_model || runInfo?.model || latestRec?.model)) || "gpt-6.3-astra";
-        const slotEffort = asStr(isSlotRunning ? (runInfo?.effort || STATE.external_expert_effort || latestRec?.effort) : (STATE.external_expert_effort || runInfo?.effort || latestRec?.effort)).toLowerCase() || "high";
+        const rawSlotEffort = asStr(isSlotRunning ? (runInfo?.effort || STATE.external_expert_effort || latestRec?.effort) : (STATE.external_expert_effort || runInfo?.effort || latestRec?.effort)).toLowerCase() || "high";
+        const slotEffort = rawSlotEffort === "medium" ? "med" : rawSlotEffort;
         const slotMeta = {
           ...extGate,
           status: asStr(slotObj?.status || "PENDING").toUpperCase(),

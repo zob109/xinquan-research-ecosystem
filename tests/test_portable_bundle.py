@@ -4815,6 +4815,24 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 live_state="idle",
             )
             self.assertEqual(ag["thinking_effort"], "medium")
+            # Switching model without effort suffix must reset fallback to role default (NOT stick old "medium"!)
+            lr.upsert_agent(
+                st, agent_id="RE-H1", role_id="research_engineer",
+                experiment_id="EXP-1", model="minimax-flow-highlight",
+                live_state="idle",
+            )
+            self.assertEqual(ag["thinking_effort"], "high")
+            # Invalid external_expert_effort rejected in prepare and sanitized in _normalize_state_containers
+            st["external_expert_effort"] = "turbo"
+            with self.assertRaises(ValueError) as ctx_bad_eff:
+                lr._prepare_external_consult_request(
+                    st, kind="CODE_REVIEW", title="Bad effort", question="q",
+                    experiment_id="EXP-1", expert_slot=1, attached_files=[str(fa)],
+                    auto_pack_evidence=False, workdir=base, codex_bin="codex",
+                )
+            self.assertIn("INVALID_EXTERNAL_EFFORT", str(ctx_bad_eff.exception))
+            lr._normalize_state_containers(st)
+            self.assertEqual(st["external_expert_effort"], "high")
 
             # 3. Global external_expert_effort / model inheritance + switching to max + running slot records model/effort
             req_def = lr._prepare_external_consult_request(
@@ -4854,8 +4872,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                     {"id": "ORPHAN-9", "location": "src/unassigned.py:5", "description": "unowned MUST stay"},
                     {"id": "CFG-1", "location": "src/config.py:1", "description": "shared config MUST stay"},
                     {"id": "MIX-2", "location": "src/a.py:1, src/b.py:1", "description": "touches slot 1 MUST stay"},
+                    {"id": "S2-1", "location": "tests/test_a.py:10", "description": "touches slot 1 test file MUST stay"},
                 ],
-                "file_hashes": {"src/a.py": ha, "src/b.py": hb, "src/config.py": hc},
+                "file_hashes": {"src/a.py": ha, "src/b.py": hb, "src/config.py": hc, "tests/test_a.py": ha},
                 "last_verdict": "REVISE",
                 "last_consult_id": "CODEX-R1-S1",
                 "updated_at": "2026-12-21 17:00:00",
@@ -4874,14 +4893,30 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 "last_consult_id": "CODEX-R1-S2",
                 "updated_at": "2026-12-21 17:01:00",
             }
+            ta = base / "tests" / "test_a.py"
+            ta.parent.mkdir(parents=True, exist_ok=True)
+            ta.write_text("# test a\n", encoding="utf-8")
             req_pruned = lr._prepare_external_consult_request(
                 st, kind="CODE_REVIEW", title="R2 narrowed slot 1", question="re-check a.py",
-                experiment_id="EXP-1", expert_slot=1, attached_files=[str(fa), str(cfg)],
+                experiment_id="EXP-1", expert_slot=1, attached_files=[str(fa), str(cfg), str(ta)],
                 auto_pack_evidence=False, allow_shard_narrowing=True, workdir=base, codex_bin="codex",
             )
             kept_ids = [b["id"] for b in req_pruned["prev_open_issues"]]
-            self.assertNotIn("S2-1", kept_ids)
-            self.assertEqual(kept_ids, ["S1-1", "B-1", "ORPHAN-9", "CFG-1", "MIX-2"])
+            self.assertEqual(kept_ids, ["S1-1", "B-1", "ORPHAN-9", "CFG-1", "MIX-2", "S2-1"])
+            # Now verify S2-1 referencing ONLY src/b.py IS pruned!
+            st["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"]["open_issues"].append(
+                {"id": "S2-1", "location": "src/b.py:1", "description": "moved to slot 2"}
+            )
+            st["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"]["open_issues"] = [
+                b for b in st["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"]["open_issues"]
+                if not (b["id"] == "S2-1" and "test_a.py" in b["location"])
+            ]
+            req_pruned2 = lr._prepare_external_consult_request(
+                st, kind="CODE_REVIEW", title="R2 narrowed slot 1 b", question="re-check a.py",
+                experiment_id="EXP-1", expert_slot=1, attached_files=[str(fa), str(cfg), str(ta)],
+                auto_pack_evidence=False, allow_shard_narrowing=True, workdir=base, codex_bin="codex",
+            )
+            self.assertEqual([b["id"] for b in req_pruned2["prev_open_issues"]], ["S1-1", "B-1", "ORPHAN-9", "CFG-1", "MIX-2"])
             self.assertEqual(req_pruned["dropped_files"], [])
 
             # 4. live_context_watcher.py pure READ-ONLY HTTP server + port fallback + render_dashboard endpoint injection
@@ -4927,6 +4962,9 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 self.assertIn("data-ctx-ring=", html_txt)
                 self.assertIn("startLiveContextPoller", html_txt)
                 self.assertIn("Gemini Helium", html_txt)
+                self.assertNotIn("gpt-6.3-astra / max", html_txt)
+                with self.assertRaises(ValueError):
+                    lcw.start_watcher_server(base, lr, port=99999, write_discovery_files=False, quiet=True)
             finally:
                 httpd1.shutdown()
                 httpd1.server_close()

@@ -88,6 +88,7 @@ def _read_agent_rows(state_path: Path, lr: Any) -> list[dict[str, Any]]:
         if aid:
             out.append({
                 "agent_id": aid,
+                "conversation_id": cid,
                 "transcript_uri": tpath,
                 "model": str(ag.get("model") or ""),
                 "context_limit_tokens": lr._safe_nonneg_int(ag.get("context_limit_tokens"), 0) or 512000,
@@ -177,10 +178,13 @@ def _make_handler(store: _TelemetryStore, *, quiet: bool = False) -> type[BaseHT
 
 
 def _bind_server(requested_port: int, handler_cls: type[BaseHTTPRequestHandler], *, fallback_free_port: bool = True) -> tuple[_WatcherHTTPServer, int]:
+    req_port = int(requested_port)
+    if req_port < 0 or req_port > 65535:
+        raise ValueError(f"INVALID_PORT: port 必须在 0..65535 之间（当前 {requested_port!r}）")
     try:
-        httpd = _WatcherHTTPServer(("127.0.0.1", int(requested_port)), handler_cls)
+        httpd = _WatcherHTTPServer(("127.0.0.1", req_port), handler_cls)
     except OSError:
-        if not fallback_free_port or int(requested_port) == 0:
+        if not fallback_free_port or req_port == 0:
             raise
         httpd = _WatcherHTTPServer(("127.0.0.1", 0), handler_cls)
     return httpd, int(httpd.server_address[1])
@@ -221,6 +225,13 @@ def start_watcher_server(
 
 
 def main() -> int:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     ap = argparse.ArgumentParser(description="Zero-flicker READ-ONLY localhost live context telemetry server")
     ap.add_argument("--workspace", "--base-dir", dest="base_dir", default=str(Path(__file__).resolve().parent.parent),
                     help="Target workspace runtime directory containing runtime_state/state.json")
@@ -277,6 +288,10 @@ def main() -> int:
 
                 dirty = state_changed
                 for r in cached_rows:
+                    if not r["transcript_uri"] and r.get("conversation_id"):
+                        resolved_tp = str(lr.resolve_transcript_path(r["conversation_id"]) or "").strip()
+                        if resolved_tp:
+                            r["transcript_uri"] = resolved_tp
                     sig = _stat_sig(r["transcript_uri"])
                     if sig != last_sigs.get(r["agent_id"]):
                         dirty = True

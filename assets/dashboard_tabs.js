@@ -446,14 +446,14 @@
         <div class="xq-panel p-3.5 space-y-2.5 border border-blue-500/30">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2">
-              <span class="text-sm font-semibold xq-blue">🧠 外援专家闸门台账（本地 Codex · gpt-6.3-astra / max）</span>
+              <span class="text-sm font-semibold xq-blue">🧠 外援专家闸门台账（本地 Codex · ${esc(asStr(STATE.external_expert_model) || "gpt-6.3-astra")} / ${esc(asStr(STATE.external_expert_effort) || "high")}）</span>
               <span class="pill pill-blue">蓝色常驻 · 免生命周期换代</span>
               <span class="pill ${extGate.pillCls} mono">${esc(extGate.stage)}/#${extGate.iteration}：${esc(extGate.unanimousText)}${extGate.mandatory ? "（全票必过）" : "（按需）"}</span>
               ${extGate.openBlockerCount ? `<span class="pill pill-rose mono">必改 ${extGate.openBlockerCount} 项</span>` : ""}
               ${extGate.staleFiles.length ? `<span class="pill pill-amber mono">指纹过期 ${extGate.staleFiles.length} 文件</span>` : ""}
               <span class="pill pill-blue mono">${extConsults.length} 次</span>
             </div>
-            <button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, mode=GATE_REVIEW) 只读正式送审当前阶段产出并输出结构化 JSON 裁定，写入大屏">📋 正式送审指令</button>
+            <button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (${esc(asStr(STATE.external_expert_model) || "gpt-6.3-astra")} / ${esc(asStr(STATE.external_expert_effort) || "high")}, mode=GATE_REVIEW) 只读正式送审当前阶段产出并输出结构化 JSON 裁定，写入大屏">📋 正式送审指令</button>
           </div>
           ${perExpKeys.length ? `<div class="flex flex-wrap items-center gap-1.5"><span class="xq-muted">分实验组独立闸门（阶段 4/5/6）：</span>${perExpKeys.map(k => { const ev = extGate.perExperiment[k]; const pss = ev.per_slot_status || {}; const vTxt = pss.required_count ? ` ${safeNum(pss.approved_count, 0)}/${safeNum(pss.required_count, 3)}` : ""; const cls = ev.status === "APPROVED" ? "pill-emerald" : ev.status === "RUNNING" ? "pill-cyan" : ["NEEDS_REVISION", "STALE"].includes(ev.status) ? "pill-amber" : ["BLOCKED", "ARBITRATION", "CONFLICT", "ERROR"].includes(ev.status) ? "pill-rose" : "pill-blue"; return `<span class="pill ${cls} mono">${esc(k)}: ${esc(ev.status)}${esc(vTxt)}${ev.open_blocker_count ? `(${ev.open_blocker_count})` : ""}</span>`; }).join("")}</div>` : ""}
           ${extConsults.length ? extConsults.map(c => {

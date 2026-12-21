@@ -108,11 +108,11 @@
               <div class="space-y-1.5">
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="xq-blue font-semibold">🛡 正式送审（挂闸门·绑指纹）：</span>
-                  ${gateKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="${activeSlot ? `请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=GATE_REVIEW, kind=${k}${slotArg}) 自动打包证据并绑定 SHA-256 指纹正式审核，返回结构化 JSON 裁定并刷新大屏` : `请调用 consult_external_expert_parallel() 将本阶段 ${k} 按模块/维度拆分为 3 个分片并发绑定 expert_slot=1/2/3 送审（gpt-6.3-astra / max, enable_web_search=True, mode=GATE_REVIEW），须 3/3 全票 APPROVE 并刷新大屏`}">📋 ${lbl}</button>`).join("")}
+                  ${gateKinds.map(([k, lbl]) => `<button class="btn btn-blue-soft py-0.5 px-2" data-copy-cmd="${activeSlot ? `请调用外援专家 Codex (${esc(asStr(STATE.external_expert_model) || "gpt-6.3-astra")} / ${esc(asStr(STATE.external_expert_effort) || "high")}, enable_web_search=True, mode=GATE_REVIEW, kind=${k}${slotArg}) 自动打包证据并绑定 SHA-256 指纹正式审核，返回结构化 JSON 裁定并刷新大屏` : `请调用 consult_external_expert_parallel() 将本阶段 ${k} 按模块/维度拆分为 3 个分片并发绑定 expert_slot=1/2/3 送审（${esc(asStr(STATE.external_expert_model) || "gpt-6.3-astra")} / ${esc(asStr(STATE.external_expert_effort) || "high")}, enable_web_search=True, mode=GATE_REVIEW），须 3/3 全票 APPROVE 并刷新大屏`}">📋 ${lbl}</button>`).join("")}
                 </div>
                 <div class="flex flex-wrap items-center gap-1.5">
                   <span class="xq-cyan font-semibold">💬 自由讨论（永不碰闸门）：</span>
-                  ${chatKinds.map(([k, lbl]) => `<button class="btn py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (gpt-6.3-astra / max, enable_web_search=True, mode=DISCUSSION, kind=${k}${slotArg}) 进行实时联网协作讨论（不触碰阶段闸门）">💬 ${lbl}</button>`).join("")}
+                  ${chatKinds.map(([k, lbl]) => `<button class="btn py-0.5 px-2" data-copy-cmd="请调用外援专家 Codex (${esc(asStr(STATE.external_expert_model) || "gpt-6.3-astra")} / ${esc(asStr(STATE.external_expert_effort) || "high")}, enable_web_search=True, mode=DISCUSSION, kind=${k}${slotArg}) 进行实时联网协作讨论（不触碰阶段闸门）">💬 ${lbl}</button>`).join("")}
                 </div>
               </div>
             </div>
@@ -461,13 +461,14 @@
             const pct = Math.max(0, Math.min(100, safeNum(live.context_pct, ag.context_pct)));
             const used = safeNum(live.context_used_tokens, ag.context_used_tokens);
             const lim = safeLim(live.context_limit_tokens || ag.context_limit_tokens);
-            const changed = (used !== safeNum(ag.context_used_tokens, 0)) || (Math.abs(pct - safeNum(ag.context_pct, 0)) >= 0.05);
+            const prevStatus = asStr(ag.status);
+            const changed = (used !== safeNum(ag.context_used_tokens, 0)) || (Math.abs(pct - safeNum(ag.context_pct, 0)) >= 0.05) || (Boolean(live.status) && asStr(live.status) !== prevStatus);
             ag.context_pct = pct;
             ag.context_used_tokens = used;
             ag.context_limit_tokens = lim;
             if (live.status) ag.status = live.status;
             if (!changed || !svg) return;
-            const escId = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(aid) : aid.replace(/"/g, '\\"');
+            const escId = (typeof CSS !== "undefined" && CSS.escape) ? CSS.escape(aid) : aid.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
             const isDanger = pct >= 70 || ["HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION"].includes(asStr(ag.status));
             const isWarn = !isDanger && pct >= 60;
             const isChief = ag.role_id === "chief_director";

@@ -190,8 +190,11 @@ def _normalize_state_containers(st: dict[str, Any]) -> dict[str, Any]:
         st["perf_locked_hashes"] = {}
     if not str(st.get("external_expert_model") or "").strip():
         st["external_expert_model"] = "gpt-6.3-astra"
-    if not str(st.get("external_expert_effort") or "").strip():
+    raw_ext_eff = str(st.get("external_expert_effort") or "").strip().lower()
+    if raw_ext_eff not in ("low", "medium", "high", "xhigh", "max", "ultra", "persistent"):
         st["external_expert_effort"] = "high"
+    else:
+        st["external_expert_effort"] = raw_ext_eff
     return st
 
 
@@ -3210,7 +3213,7 @@ def advance_stage(
                 arb_note = f"（已触发致命冲突/{EXTERNAL_MAX_REVISE_ROUNDS}轮返修熔断，请调用 resolve_external_arbitration() 由最高权限用户裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
                     f"STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 {curr_stage}（迭代 #{curr_iter}{exp_note}{slot_suffix}）"
-                    f"尚未取得外援专家 Codex (gpt-6.3-astra / max) 3/3 全票有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，"
+                    f"尚未取得外援专家 Codex ({state.get('external_expert_model') or 'gpt-6.3-astra'} / {state.get('external_expert_effort') or 'high'}) 3/3 全票有效认可（当前={ext_gate['status']}{cid_note}）{stale_note}{arb_note}，"
                     f"未获全票 APPROVE 且指纹最新前严禁推进至 {next_stage}！"
                 )
         if (supreme_override_reason or "").strip():
@@ -3423,7 +3426,7 @@ def conclude_research(
                 arb_note = f"（已触发致命冲突/{EXTERNAL_MAX_REVISE_ROUNDS}轮返修熔断，请调用 resolve_external_arbitration() 裁决！）" if ext_gate.get("arbitration_needed") else ""
                 raise RuntimeError(
                     f"STAGE5_EXTERNAL_EXPERT_GATE_BLOCKED[{ext_gate['status']}]: 阶段 7 结题尚未取得外援专家 Codex "
-                    f"(gpt-6.3-astra / max) 3/3 全票有效认可（当前={ext_gate['status']}{cid_note}{slot_suffix}）{stale_note}{arb_note}，未获全票 APPROVE 前严禁结题！"
+                    f"({state.get('external_expert_model') or 'gpt-6.3-astra'} / {state.get('external_expert_effort') or 'high'}) 3/3 全票有效认可（当前={ext_gate['status']}{cid_note}{slot_suffix}）{stale_note}{arb_note}，未获全票 APPROVE 前严禁结题！"
                 )
     else:
         append_log(
@@ -4062,15 +4065,15 @@ def _upsert_agent_unlocked(
 
     def _infer_effort_from_model(m_name: str, fallback_eff: str) -> str:
         low = str(m_name or "").strip().lower()
-        if "xhigh" in low or "extra high" in low:
+        if re.search(r"\b(?:xhigh|extra[\s_-]*high)\b", low):
             return "xhigh"
-        if "medium" in low or "(med)" in low or low.endswith("-med"):
+        if re.search(r"\b(?:medium|med)\b", low):
             return "medium"
-        if "low" in low:
+        if re.search(r"\blow\b", low):
             return "low"
-        if "high" in low:
+        if re.search(r"\bhigh\b", low):
             return "high"
-        if "max" in low:
+        if re.search(r"\bmax\b", low):
             return "max"
         return str(fallback_eff or "high")
 
@@ -4082,12 +4085,16 @@ def _upsert_agent_unlocked(
         if eff_transcript:
             existing["transcript_uri"] = eff_transcript
         existing["live_state"] = live_state
+        old_m = str(existing.get("model") or "").strip()
         if model:
             existing["model"] = model
-            existing["thinking_effort"] = _infer_effort_from_model(model, str(existing.get("thinking_effort") or meta["effort"]))
+            fb_eff = str(existing.get("thinking_effort") or meta["effort"]) if model.strip() == old_m else meta["effort"]
+            existing["thinking_effort"] = _infer_effort_from_model(model, fb_eff)
         elif harvest and harvest.get("model"):
-            existing["model"] = harvest["model"]
-            existing["thinking_effort"] = _infer_effort_from_model(harvest["model"], str(existing.get("thinking_effort") or meta["effort"]))
+            hm = str(harvest["model"]).strip()
+            existing["model"] = hm
+            fb_eff = str(existing.get("thinking_effort") or meta["effort"]) if hm == old_m else meta["effort"]
+            existing["thinking_effort"] = _infer_effort_from_model(hm, fb_eff)
         if context_limit_tokens is not None or _safe_nonneg_int(existing.get("context_limit_tokens"), 0) <= 0:
             existing["context_limit_tokens"] = eff_limit
         if harvest and harvest["found"]:
@@ -5330,12 +5337,36 @@ def _prepare_external_consult_request(
                 def _is_shared_config(p_txt: str) -> bool:
                     return Path(_norm_module_target(p_txt)).name.lower() == "config.py"
 
-                curr_slot_files = {
-                    _norm_module_target(f)
-                    for f in all_files
-                    if str(f or "").strip() and not _is_shared_config(str(f))
-                }
-                curr_slot_basenames = {Path(f).name for f in curr_slot_files if f}
+                def _add_norm_variants(target_set: set[str], basename_set: set[str], raw_path: str) -> None:
+                    nf = _norm_module_target(raw_path)
+                    if not nf or _is_shared_config(nf):
+                        return
+                    target_set.add(nf)
+                    basename_set.add(Path(nf).name)
+                    try:
+                        rp = Path(raw_path)
+                        rp = (eff_wd / rp).resolve() if not rp.is_absolute() else rp.resolve()
+                        target_set.add(_norm_module_target(str(rp)))
+                        try:
+                            rel_p = rp.relative_to(eff_wd)
+                            target_set.add(_norm_module_target(str(rel_p)))
+                        except ValueError:
+                            pass
+                    except OSError:
+                        pass
+
+                def _path_in_set(cand_m: str, path_set: set[str], basename_set: set[str]) -> bool:
+                    return (
+                        (cand_m in path_set)
+                        or any(sf.endswith("/" + cand_m) for sf in path_set)
+                        or ("/" not in cand_m and Path(cand_m).name in basename_set)
+                    )
+
+                curr_slot_files: set[str] = set()
+                curr_slot_basenames: set[str] = set()
+                for f in all_files:
+                    if str(f or "").strip():
+                        _add_norm_variants(curr_slot_files, curr_slot_basenames, str(f))
                 other_slot_files: set[str] = set()
                 other_slot_basenames: set[str] = set()
                 other_slot_issue_ids: set[str] = set()
@@ -5348,10 +5379,7 @@ def _prepare_external_consult_request(
                         continue
                     oth_sources = list(oth_th.get("attached_files") or []) + list((oth_th.get("file_hashes") or {}).keys())
                     for f_oth in oth_sources:
-                        nf = _norm_module_target(f_oth)
-                        if nf and not _is_shared_config(nf):
-                            other_slot_files.add(nf)
-                            other_slot_basenames.add(Path(nf).name)
+                        _add_norm_variants(other_slot_files, other_slot_basenames, str(f_oth or ""))
                     for oiss in (oth_th.get("open_issues") or []):
                         if isinstance(oiss, dict):
                             oid = str(oiss.get("id") or "").strip().upper()
@@ -5374,13 +5402,12 @@ def _prepare_external_consult_request(
                             for m in re.findall(r"[A-Za-z0-9_./-]+\.py", loc_txt)
                             if not _is_shared_config(m)
                         ]
-                        non_test_py = [m for m in mentioned_py if not Path(m).name.startswith("test_")]
                         touches_curr = any(
-                            (m in curr_slot_files) or (Path(m).name in curr_slot_basenames and "/" not in m)
-                            for m in non_test_py
+                            _path_in_set(m, curr_slot_files, curr_slot_basenames)
+                            for m in mentioned_py
                         )
                         all_owned_other_files = bool(mentioned_py) and not touches_curr and all(
-                            (m in other_slot_files) or (Path(m).name in other_slot_basenames and "/" not in m)
+                            _path_in_set(m, other_slot_files, other_slot_basenames)
                             for m in mentioned_py
                         )
                         owned_by_other_id = bool(iss_id) and (iss_id in other_slot_issue_ids) and not touches_curr
@@ -5389,7 +5416,6 @@ def _prepare_external_consult_request(
                             and len(iss_fam) >= 2
                             and (iss_fam in other_slot_issue_families)
                             and not touches_curr
-                            and not any(m in curr_slot_files for m in mentioned_py)
                         )
                         if all_owned_other_files or owned_by_other_id or owned_by_other_fam:
                             continue
@@ -5401,6 +5427,11 @@ def _prepare_external_consult_request(
             if dropped_files:
                 warn_txt = "⚠️ 警告：以下本槽上轮受审文件本轮未被附上（若非被新文件替代，请重点核实是否遗漏）：" + ", ".join(dropped_files)
                 eff_extra = f"{eff_extra}\n\n{warn_txt}".strip() if eff_extra else warn_txt
+
+    resolved_model = str(model or state.get("external_expert_model") or "gpt-6.3-astra").strip()
+    resolved_effort = str(effort or state.get("external_expert_effort") or "high").strip().lower()
+    if resolved_effort not in ("low", "medium", "high", "xhigh", "max", "ultra", "persistent"):
+        raise ValueError(f"INVALID_EXTERNAL_EFFORT: 非法思考强度 {resolved_effort!r}！")
 
     return {
         "kind": kind,
@@ -5422,8 +5453,8 @@ def _prepare_external_consult_request(
         "attached_files": all_files,
         "extra_context": eff_extra,
         "requested_by": requested_by,
-        "model": str(model or state.get("external_expert_model") or "gpt-6.3-astra").strip(),
-        "effort": str(effort or state.get("external_expert_effort") or "high").strip().lower(),
+        "model": resolved_model,
+        "effort": resolved_effort,
         "resume_session_id": eff_resume,
         "enable_web_search": enable_web_search,
         "timeout_sec": timeout_sec,
@@ -5636,7 +5667,7 @@ def record_external_consult_result(
             action=f"EXTERNAL_CODEX_{rec.get('verdict', 'ERROR')}",
             detail=(
                 f"{gate_note} [{rec.get('consult_id', '')}] slot=#{resolved_slot}{scope_tag} R{rec.get('review_round', 1)} "
-                f"({rec.get('model', 'gpt-6.3-astra')}/{rec.get('effort', 'max')}, web={rec.get('web_search_enabled', True)}, {rec.get('duration_sec', 0)}s, stage={curr_stage}, iter=#{curr_iter}, "
+                f"({rec.get('model', 'gpt-6.3-astra')}/{rec.get('effort', 'high')}, web={rec.get('web_search_enabled', True)}, {rec.get('duration_sec', 0)}s, stage={curr_stage}, iter=#{curr_iter}, "
                 f"files={len(rec.get('file_hashes') or {})}{(' · 移除了上轮文件:' + ','.join(dropped_files)) if dropped_files else ''}, session={str(rec.get('session_id') or '')[:12] or 'N/A'}) {rec.get('summary', '')}"
             ),
             verdict="ARBITRATION_NEEDED" if rec.get("arbitration_needed") else str(rec.get("verdict") or "ERROR"),
@@ -5782,7 +5813,7 @@ def consult_external_expert(
     runner: Any = None,
 ) -> dict[str, Any]:
     """
-    调用本机 Codex CLI 蓝色常驻联网外援专家（v13.1：默认 gpt-6.3-astra / max，--search 只读沙箱，3 槽分片并行 + 3/3 全票硬锁）：
+    调用本机 Codex CLI 蓝色常驻联网外援专家（v13.6：默认 gpt-6.3-astra / 全局默认 high 可切回 max，--search 只读沙箱，3 槽分片并行 + 3/3 全票硬锁）：
     1. 双模式彻底解耦：
        - `GATE_REVIEW`：按 `expert_slot`（1/2/3）生成独立线程键 `{stage}#iter{it}#{eid or 'STAGE'}#slot{slot}`，
          自动打包阶段证据包、注入 `shard_scope`、计算附件 SHA-256 指纹、同槽 Round>=2 自动 `resume` 续聊；

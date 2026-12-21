@@ -80,13 +80,13 @@ description: 运行「心泉科研生态系统 v13.6」（自包含跨会话同�
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra` 只读外援会诊，全局默认 `effort="high"` 可切回 `"max"`） | 59362 | `e71c11aee363` |
-| `live_runtime.py` | `live_runtime.py` | 311812 | `881adf4c7ce4` |
+| `live_runtime.py` | `live_runtime.py` | 313532 | `c08121171f84` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
-| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 74972 | `1a14fdfab076` |
-| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52857 | `bc9fb88be76e` |
-| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 44159 | `740a6dd39e85` |
+| `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 75017 | `d8dfccd0b2ac` |
+| `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 53053 | `e54f867bca5d` |
+| `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 44588 | `039065d1c40b` |
 
-> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI 与零闪烁只读监听服务：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）、`scripts/live_context_watcher.py`（`12940 B` / SHA-256 前缀 `16ae48274b0e`）。
+> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI 与零闪烁只读监听服务：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）、`scripts/live_context_watcher.py`（`13690 B` / SHA-256 前缀 `fa4654cda2ab`）。
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
