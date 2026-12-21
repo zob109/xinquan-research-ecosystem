@@ -24,6 +24,9 @@ CORE_FILES = [
     "assets/dashboard_interaction.js",
     "references/subagent_specs.json",
 ]
+EXTRA_SYNC_FILES = [
+    "scripts/run_external_slot_async.py",
+]
 
 
 def sha256_prefix(p: pathlib.Path) -> str:
@@ -80,8 +83,10 @@ def main() -> None:
     target_root = pathlib.Path(args.target).resolve()
     (target_root / "assets").mkdir(parents=True, exist_ok=True)
     (target_root / "references").mkdir(parents=True, exist_ok=True)
+    (target_root / "scripts").mkdir(parents=True, exist_ok=True)
 
-    for rel in CORE_FILES:
+    sync_list = list(CORE_FILES) + [rel for rel in EXTRA_SYNC_FILES if (repo_root / rel).is_file()]
+    for rel in sync_list:
         src = repo_root / rel
         dst = target_root / rel
         tmp = dst.with_name(f".{dst.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")

@@ -75,16 +75,18 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 
 | 资源文件 | 落盘目标（相对 `<Workspace>/xinquan_research_ecosystem/`） | 字节数 | SHA-256 前缀 |
 | :--- | :--- | ---: | :--- |
-| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 36856 | `e5fa113a28d7` |
+| `references/subagent_specs.json` | `references/subagent_specs.json`（读取并调用 `define_subagent`） | 37862 | `a8c1e89a2732` |
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
 | `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58007 | `e59101938154` |
-| `live_runtime.py` | `live_runtime.py` | 271494 | `408924d671ef` |
+| `live_runtime.py` | `live_runtime.py` | 289386 | `3b0e1cd5ff45` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 72964 | `395a531a8f57` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52857 | `bc9fb88be76e` |
 | `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 40927 | `0615c0e0da57` |
+
+> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI：`scripts/run_external_slot_async.py`（`8656 B` / SHA-256 前缀 `4128066f0a29`）。
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；
@@ -125,8 +127,13 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 1. 守护层**立刻**锁停该 `Gen-N` 新任务，要求其起草符合 `handoff_auditor.py` 10 闸 6 红线标准的交接包 JSON（三分法、精确溯源、已知坑/禁止项、冷启动断点、不变量红线、跨角色承诺、人生轨迹与人生总结）落盘至 `runtime_state/handoffs/HO-<ID>.json`。
 2. 守护层调用 **`live_runtime.pick_governance_agent(state, "handoff_auditor", exclude_ids=...)`** 自动按 `idle` 优先 → 上下文最低 → 任务数最少 → 单调轮转选出最闲席位（严禁盯着 1 号席干到 70% 而让 2/3 号看戏；批量交接传 `exclude_ids` 并发分给 3 席），调用 `live_runtime.audit_runtime_handoff()`（可留空 `auditor_agent_id` 自动选席）执行程序化 10 闸 6 红线打分 + 深度语义复核；总分 `< 90` 或 6 条致命红线任意失守即坚决 **`REJECT`** 打回重写，直至 **`PASS`**。
 3. 审单 `PASS` 后，守护层执行 `invoke_subagent` **真正创建同型全新空上下文子会话 `Gen-(N+1)`**，喂入过审交接包路径冷启动接棒。
-4. 守护层调用 `live_runtime.complete_agent_rotation(..., archivist_agent_id=...)`（配合在岗 `xq_archivist_scribe` 核验真实人生总结），将 `Gen-N` 永久封存入 `runtime_state/vault/`，切换路由至 `Gen-(N+1)`，最后调用 **`manage_subagents(kill, [old_conversation_id])`** 真实回收旧代并刷新大屏（**绝不允许任何 `>= 70%` 节点滞留活跃池，也严禁绕过 10 闸偷开 `Gen-2`！**）。
-5. **一次性完工退役规范（无同型 `Gen-2` 继任，如 Wave 1A 三路调研员交卷）**：严禁直接调用内部 `_archive_agent_to_vault()` 灌入占位模板！必须通过 `live_runtime.pick_governance_agent(state, "archivist_scribe", exclude_ids=...)`（或在调用 **`live_runtime.retire_completed_agent(state, agent_id=..., life_summary={...})`** / `complete_agent_rotation()` 时留空 `archivist_agent_id` 自动均衡选席）交由最闲且 `< 70%` 的 `xq_archivist_scribe` 核验落盘真材实料档案入沉淀库后再 `kill` 回收（批量封存分散并发给 3 席）。
+4. 守护层调用 `live_runtime.complete_agent_rotation(..., archivist_agent_id=...)`（配合在岗 `xq_archivist_scribe` 核验真实人生总结），将 `Gen-N` 永久封存入 `runtime_state/vault/`，切换路由至 `Gen-(N+1)`，最后调用 **`manage_subagents(kill, [old_conversation_id])`** 真实回收旧代并刷新大屏（**绝不允许任何 `>= 70%` 节点滞留活跃池，也严禁绕过 10 闸偷开 `Gen-2` 或无交接单直接 `retire_completed_agent()`！**）。
+5. **一次性完工退役规范（仅限 `< 70%` 且无同职责后续接棒）与强制交接铁律**：
+   - **超 70% 硬拦截（`OVER70_HANDOFF_AUDIT_REQUIRED`）**：待退役节点若 `context_pct >= 70%` 或处于 `HANDOFF_*` 锁定态，未传入已由在岗 `xq_handoff_auditor` 签发 `PASS` 的有效 `handoff_id` 时，`retire_completed_agent()` 直接抛出 `PermissionError`，严禁直退绕过交接；
+   - **同模块/同职责返修接棒硬拦截（`MODULE_HANDOFF_AUDIT_REQUIRED`）**：传入 `module_target` 后，即使前任 `< 70%`，同一 `(stage, iter, experiment_id, role_id, module_target)` 返修接棒也必须先走 `audit_runtime_handoff()` → `complete_agent_rotation()`（或携带未消费的 `PASS` `handoff_id`）；
+   - **强制冷启动注包**：拉起任何继任子智能体前必须调用 **`live_runtime.build_successor_bootstrap_prompt(state, handoff_id=..., new_task_brief=...)`**，将前任 10 闸 `PASS` 交接单路径、文件字节数与 `SHA-256[:12]` 指纹、沉淀库 `mistakes_and_reflections` 与 `advice_to_successor` 自动注包到首条 Prompt 头部；
+   - **治理实时亮灯与零堆积铁律**：派发 `xq_handoff_auditor` / `xq_archivist_scribe` 时必须先 `upsert_agent(..., live_state="running")` + `render_dashboard()` 实时亮灯，完工立即翻回 `idle`；每波过审或超 70% 工位立即处理释放，严禁大屏堆积；
+   - 仅彻底终审 PASS、`< 70%` 且不再需要同职责接棒的一次性完工工位，才经 `pick_governance_agent(state, "archivist_scribe")` 留空 `archivist_agent_id` 自动均衡走 `retire_completed_agent()` 封存退役。
 
 ---
 
@@ -173,10 +180,11 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 ## 五、蓝色常驻联网外援专家全阶段硬闸门（v13.0 · 本地 Codex CLI · `codex --search exec -s read-only` · `gpt-6.3-astra` / `max`）
 
 外援专家 Codex 在大屏中以**主管右侧的 3 个并发蓝色子 Agent 风格节点**（`外援·Codex #1/#2/#3`，`expert_slot=1/2/3`，免 70% 生命周期换代、退场归档与阶段回退回收）常驻运行，底层通过 `external_expert.py` + `live_runtime.consult_external_expert_parallel()` / `consult_external_expert(..., expert_slot=..., shard_scope=...)` 调用本机 Codex CLI（可用 `live_runtime.get_external_expert_pool_status(state)` 查看 3 槽位负载、运行态、分片范围与全票状态）：
-1. **3 槽并发分片审查 + 3/3 全票通过硬锁（`EXTERNAL_GATE_REQUIRED_SLOTS = (1, 2, 3)`）**：
-   - 每个出口闸门可按模块/维度拆分为 3 个并行分片，分别固定绑定 `expert_slot=1/2/3` 并写入独立线程键 `{stage}#iter{it}#{eid or 'STAGE'}#slot{slot}`（互不覆盖 `session_id`、`round`、`open_issues[]`、`file_hashes`、`shard_scope` 与 `last_verdict`）；
-   - `consult_external_expert_parallel()` 通过 `ThreadPoolExecutor` 真正并发调用 `external_expert.run_codex_consultation(...)`（执行期间不互覆 `state.json`），全部完成后经 `record_external_consult_result(state, rec)` 原子合入并单次落盘；
-   - **仅当 3 个必审槽位全部 `APPROVE`（或经 `resolve_external_arbitration(..., expert_slot=...)` 仲裁放行）且各自 `stale_files == []`、`conflict_detected == False` 时，总闸门才判 `approved = True`**；任一槽位 `PENDING` / `RUNNING` / `REVISE` / `REJECT_FATAL` / `CONFLICT` / `STALE` 一律硬拒推进并在 `per_slot_status` 列出明细；
+1. **3 槽流式异步（Stream-on-RedTeam-PASS）+ 3/3 全票通过硬锁（`EXTERNAL_GATE_REQUIRED_SLOTS = (1, 2, 3)`）**：
+   - **红队过审即刻流式送审铁律**：严禁等所有子模块红队全部通过才统一阻塞调用 `consult_external_expert_parallel()`！开工即预先划定 3 槽互斥文件边界（`auto_pack_evidence=False`、`attached_files` 互不重叠；收窄续聊传 `allow_shard_narrowing=True` 不误报其他模块为 `dropped_files`，同时保留本槽已声明文件 SHA-256 防偷改锁），**任意槽位内部红队一出 `PASS`，立刻调用 `prepare_and_mark_slot_async()` + 后台 `run_command("python scripts/run_external_slot_async.py --req <req> --out <out> --artifact-html <html>", WaitMsBeforeAsync=1500)` 非阻塞送审**；
+   - **跨进程文件锁 `state.json.lock`**：`live_runtime.state_file_lock()`（Windows `msvcrt` / POSIX `fcntl`，线程可重入）保护 `load_state` / `save_state` / `mark_external_expert_slot_running` / `clear_external_expert_slot_running` / `record_external_consult_result` 原子读写；子进程仅在拿到有效裁定（`APPROVE` / `REVISE` / `REJECT_FATAL` / `DISCUSSION_NOTE`）后在锁下重读磁盘最新 `state.json` 并原子合入；若遇网络/风控等 `ERROR`，仅清理该槽 `RUNNING` 态、另存 `.err.log` 并返回退出码 `2`，**绝不覆盖原有效门控状态**；
+   - **外援提示词学术化规范**：发送给 Codex 的分片审查提示词统一采用标准学术与软件工程表述（如“权限边界单元测试 / 原子写入一致性核验 / 负例回归验证”），避免使用易触发上游内容风控误报的对抗性黑话；
+   - 保留 `consult_external_expert_parallel()` 向后兼容；每个出口闸门仍须 **3 个必审槽位全部 `APPROVE`（或经 `resolve_external_arbitration(..., expert_slot=...)` 仲裁放行）且各自 `stale_files == []`、`conflict_detected == False`** 才准许推进阶段；
    - 历史兼容：旧 `state.json` 中无 `expert_slot` 的单槽记录与未分槽线程键默认严格归属 1 号槽位，绝不假均摊到 2/3 号槽位。
 2. **默认启用实时联网检索 + 只读安全沙箱**：默认构造 `codex --search exec -s read-only`（`--search` 严格置于 `exec` 之前，实测兼容 `codex-cli 0.177.1` 的 `exec` 与 `exec resume`；可显式 `--no-web-search` 关闭）；`shell=False` + 敏感凭据自动拦截 + 全局急停冻结态禁止调用。**任何经 Codex 联网搜回的候选论文仍须经内部 `paper_fetcher.py` 实盘下载 PDF 并校验 64 位 SHA-256 与三态接收状态方可入库！**
 3. **双模式彻底解耦**：

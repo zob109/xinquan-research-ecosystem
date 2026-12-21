@@ -567,18 +567,26 @@ class TestPortableEcosystemBundle(unittest.TestCase):
                 )
             self.assertIn("LIFE_SUMMARY_BOILERPLATE_FORBIDDEN", str(ctx_boiler.exception))
 
-            # Simulate baseline_inspector retiring at 100% WITHOUT handoff audit -> then trying to disguise Gen-2 as generation=1 MUST fail!
+            # v13.3: retiring baseline_inspector at 100% WITHOUT a PASS handoff_id MUST raise OVER70_HANDOFF_AUDIT_REQUIRED!
             next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
+            with self.assertRaises(PermissionError) as ctx_o70:
+                lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", reason="Wave 1B 结项")
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_o70.exception))
+
+            # Simulate legacy pre-v13.3 archive of baseline_inspector at 100% WITHOUT handoff audit -> disguising Gen-2 as generation=1 MUST still fail!
+            next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 65.0
             state, killed_b1 = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1", reason="Wave 1B 结项")
+            next(a for a in state["archived_agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
             self.assertEqual(killed_b1, "cid-b1")
             self.assertIn("学术档案与沉淀编纂员", state["archived_agents"][0]["archived_by"])
             with self.assertRaises(PermissionError) as ctx_disguise:
                 lr.upsert_agent(state, agent_id="AGT-BASE-FAKEG1", role_id="baseline_inspector", generation=1, conversation_id="cid-b2")
             self.assertIn("HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT", str(ctx_disguise.exception))
 
-            # Meanwhile a scout on a DIFFERENT scope_tag ("Track2-ICLR2027") is allowed even after Track1-FP4 retired at 100%!
-            next(a for a in state["agents"] if a["agent_id"] == "AGT-SCOUT-T1")["context_pct"] = 100.0
+            # Meanwhile a scout on a DIFFERENT scope_tag ("Track2-ICLR2027") is allowed even after Track1-FP4 archived at 100%!
+            next(a for a in state["agents"] if a["agent_id"] == "AGT-SCOUT-T1")["context_pct"] = 65.0
             state, _ = lr.retire_completed_agent(state, agent_id="AGT-SCOUT-T1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+            next(a for a in state["archived_agents"] if a["agent_id"] == "AGT-SCOUT-T1")["context_pct"] = 100.0
             lr.upsert_agent(state, agent_id="AGT-SCOUT-T2", role_id="literature_scout", scope_tag="Track2-ICLR2027", conversation_id="cid-s2")
 
             # 3. Handoff replay & target mismatch blocked in complete_agent_rotation!
@@ -707,7 +715,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             lr.upsert_agent(state, agent_id="AGT-BASE-1", role_id="baseline_inspector", conversation_id="cid-b1")
             next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
             real_ls = _good_handoff_pkg()["life_summary"]
+            with self.assertRaises(PermissionError) as ctx_v133:
+                lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_v133.exception))
+            # Simulate pre-v13.3 legacy archived >=70% record to verify retroactive deadlock breaker remains intact
+            next(a for a in state["agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 65.0
             state, _ = lr.retire_completed_agent(state, agent_id="AGT-BASE-1", life_summary=real_ls, archivist_agent_id="AGT-ARCH-1")
+            next(a for a in state["archived_agents"] if a["agent_id"] == "AGT-BASE-1")["context_pct"] = 100.0
 
             # Without retroactive handoff, spawning replacement is blocked
             with self.assertRaises(PermissionError):
@@ -1659,7 +1673,13 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             st_b6["agents"][1]["context_pct"] = 75.0
             lr.audit_runtime_handoff(st_b6, handoff_id="HO-LS1-PASS", outgoing_agent_id="LS1", incoming_label="LS1-G2", auditor_agent_id="HO1", pkg_dict=gp, auto_inject_blockers=False)
             lr.retire_completed_agent(st_b6, agent_id="LS1", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS")
+            with self.assertRaises(PermissionError) as ctx_b6_o70:
+                lr.retire_completed_agent(st_b6, agent_id="LS2", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS")
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_b6_o70.exception))
+            # Also verify legacy pre-v13.3 archived record tagging another agent's handoff_id cannot bypass replacement audit lock
+            st_b6["agents"][0]["context_pct"] = 65.0
             lr.retire_completed_agent(st_b6, agent_id="LS2", archivist_agent_id="AR1", life_summary=gp["life_summary"], handoff_id="HO-LS1-PASS")
+            next(a for a in st_b6["archived_agents"] if a["agent_id"] == "LS2")["context_pct"] = 75.0
             with self.assertRaises(PermissionError) as ctx_b6:
                 lr.upsert_agent(st_b6, agent_id="LS3", role_id="literature_scout", scope_tag="A", generation=1, conversation_id="ls3")
             self.assertIn("HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT", str(ctx_b6.exception))
@@ -4140,6 +4160,284 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             with self.assertRaises(PermissionError) as ctx_noar:
                 lr.retire_completed_agent(st_no_ar, agent_id="SC-LONELY", life_summary=real_ls)
             self.assertIn("ARCHIVIST_SCRIBE_REQUIRED", str(ctx_noar.exception))
+
+    def test_v13_3_stream_async_filelock_handoff_lock_and_bootstrap(self) -> None:
+        """v13.3: cross-process file-locked async slot write-back, exclusive-shard zero cross-STALE, ERROR isolation + 3/3 lock, OVER70/MODULE handoff locks, successor bootstrap prompt, and sync extra file."""
+        import hashlib
+        from pathlib import Path
+        import subprocess
+        import sys
+        import time
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            lr.set_base_dir(base)
+            fa = base / "shard_a.py"
+            fb = base / "shard_b.py"
+            fc = base / "shard_c.py"
+            fa.write_text("# shard a v1\n", encoding="utf-8")
+            fb.write_text("# shard b v1\n", encoding="utf-8")
+            fc.write_text("# shard c v1\n", encoding="utf-8")
+
+            st = lr.create_empty_state(project_name="v13.3 Stream Async", router_conversation_id="r-v133", artifact_dir=td)
+            st["research_stage"] = "SURVEY"
+            lr.upsert_agent(st, agent_id="CHIEF-1", role_id="chief_director", conversation_id="cid-c1")
+            lr.upsert_agent(st, agent_id="HO-1", role_id="handoff_auditor", scope_tag="slot_1", conversation_id="cid-ho1", live_state="idle")
+            lr.upsert_agent(st, agent_id="AR-1", role_id="archivist_scribe", scope_tag="slot_1", conversation_id="cid-ar1", live_state="idle")
+            lr.save_state(st)
+
+            # 1. Concurrent TWO-SUBPROCESS async write-back under real state.json.lock -> zero lost updates!
+            tok1, req1, out1 = lr.prepare_and_mark_slot_async(
+                st,
+                expert_slot=1,
+                kind="SURVEY_REVIEW",
+                title="Shard-A Review",
+                question="Verify shard A math invariants",
+                shard_scope="A: shard_a.py",
+                attached_files=[str(fa)],
+                auto_pack_evidence=False,
+                workdir=base,
+                codex_bin="codex",
+                render_now=False,
+            )
+            tok2, req2, out2 = lr.prepare_and_mark_slot_async(
+                st,
+                expert_slot=2,
+                kind="SURVEY_REVIEW",
+                title="Shard-B Review",
+                question="Verify shard B unit boundary checks",
+                shard_scope="B: shard_b.py",
+                attached_files=[str(fb)],
+                auto_pack_evidence=False,
+                workdir=base,
+                codex_bin="codex",
+                render_now=False,
+            )
+            # Both slots must remain RUNNING simultaneously after sequential marks!
+            st_both_run = lr.load_state(auto_sanitize=False)
+            self.assertIn("1", st_both_run["external_expert_running"])
+            self.assertIn("2", st_both_run["external_expert_running"])
+
+            def _mk_cli_runner(payload: dict[str, object], sid: str, rc: int = 0):
+                reply = "```json\n" + json.dumps(payload, ensure_ascii=False) + "\n```"
+
+                def _r(cmd, **kw):
+                    out_idx = cmd.index("-o") + 1
+                    Path(cmd[out_idx]).write_text(reply, encoding="utf-8")
+                    jsonl = "\n".join([
+                        json.dumps({"type": "thread.started", "thread_id": sid}),
+                        json.dumps({"type": "item.completed", "item": {"type": "agent_message", "phase": "final_answer", "text": reply}}),
+                    ])
+                    return subprocess.CompletedProcess(cmd, rc, stdout=jsonl, stderr="" if rc == 0 else "upstream timeout")
+
+                return _r
+
+            go_flag = base / "go.flag"
+            worker_code = (
+                "import json, pathlib, subprocess, sys, time\n"
+                "repo, req_p, out_p, slot_id, go_p = sys.argv[1:6]\n"
+                "sys.path.insert(0, str(pathlib.Path(repo) / 'scripts'))\n"
+                "import run_external_slot_async as mod\n"
+                "while not pathlib.Path(go_p).exists():\n"
+                "    time.sleep(0.01)\n"
+                "reply = '```json\\n' + json.dumps({'verdict': 'APPROVE', 'summary': f'slot {slot_id} approved', 'blocking_issues': []}) + '\\n```'\n"
+                "sid = f'11111111-2222-3333-4444-55555555550{slot_id}'\n"
+                "def fake_runner(cmd, **kw):\n"
+                "    time.sleep(0.05)\n"
+                "    out_idx = cmd.index('-o') + 1\n"
+                "    pathlib.Path(cmd[out_idx]).write_text(reply, encoding='utf-8')\n"
+                "    jsonl = '\\n'.join([\n"
+                "        json.dumps({'type': 'thread.started', 'thread_id': sid}),\n"
+                "        json.dumps({'type': 'item.completed', 'item': {'type': 'agent_message', 'phase': 'final_answer', 'text': reply}}),\n"
+                "    ])\n"
+                "    return subprocess.CompletedProcess(cmd, 0, stdout=jsonl, stderr='')\n"
+                "rc = mod.run_async_job(pathlib.Path(req_p), pathlib.Path(out_p), runner=fake_runner)\n"
+                "raise SystemExit(rc)\n"
+            )
+            p1 = subprocess.Popen([sys.executable, "-c", worker_code, str(REPO_ROOT), str(req1), str(out1), "1", str(go_flag)])
+            p2 = subprocess.Popen([sys.executable, "-c", worker_code, str(REPO_ROOT), str(req2), str(out2), "2", str(go_flag)])
+            try:
+                time.sleep(0.15)
+                go_flag.write_text("go", encoding="utf-8")
+                rc1 = p1.wait(timeout=20)
+                rc2 = p2.wait(timeout=20)
+            finally:
+                for proc in (p1, p2):
+                    if proc.poll() is None:
+                        proc.kill()
+                    proc.wait(timeout=5)
+            self.assertEqual(rc1, 0)
+            self.assertEqual(rc2, 0)
+            st_after = lr.load_state(auto_sanitize=False)
+            self.assertEqual(len(st_after["external_consults"]), 2)
+            self.assertEqual(st_after["external_expert_running"], {})
+            self.assertIn("SURVEY#iter1#STAGE#slot1", st_after["external_expert_threads"])
+            self.assertIn("SURVEY#iter1#STAGE#slot2", st_after["external_expert_threads"])
+            self.assertEqual(json.loads(out1.read_text(encoding="utf-8"))["verdict"], "APPROVE")
+            self.assertEqual(json.loads(out2.read_text(encoding="utf-8"))["verdict"], "APPROVE")
+
+            # 2. Exclusive-shard zero cross-shard STALE + allow_shard_narrowing=True
+            sys.path.insert(0, str(REPO_ROOT / "scripts"))
+            import run_external_slot_async as async_mod
+
+            _, req3, out3 = lr.prepare_and_mark_slot_async(
+                st_after,
+                expert_slot=3,
+                kind="SURVEY_REVIEW",
+                title="Shard-C Review",
+                question="Verify shard C consistency",
+                shard_scope="C: shard_c.py",
+                attached_files=[str(fc)],
+                auto_pack_evidence=False,
+                workdir=base,
+                codex_bin="codex",
+                render_now=False,
+            )
+            rc3 = async_mod.run_async_job(
+                req3, out3,
+                runner=_mk_cli_runner({"verdict": "APPROVE", "summary": "ok c", "blocking_issues": []}, "11111111-2222-3333-4444-555555555503"),
+            )
+            self.assertEqual(rc3, 0)
+            st_all3 = lr.load_state(auto_sanitize=False)
+            gate_ok = lr.get_external_expert_gate_status(st_all3)
+            self.assertTrue(gate_ok["approved"])
+
+            # Mutate ONLY shard_b.py -> ONLY slot 2 turns STALE, slots 1 & 3 stay APPROVED!
+            fb.write_text("# shard b v2 mutated\n", encoding="utf-8")
+            gate_b_stale = lr.get_external_expert_gate_status(st_all3)
+            self.assertFalse(gate_b_stale["approved"])
+            pss_b = gate_b_stale["per_slot_status"]
+            self.assertEqual(pss_b["stale_slots"], [2])
+            self.assertEqual(sorted(pss_b["approved_slots"]), [1, 3])
+
+            # Round-2 narrowing with allow_shard_narrowing=True produces NO dropped_files warning while keeping declared SHA-256 lock!
+            st_all3["external_expert_threads"]["SURVEY#iter1#STAGE#slot1"]["file_hashes"] = {
+                "shard_a.py": hashlib.sha256(fa.read_bytes()).hexdigest(),
+                "shard_b.py": hashlib.sha256(fb.read_bytes()).hexdigest(),
+            }
+            req_n = lr._prepare_external_consult_request(
+                st_all3,
+                kind="SURVEY_REVIEW",
+                title="Shard-A Narrowed R2",
+                question="Re-check only shard A",
+                expert_slot=1,
+                shard_scope="A: shard_a.py",
+                attached_files=[str(fa)],
+                auto_pack_evidence=False,
+                allow_shard_narrowing=True,
+                workdir=base,
+                codex_bin="codex",
+            )
+            self.assertEqual(req_n["dropped_files"], [])
+            self.assertNotIn("REMOVED", req_n["question"])
+
+            # 3. Single-slot ERROR does NOT pollute prior valid gate state AND 3/3 unanimous hard lock still blocks advance!
+            _, req2_err, out2_err = lr.prepare_and_mark_slot_async(
+                st_all3,
+                expert_slot=2,
+                kind="SURVEY_REVIEW",
+                title="Shard-B Network Drop",
+                question="Re-check shard B",
+                shard_scope="B: shard_b.py",
+                attached_files=[str(fb)],
+                auto_pack_evidence=False,
+                workdir=base,
+                codex_bin="codex",
+                render_now=False,
+            )
+            rc_err = async_mod.run_async_job(
+                req2_err, out2_err,
+                runner=_mk_cli_runner({"verdict": "ERROR", "summary": "timeout"}, "", rc=1),
+            )
+            self.assertEqual(rc_err, 2)
+            out2_err_obj = json.loads(out2_err.read_text(encoding="utf-8"))
+            self.assertFalse(out2_err_obj["merged_to_state"])
+            self.assertTrue(Path(out2_err_obj["error_log_path"]).is_file())
+            st_post_err = lr.load_state(auto_sanitize=False)
+            self.assertNotIn("2", st_post_err["external_expert_running"])
+            # Slot 2's prior valid thread verdict remains APPROVE (not overwritten with ERROR), yet fb mutation keeps it STALE!
+            self.assertEqual(st_post_err["external_expert_threads"]["SURVEY#iter1#STAGE#slot2"]["last_verdict"], "APPROVE")
+            self.assertEqual(len(st_post_err["external_consults"]), 3)
+            # Satisfy internal SURVEY auditor so advance_stage specifically hits the 3/3 external unanimous hard lock!
+            lr.upsert_agent(st_post_err, agent_id="BI-1", role_id="baseline_inspector", conversation_id="cid-bi1", live_state="idle")
+            lr.register_audit(
+                st_post_err,
+                audit_id="AUD-BI-V133",
+                auditor_agent_id="BI-1",
+                target_subject="SURVEY",
+                audit_type="BASELINE_INSPECTION",
+                verdict="PASS",
+                summary="internal survey ok",
+            )
+            with self.assertRaises((RuntimeError, PermissionError)) as ctx_adv:
+                lr.advance_stage(st_post_err, "IDEA_DESIGN")
+            self.assertIn("STAGE_EXTERNAL_EXPERT_GATE_BLOCKED[STALE]", str(ctx_adv.exception))
+            self.assertIn("票数=2/3", str(ctx_adv.exception))
+            self.assertIn("stale=[2]", str(ctx_adv.exception))
+
+            # 4. OVER70_HANDOFF_AUDIT_REQUIRED + MODULE_HANDOFF_AUDIT_REQUIRED locks
+            lr.upsert_agent(st_post_err, agent_id="SC-70", role_id="literature_scout", scope_tag="ov70", module_target="mod_x", conversation_id="cid-sc70", live_state="idle")["context_pct"] = 72.5
+            real_ls = _good_handoff_pkg()["life_summary"]
+            with self.assertRaises(PermissionError) as ctx_o70:
+                lr.retire_completed_agent(st_post_err, agent_id="SC-70", life_summary=real_ls, archivist_agent_id="AR-1")
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_o70.exception))
+
+            # <70% with module_target retired directly -> re-spinning same module_target MUST raise MODULE_HANDOFF_AUDIT_REQUIRED!
+            lr.upsert_agent(st_post_err, agent_id="SC-MOD1", role_id="literature_scout", scope_tag="m1", module_target="replay_and_scorer.py", conversation_id="cid-m1", live_state="idle")["context_pct"] = 35.0
+            lr.retire_completed_agent(st_post_err, agent_id="SC-MOD1", life_summary=real_ls, archivist_agent_id="AR-1")
+            with self.assertRaises(PermissionError) as ctx_mod:
+                lr.upsert_agent(st_post_err, agent_id="SC-MOD2", role_id="literature_scout", scope_tag="m2", module_target="replay_and_scorer.py", conversation_id="cid-m2", live_state="idle")
+            self.assertIn("MODULE_HANDOFF_AUDIT_REQUIRED", str(ctx_mod.exception))
+
+            # 5. build_successor_bootstrap_prompt injects handoff path, file bytes/SHA-256[:12], vault reflections & advice
+            deliv = base / "replay_and_scorer.py"
+            deliv_bytes = b"def score():\n    return 42\n"
+            deliv.write_bytes(deliv_bytes)
+            deliv_sha12 = hashlib.sha256(deliv_bytes).hexdigest()[:12]
+            pkg_boot = _good_handoff_pkg()
+            pkg_boot["artifact_files"] = [str(deliv)]
+            ho_res = lr.audit_runtime_handoff(
+                st_post_err,
+                handoff_id="HO-BOOT-70",
+                outgoing_agent_id="SC-70",
+                incoming_label="SC-70 Gen-2",
+                auditor_agent_id="HO-1",
+                pkg_dict=pkg_boot,
+            )
+            self.assertEqual(ho_res["verdict"], "PASS")
+            lr.complete_agent_rotation(
+                st_post_err,
+                handoff_id="HO-BOOT-70",
+                outgoing_agent_id="SC-70",
+                incoming_agent_id="SC-70-G2",
+                incoming_conversation_id="cid-sc70-g2",
+                life_summary=real_ls,
+                archivist_agent_id="AR-1",
+            )
+            boot_prompt = lr.build_successor_bootstrap_prompt(
+                st_post_err,
+                handoff_id="HO-BOOT-70",
+                new_task_brief="继续完成 mod_x 的单元测试回归。",
+            )
+            self.assertIn("HO-BOOT-70", boot_prompt)
+            self.assertIn(f"{len(deliv_bytes)} B", boot_prompt)
+            self.assertIn(deliv_sha12, boot_prompt)
+            self.assertIn("首轮未显式列出硬件带宽约束，二轮已补全", boot_prompt)
+            self.assertIn("严格遵守 70% 硬锁，严禁拖延交接", boot_prompt)
+            self.assertIn("继续完成 mod_x 的单元测试回归。", boot_prompt)
+
+            # 6. sync_to_workspace.py syncs all 10 CORE_FILES + scripts/run_external_slot_async.py without touching runtime_state/
+            sync_dst = base / "ws_sync_target"
+            sentinel = sync_dst / "runtime_state" / "state.json"
+            sentinel.parent.mkdir(parents=True, exist_ok=True)
+            sentinel.write_text('{"keep": true}', encoding="utf-8")
+            sync_proc = subprocess.run(
+                [sys.executable, str(REPO_ROOT / "scripts" / "sync_to_workspace.py"), "--target", str(sync_dst), "--skip-manifest-check"],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("scripts/run_external_slot_async.py", sync_proc.stdout)
+            self.assertTrue((sync_dst / "scripts" / "run_external_slot_async.py").is_file())
+            self.assertEqual(sentinel.read_text(encoding="utf-8"), '{"keep": true}')
 
 
 if __name__ == "__main__":
