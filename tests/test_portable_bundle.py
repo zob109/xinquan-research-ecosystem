@@ -4588,6 +4588,189 @@ class TestPortableEcosystemBundle(unittest.TestCase):
             self.assertIn("首轮未显式列出硬件带宽约束，二轮已补全", boot)
             self.assertIn("严格遵守 70% 硬锁，严禁拖延交接", boot)
 
+    def test_v13_5_full_self_audit_regression_suite(self) -> None:
+        """v13.5 complete self-audit regressions: stale-state external merge, out-of-order round guard, non-assert invalid slots, module_target normalization, unconsumed PASS handoff bypass, fake/wrong-role handoff_id at Gen-1, consumed handoff replay in retire, custom threshold lock, and dict/string bootstrap fields."""
+        import copy
+        import hashlib
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            lr.set_base_dir(base)
+            fa = base / "src" / "a.py"
+            fa.parent.mkdir(parents=True, exist_ok=True)
+            fa.write_text("# a\n", encoding="utf-8")
+
+            st_main = lr.create_empty_state(project_name="v13.5 Audit", router_conversation_id="r-v135", artifact_dir=td)
+            st_main["research_stage"] = "CODE_IMPL"
+            lr.register_experiment(st_main, exp_id="EXP-1", name="E1")
+            lr.upsert_agent(st_main, agent_id="HO-1", role_id="handoff_auditor", scope_tag="slot_1", conversation_id="cid-ho1", live_state="idle")
+            lr.upsert_agent(st_main, agent_id="AR-1", role_id="archivist_scribe", scope_tag="slot_1", conversation_id="cid-ar1", live_state="idle")
+            lr.save_state(st_main)
+
+            # Clone a STALE in-memory state representing main session before async slot #1 finishes
+            st_stale = copy.deepcopy(st_main)
+
+            # 1. Async slot #1 completes Round 2 on disk!
+            lr.record_external_consult_result(
+                st_main,
+                {
+                    "consult_id": "CODEX-DISK-R2",
+                    "mode": "GATE_REVIEW",
+                    "kind": "CODE_REVIEW",
+                    "stage": "CODE_IMPL",
+                    "iteration": 1,
+                    "experiment_id": "EXP-1",
+                    "expert_slot": 1,
+                    "review_round": 2,
+                    "status": "COMPLETED",
+                    "verdict": "APPROVE",
+                    "approved": True,
+                    "session_id": "11111111-1111-1111-1111-111111111101",
+                    "summary": "disk r2 approve",
+                    "blocking_issues": [],
+                    "non_blocking_notes": [],
+                    "file_hashes": {"src/a.py": hashlib.sha256(fa.read_bytes()).hexdigest()},
+                    "workdir": str(base),
+                    "created_at": "2026-12-21 13:05:00",
+                },
+                persist=True,
+                run_token="ASYNC-S1-R2",
+            )
+
+            # 2. Stale main session marks slot #2 RUNNING -> MUST merge disk's slot #1 APPROVE (zero loss)!
+            lr.mark_external_expert_slot_running(st_stale, expert_slot=2, experiment_id="EXP-1", run_token="ASYNC-S2", persist=True)
+            disk_after_mark = lr.load_state(auto_sanitize=False)
+            self.assertIn("CODEX-DISK-R2", [c["consult_id"] for c in disk_after_mark["external_consults"]])
+            self.assertEqual(disk_after_mark["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"]["round"], 2)
+            self.assertIn("2", disk_after_mark["external_expert_running"])
+
+            # 3. Stale clear on slot #2 MUST preserve disk's slot #1 consult & thread; newer run_token on slot #2 NOT cleared by old token!
+            lr.clear_external_expert_slot_running(st_stale, expert_slot=2, run_token="ASYNC-S2", persist=True)
+            disk_after_clear = lr.load_state(auto_sanitize=False)
+            self.assertNotIn("2", disk_after_clear["external_expert_running"])
+            self.assertIn("CODEX-DISK-R2", [c["consult_id"] for c in disk_after_clear["external_consults"]])
+
+            # 4. Out-of-order stale Round 1 consult MUST NOT regress Round 2 thread state!
+            lr.record_external_consult_result(
+                disk_after_clear,
+                {
+                    "consult_id": "CODEX-STALE-R1",
+                    "mode": "GATE_REVIEW",
+                    "kind": "CODE_REVIEW",
+                    "stage": "CODE_IMPL",
+                    "iteration": 1,
+                    "experiment_id": "EXP-1",
+                    "expert_slot": 1,
+                    "review_round": 1,
+                    "status": "COMPLETED",
+                    "verdict": "REVISE",
+                    "approved": False,
+                    "session_id": "11111111-1111-1111-1111-111111111101",
+                    "summary": "late r1 revise",
+                    "blocking_issues": [{"id": "B-OLD", "description": "stale", "status": "OPEN"}],
+                    "non_blocking_notes": [],
+                    "file_hashes": {"src/a.py": hashlib.sha256(fa.read_bytes()).hexdigest()},
+                    "workdir": str(base),
+                    "created_at": "2026-12-21 13:04:00",
+                },
+                persist=True,
+                run_token="ASYNC-S1-R1",
+            )
+            disk_after_ooo = lr.load_state(auto_sanitize=False)
+            self.assertEqual(disk_after_ooo["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"]["round"], 2)
+            self.assertEqual(disk_after_ooo["external_expert_threads"]["CODE_IMPL#iter1#EXP-1#slot1"]["last_verdict"], "APPROVE")
+
+            # 5. Invalid expert_slot raises ValueError (NOT AssertionError) across running/clear/record/async
+            for bad_s in (None, 0, 4, True):
+                with self.assertRaises(ValueError):
+                    lr.mark_external_expert_slot_running(disk_after_ooo, expert_slot=bad_s, persist=False)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    lr.clear_external_expert_slot_running(disk_after_ooo, expert_slot=bad_s, persist=False)  # type: ignore[arg-type]
+                with self.assertRaises(ValueError):
+                    lr.prepare_and_mark_slot_async(disk_after_ooo, expert_slot=bad_s, kind="CODE_REVIEW", title="t", question="q", experiment_id="EXP-1", render_now=False)  # type: ignore[arg-type]
+
+            # 6. module_target path normalization (\ vs / vs ./) + unconsumed PASS handoff cannot be skipped + omitted module_target cannot bypass scope_tag lock!
+            re_a = lr.upsert_agent(
+                disk_after_ooo, agent_id="RE-NORM-1", role_id="research_engineer",
+                experiment_id="EXP-1", scope_tag="norm_track", module_target=r".\src\\a.py",
+                conversation_id="cid-renorm1", live_state="idle",
+            )
+            self.assertEqual(re_a["module_target"], "src/a.py")
+            re_a["context_pct"] = 25.0
+            lr.retire_completed_agent(disk_after_ooo, agent_id="RE-NORM-1", archivist_agent_id="AR-1", life_summary=_good_handoff_pkg()["life_summary"], approved_slot=1)
+
+            # Different separator style MUST still hit MODULE_HANDOFF_AUDIT_REQUIRED
+            with self.assertRaises(PermissionError) as ctx_sep:
+                lr.upsert_agent(
+                    disk_after_ooo, agent_id="RE-NORM-2", role_id="research_engineer",
+                    experiment_id="EXP-1", scope_tag="other_track", module_target="src/a.py",
+                    conversation_id="cid-renorm2", live_state="idle",
+                )
+            self.assertIn("MODULE_HANDOFF_AUDIT_REQUIRED", str(ctx_sep.exception))
+
+            # Dropping module_target while reusing scope_tag MUST still hit MODULE_HANDOFF_AUDIT_REQUIRED
+            with self.assertRaises(PermissionError) as ctx_dropmod:
+                lr.upsert_agent(
+                    disk_after_ooo, agent_id="RE-NORM-3", role_id="research_engineer",
+                    experiment_id="EXP-1", scope_tag="norm_track", module_target="",
+                    conversation_id="cid-renorm3", live_state="idle",
+                )
+            self.assertIn("MODULE_HANDOFF_AUDIT_REQUIRED", str(ctx_dropmod.exception))
+
+            # Fake / nonexistent handoff_id at generation=1 MUST raise HANDOFF_NOT_APPROVED (never silently ignored!)
+            with self.assertRaises(PermissionError) as ctx_fake_ho:
+                lr.upsert_agent(
+                    disk_after_ooo, agent_id="RE-FAKE-HO", role_id="research_engineer",
+                    experiment_id="EXP-1", scope_tag="fresh_track", module_target="src/b.py",
+                    conversation_id="cid-refakeho", handoff_id="HO-NONEXISTENT", live_state="idle",
+                )
+            self.assertIn("HANDOFF_NOT_APPROVED", str(ctx_fake_ho.exception))
+
+            # Retroactive PASS handoff (UNCONSUMED) -> omitting handoff_id as Gen-1 MUST STILL be blocked!
+            pkg_u = _good_handoff_pkg()
+            ho_u = lr.audit_runtime_handoff(
+                disk_after_ooo, handoff_id="HO-UNCONSUMED", outgoing_agent_id="RE-NORM-1",
+                incoming_label="Gen-2", auditor_agent_id="HO-1", pkg_dict=pkg_u, auto_inject_blockers=False,
+            )
+            self.assertEqual(ho_u["verdict"], "PASS")
+            ho_u_rec = next(h for h in disk_after_ooo["handoffs"] if h["handoff_id"] == "HO-UNCONSUMED")
+            ho_u_rec["revisions"][-1]["known_pitfalls_and_failures"].append("纯字符串踩坑条目也应被注包")
+            ho_u_rec["revisions"][-1]["unresolved_blockers"] = [{"id": "U-1", "description": "dict blocker"}]
+            with self.assertRaises(PermissionError) as ctx_uncons:
+                lr.upsert_agent(
+                    disk_after_ooo, agent_id="RE-BYPASS", role_id="research_engineer",
+                    experiment_id="EXP-1", scope_tag="other_track", module_target="src/a.py",
+                    conversation_id="cid-rebypass", live_state="idle",
+                )
+            self.assertIn("MODULE_HANDOFF_AUDIT_REQUIRED", str(ctx_uncons.exception))
+
+            # 7. Consumed handoff CANNOT be replayed in retire_completed_agent, and custom handoff_threshold_pct=60 locks at 62%!
+            re_thr = lr.upsert_agent(
+                disk_after_ooo, agent_id="RE-THR", role_id="research_engineer",
+                experiment_id="EXP-1", scope_tag="thr_track", conversation_id="cid-rethr", live_state="idle",
+            )
+            re_thr["handoff_threshold_pct"] = 60.0
+            re_thr["context_pct"] = 62.0
+            with self.assertRaises(PermissionError) as ctx_thr:
+                lr.retire_completed_agent(disk_after_ooo, agent_id="RE-THR", archivist_agent_id="AR-1", life_summary=_good_handoff_pkg()["life_summary"], approved_slot=1)
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_thr.exception))
+
+            ho_thr = lr.audit_runtime_handoff(
+                disk_after_ooo, handoff_id="HO-THR-USED", outgoing_agent_id="RE-THR",
+                incoming_label="Gen-2", auditor_agent_id="HO-1", pkg_dict=_good_handoff_pkg(), auto_inject_blockers=False,
+            )
+            self.assertEqual(ho_thr["verdict"], "PASS")
+            next(h for h in disk_after_ooo["handoffs"] if h["handoff_id"] == "HO-THR-USED")["status"] = "APPROVED_TRANSFERRED"
+            with self.assertRaises(PermissionError) as ctx_ret_rep:
+                lr.retire_completed_agent(disk_after_ooo, agent_id="RE-THR", archivist_agent_id="AR-1", life_summary=_good_handoff_pkg()["life_summary"], handoff_id="HO-THR-USED")
+            self.assertIn("OVER70_HANDOFF_AUDIT_REQUIRED", str(ctx_ret_rep.exception))
+
+            # 8. build_successor_bootstrap_prompt handles dict unresolved_blockers + plain-string pitfalls + streaming sha256!
+            boot_u = lr.build_successor_bootstrap_prompt(disk_after_ooo, handoff_id="HO-UNCONSUMED", new_task_brief="Resume src/a.py")
+            self.assertIn("U-1: dict blocker", boot_u)
+            self.assertIn("纯字符串踩坑条目也应被注包", boot_u)
+
 
 if __name__ == "__main__":
     unittest.main()

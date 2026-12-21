@@ -437,7 +437,7 @@ def _safe_round(val: Any) -> int:
 
 def _build_windows_sandbox_python_guardrail() -> str:
     """生成 Windows 只读沙箱 Python 探测护栏，注入宿主精确 sys.executable 并禁止盲扫其他 conda/venv DLL。"""
-    py_exe = str(sys.executable or "").strip() or "python"
+    py_exe = (str(sys.executable or "").strip() or "python").replace("`", "")
     return "\n".join([
         "## 执行环境护栏（Windows 只读沙箱 · Python 复用约束）",
         f"- 宿主已验证 Python 解释器精确路径：`{py_exe}`。",

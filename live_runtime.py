@@ -63,7 +63,7 @@ def state_file_lock(timeout_sec: float = 30.0, poll_interval: float = 0.02) -> I
     - 保护多槽后台 Codex 与主会话并发读写 state.json 的原子性，杜绝竞态覆盖。
     """
     lock_path = STATE_LOCK_FILE
-    lock_key = str(lock_path.resolve())
+    lock_key = os.path.normcase(str(lock_path.resolve()))
     held_map: dict[str, int] = getattr(_LOCK_TLS, "held_map", None) or {}
     if held_map.get(lock_key, 0) > 0:
         held_map[lock_key] = held_map[lock_key] + 1
@@ -1073,9 +1073,107 @@ def _is_agent_active(ag: dict[str, Any]) -> bool:
     )
 
 
+def _norm_module_target(val: Any) -> str:
+    """规范化 module_target 路径分隔符与 ./ 冗余前缀，避免 Windows/POSIX 写法差异绕过血脉锁。"""
+    s = str(val or "").strip().replace("\\", "/")
+    while s.startswith("./"):
+        s = s[2:]
+    s = re.sub(r"/{2,}", "/", s).rstrip("/")
+    return s
+
+
+def _sha256_file_prefix(path: Path, prefix_len: int = 12, chunk_size: int = 1024 * 1024) -> tuple[int, str]:
+    """流式分块计算文件字节数与 SHA-256 前缀，杜绝大体积 checkpoint/safetensors 触发 OOM。"""
+    h = hashlib.sha256()
+    total = 0
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(chunk_size)
+            if not chunk:
+                break
+            total += len(chunk)
+            h.update(chunk)
+    return total, h.hexdigest()[:prefix_len]
+
+
+def _merge_disk_external_state(
+    state: dict[str, Any],
+    *,
+    skip_running_slot: str = "",
+    active_run_slot: str = "",
+    active_run_token: str = "",
+) -> None:
+    """在持有 state_file_lock() 前提下，将磁盘最新外援记录/分槽线程/运行态/日志无损并入内存 state，彻底杜绝跨进程写丢！"""
+    if not STATE_FILE.is_file():
+        return
+    try:
+        disk_st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(disk_st, dict):
+        return
+    # 绝不将同目录下另一项目（不同 project_id）的历史外援记录串扰并入当前状态！
+    mem_pid = str(state.get("project_id") or "")
+    disk_pid = str(disk_st.get("project_id") or "")
+    if mem_pid and disk_pid and mem_pid != disk_pid:
+        return
+    _normalize_state_containers(state)
+    _normalize_state_containers(disk_st)
+
+    # 1) external_consults 按 consult_id 去重合并（保留内存新增顺序 + 补回磁盘并发写入记录）
+    mem_cids = {str(c.get("consult_id") or "") for c in state["external_consults"] if isinstance(c, dict) and c.get("consult_id")}
+    missing_c = [
+        c for c in disk_st["external_consults"]
+        if isinstance(c, dict) and str(c.get("consult_id") or "") and str(c.get("consult_id") or "") not in mem_cids
+    ]
+    if missing_c:
+        state["external_consults"].extend(missing_c)
+        state["external_consults"].sort(key=lambda c: str(c.get("timestamp") or c.get("created_at") or "") if isinstance(c, dict) else "", reverse=True)
+
+    # 2) external_expert_threads 按 (round, updated_at) 保留最新，绝不回滚高轮次裁定
+    mem_threads = state["external_expert_threads"]
+    for tk, dv in disk_st["external_expert_threads"].items():
+        if not isinstance(dv, dict):
+            continue
+        mv = mem_threads.get(tk)
+        if not isinstance(mv, dict):
+            mem_threads[tk] = dv
+            continue
+        d_key = (_safe_nonneg_int(dv.get("round"), 0), str(dv.get("updated_at") or ""))
+        m_key = (_safe_nonneg_int(mv.get("round"), 0), str(mv.get("updated_at") or ""))
+        if d_key > m_key:
+            mem_threads[tk] = dv
+
+    # 3) external_expert_running 保留其他槽位运行态，及本槽位更新的 run_token
+    mem_run = state["external_expert_running"]
+    for dk, dv in disk_st["external_expert_running"].items():
+        if not isinstance(dv, dict):
+            continue
+        if dk == skip_running_slot:
+            d_tok = str(dv.get("run_token") or "")
+            if active_run_token and d_tok and d_tok != active_run_token:
+                mem_run[dk] = dv
+            continue
+        if dk == active_run_slot:
+            continue
+        if dk not in mem_run:
+            mem_run[dk] = dv
+
+    # 4) 补回磁盘并发写入的日志行（按 log_id 去重）
+    mem_lids = {str(l.get("log_id") or "") for l in state["logs"] if isinstance(l, dict) and l.get("log_id")}
+    missing_l = [
+        l for l in disk_st["logs"]
+        if isinstance(l, dict) and str(l.get("log_id") or "") and str(l.get("log_id") or "") not in mem_lids
+    ]
+    if missing_l:
+        state["logs"].extend(missing_l)
+        state["logs"].sort(key=lambda l: _safe_nonneg_int(l.get("seq"), 0) if isinstance(l, dict) else 0, reverse=True)
+
+
 def _is_agent_handoff_locked(ag: dict[str, Any]) -> bool:
+    thr = _safe_float(ag.get("handoff_threshold_pct"), 70.0) or 70.0
     return (
-        _safe_float(ag.get("context_pct"), 0.0) >= 70.0
+        _safe_float(ag.get("context_pct"), 0.0) >= thr
         or ag.get("status") in ("HANDOFF_REQUIRED", "HANDOFF_PREPARING", "HANDOFF_AUDITING", "HANDOFF_REVISION")
     )
 
@@ -1261,24 +1359,26 @@ def _retire_completed_agent_unlocked(
 
     retire_locked = _is_agent_handoff_locked(ag)
     if retire_locked:
+        clean_ret_hid = str(handoff_id or "").strip()
         ho_match = next(
             (
                 h for h in state.get("handoffs", [])
                 if isinstance(h, dict)
-                and h.get("handoff_id") == handoff_id
+                and h.get("handoff_id") == clean_ret_hid
                 and h.get("outgoing_agent_id") == ag["agent_id"]
+                and h.get("status") != "APPROVED_TRANSFERRED"
                 and isinstance(h.get("audit_history"), list)
                 and h["audit_history"]
                 and isinstance(h["audit_history"][-1], dict)
                 and h["audit_history"][-1].get("verdict") == "PASS"
             ),
             None,
-        ) if handoff_id else None
+        ) if clean_ret_hid else None
         if ho_match is None:
             raise PermissionError(
                 f"OVER70_HANDOFF_AUDIT_REQUIRED: 超70%红线工位严禁跳过10闸交接审核直接退役！"
                 f"节点 {display_name(ag)} 上下文已达 {ag.get('context_pct', 0.0)}% >= 70% 或处于交接锁定态 ({ag.get('status')})，"
-                f"请先取得在岗 xq_handoff_auditor 签发的 PASS handoff_id 并传入（若需同职责接棒请直接走 complete_agent_rotation()）。"
+                f"请先取得在岗 xq_handoff_auditor 签发的未消费 PASS handoff_id 并传入（若需同职责接棒请直接走 complete_agent_rotation()）。"
             )
     elif (
         require_external_approval
@@ -2327,7 +2427,8 @@ def mark_external_expert_slot_running(
 ) -> dict[str, Any]:
     """标记指定外援槽位进入 RUNNING 态（供大屏只流动当前正在工作的蓝线）。"""
     slot = _normalize_external_slot(expert_slot)
-    assert slot is not None
+    if slot is None:
+        raise ValueError(f"INVALID_EXTERNAL_SLOT: expert_slot 必须为 1..{EXTERNAL_EXPERT_POOL_SIZE}（当前 {expert_slot!r}）！")
     if not isinstance(state.get("external_expert_running"), dict):
         state["external_expert_running"] = {}
     eff_stage = str(stage or state.get("research_stage") or "IDLE").strip()
@@ -2349,15 +2450,7 @@ def mark_external_expert_slot_running(
     state["external_expert_running"][str(slot)] = entry
     if persist:
         with state_file_lock():
-            if STATE_FILE.is_file():
-                try:
-                    disk_st = json.loads(STATE_FILE.read_text(encoding="utf-8"))
-                    if isinstance(disk_st, dict) and isinstance(disk_st.get("external_expert_running"), dict):
-                        for dk, dv in disk_st["external_expert_running"].items():
-                            if dk != str(slot) and dk not in state["external_expert_running"] and isinstance(dv, dict):
-                                state["external_expert_running"][dk] = dv
-                except (OSError, json.JSONDecodeError):
-                    pass
+            _merge_disk_external_state(state, active_run_slot=str(slot))
             save_state(state)
     return entry
 
@@ -2376,7 +2469,8 @@ def clear_external_expert_slot_running(
 ) -> None:
     """清除指定外援槽位的 RUNNING 态标记（若指定 run_token 仅清除匹配运行）。"""
     slot = _normalize_external_slot(expert_slot)
-    assert slot is not None
+    if slot is None:
+        raise ValueError(f"INVALID_EXTERNAL_SLOT: expert_slot 必须为 1..{EXTERNAL_EXPERT_POOL_SIZE}（当前 {expert_slot!r}）！")
     with (state_file_lock() if persist else _noop_ctx()):
         running_map = state.get("external_expert_running")
         if not isinstance(running_map, dict):
@@ -2388,6 +2482,7 @@ def clear_external_expert_slot_running(
             return
         running_map.pop(str(slot), None)
         if persist:
+            _merge_disk_external_state(state, skip_running_slot=str(slot), active_run_token=str(run_token or ""))
             save_state(state)
 
 
@@ -3789,8 +3884,8 @@ def _upsert_agent_unlocked(
         def _ho_matches_target(ho_rec: dict[str, Any]) -> bool:
             ho_exp = str(ho_rec.get("experiment_id") or "")
             ho_scope = str(ho_rec.get("scope_tag") or "")
-            ho_mod = str(ho_rec.get("module_target") or "").strip()
-            if ho_mod and ho_mod != str(module_target or "").strip():
+            ho_mod = _norm_module_target(ho_rec.get("module_target"))
+            if ho_mod and ho_mod != _norm_module_target(module_target):
                 return False
             if ho_exp or ho_scope:
                 return ho_exp == (experiment_id or "") and ho_scope == (scope_tag or "")
@@ -3858,7 +3953,11 @@ def _upsert_agent_unlocked(
                         f"HANDOFF_AUDIT_REQUIRED_FOR_REPLACEMENT: 当前阶段 {stage}（迭代 #{iter_no}）同岗前任 {prev_ids} 已达 >=70% 红线但未经「工作交接审核员」10 闸 PASS 审核，严禁伪装 Gen-1 直接拉起同岗替代会话！可调用 audit_runtime_handoff() 对已退役前任补审 10 闸 PASS 后携 handoff_id 接棒（任意非单例角色并行拆分新子任务时，显式传不同 scope_tag 即可自由多开）。"
                     )
             # 2) 同模块/同职责（module_target 或非空 scope_tag）血脉硬锁（即使前任 <70%，返修接棒也必须经 10 闸 PASS 交接单并升级代际！）
-            clean_mod = str(module_target or "").strip()
+            clean_mod = _norm_module_target(module_target)
+            consumed_handoffs = {
+                hid: h for hid, h in all_passed_handoffs.items()
+                if h.get("status") == "APPROVED_TRANSFERRED"
+            }
             if consumed_direct_ho is None and clean_mod:
                 prior_same_mod = [
                     a for a in state.get("archived_agents", [])
@@ -3867,8 +3966,8 @@ def _upsert_agent_unlocked(
                     and a.get("archived_in_stage") == stage
                     and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
                     and (a.get("experiment_id") or "") == (experiment_id or "")
-                    and str(a.get("module_target") or "").strip() == clean_mod
-                    and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
+                    and _norm_module_target(a.get("module_target")) == clean_mod
+                    and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in consumed_handoffs.values())
                 ]
                 if prior_same_mod:
                     if handoff_id and handoff_id in unconsumed_handoffs and _ho_matches_target(unconsumed_handoffs[handoff_id]):
@@ -3876,7 +3975,7 @@ def _upsert_agent_unlocked(
                     else:
                         prev_ids = [a.get("agent_id") for a in prior_same_mod]
                         raise PermissionError(
-                            f"MODULE_HANDOFF_AUDIT_REQUIRED: 模块/轨道 {clean_mod!r} 的前任工位 {prev_ids} 已退场/返修但无 10 闸 PASS 交接单，"
+                            f"MODULE_HANDOFF_AUDIT_REQUIRED: 模块/轨道 {clean_mod!r} 的前任工位 {prev_ids} 已退场/返修但尚未消费 10 闸 PASS 交接单，"
                             f"严禁跳过 audit_runtime_handoff() → complete_agent_rotation() 直接裸开继任者！"
                         )
             if consumed_direct_ho is None and scope_tag:
@@ -3888,8 +3987,12 @@ def _upsert_agent_unlocked(
                     and (_safe_nonneg_int(a.get("archived_in_iteration"), -1)) == iter_no
                     and (a.get("experiment_id") or "") == (experiment_id or "")
                     and (a.get("scope_tag") or "") == scope_tag
-                    and str(a.get("module_target") or "").strip() == clean_mod
-                    and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in all_passed_handoffs.values())
+                    and (
+                        _norm_module_target(a.get("module_target")) == clean_mod
+                        or not clean_mod
+                        or not _norm_module_target(a.get("module_target"))
+                    )
+                    and not any(h.get("outgoing_agent_id") == a.get("agent_id") for h in consumed_handoffs.values())
                 ]
                 if prior_same_scope:
                     if handoff_id and handoff_id in unconsumed_handoffs and _ho_matches_target(unconsumed_handoffs[handoff_id]):
@@ -3897,7 +4000,7 @@ def _upsert_agent_unlocked(
                     else:
                         prev_ids = [a.get("agent_id") for a in prior_same_scope]
                         raise PermissionError(
-                            f"MODULE_HANDOFF_AUDIT_REQUIRED: 同职责赛道 {scope_tag!r} 的前任工位 {prev_ids} 已退场/返修但无 10 闸 PASS 交接单，"
+                            f"MODULE_HANDOFF_AUDIT_REQUIRED: 同职责赛道 {scope_tag!r} 的前任工位 {prev_ids} 已退场/返修但尚未消费 10 闸 PASS 交接单，"
                             f"严禁换新 agent_id 跳过 audit_runtime_handoff() → complete_agent_rotation() 直接裸开继任者！"
                         )
 
@@ -3913,6 +4016,10 @@ def _upsert_agent_unlocked(
                 elif clean_ho_arg in all_passed_handoffs:
                     raise PermissionError(
                         f"HANDOFF_ALREADY_CONSUMED: 交接单 {clean_ho_arg} 已被换代消费，严禁重放！"
+                    )
+                else:
+                    raise PermissionError(
+                        f"HANDOFF_NOT_APPROVED: 交接单 {clean_ho_arg} 不存在、未通过 10 闸 PASS 或角色不匹配（role_id={role_id}），严禁伪造或偷用交接单！"
                     )
 
         if consumed_direct_ho is not None:
@@ -3946,8 +4053,8 @@ def _upsert_agent_unlocked(
     if existing:
         if clean_cid:
             existing["conversation_id"] = clean_cid
-        if str(module_target or "").strip():
-            existing["module_target"] = str(module_target or "").strip()
+        if _norm_module_target(module_target):
+            existing["module_target"] = _norm_module_target(module_target)
         if eff_transcript:
             existing["transcript_uri"] = eff_transcript
         existing["live_state"] = live_state
@@ -3979,7 +4086,7 @@ def _upsert_agent_unlocked(
         "owner_stage": meta["owner_stage"],
         "generation": generation,
         "scope_tag": scope_tag,
-        "module_target": str(module_target or "").strip(),
+        "module_target": _norm_module_target(module_target),
         "experiment_id": experiment_id,
         "model": model or (harvest.get("model") if (harvest and harvest.get("model")) else "") or state.get("default_model", "Gemini 4 Neon"),
         "thinking_effort": meta["effort"],
@@ -4597,7 +4704,7 @@ def audit_runtime_handoff(
             "role_id": out_ag["role_id"],
             "experiment_id": str(out_ag.get("experiment_id") or ""),
             "scope_tag": str(out_ag.get("scope_tag") or ""),
-            "module_target": str(out_ag.get("module_target") or ""),
+            "module_target": _norm_module_target(out_ag.get("module_target")),
             "outgoing_agent_id": out_ag["agent_id"],
             "outgoing_label": display_name(out_ag),
             "incoming_label": incoming_label,
@@ -4695,8 +4802,8 @@ def _complete_agent_rotation_unlocked(
         )
     ho_exp = str(ho.get("experiment_id") or "")
     ho_scope = str(ho.get("scope_tag") or "")
-    ho_mod = str(ho.get("module_target") or "").strip()
-    if ho_mod and ho_mod != str(out_ag.get("module_target") or "").strip():
+    ho_mod = _norm_module_target(ho.get("module_target"))
+    if ho_mod and ho_mod != _norm_module_target(out_ag.get("module_target")):
         raise PermissionError(
             f"HANDOFF_SCOPE_MISMATCH: 交接单 {handoff_id} 模块 {ho_mod!r} 与待换代对象 {out_ag.get('module_target')!r} 不匹配！"
         )
@@ -4906,13 +5013,16 @@ def build_successor_bootstrap_prompt(
         rp = str(raw_p or "").strip()
         if rp:
             ho_paths.append(Path(rp) if Path(rp).is_absolute() else (BASE_DIR / rp))
+    safe_hid = re.sub(r"[^A-Za-z0-9_-]", "_", clean_hid)
     ho_paths.append(RUNTIME_DIR / "handoffs" / f"{clean_hid}.json")
+    if safe_hid != clean_hid:
+        ho_paths.append(RUNTIME_DIR / "handoffs" / f"{safe_hid}.json")
     found_ho_file = next((p for p in ho_paths if p.is_file()), None)
-    ho_file_line = (
-        f"`{found_ho_file}` ({found_ho_file.stat().st_size} B, sha256=`{hashlib.sha256(found_ho_file.read_bytes()).hexdigest()[:12]}`)"
-        if found_ho_file is not None
-        else f"state['handoffs'] 内记录 `{clean_hid}`（磁盘 JSON 尚未单独落盘）"
-    )
+    if found_ho_file is not None:
+        ho_sz, ho_sha12 = _sha256_file_prefix(found_ho_file)
+        ho_file_line = f"`{found_ho_file}` ({ho_sz} B, sha256=`{ho_sha12}`)"
+    else:
+        ho_file_line = f"state['handoffs'] 内记录 `{clean_hid}`（磁盘 JSON 尚未单独落盘）"
 
     cand_files: list[str] = []
     for source_rec in (vault_data, out_rec):
@@ -4935,8 +5045,8 @@ def build_successor_bootstrap_prompt(
             continue
         seen_fp.add(key)
         if p.is_file():
-            raw_b = p.read_bytes()
-            fp_lines.append(f"  - `{rf}`: {len(raw_b)} B, sha256=`{hashlib.sha256(raw_b).hexdigest()[:12]}`")
+            f_sz, f_sha12 = _sha256_file_prefix(p)
+            fp_lines.append(f"  - `{rf}`: {f_sz} B, sha256=`{f_sha12}`")
         else:
             fp_lines.append(f"  - `{rf}`: (磁盘未找到)")
 
@@ -4953,7 +5063,20 @@ def build_successor_bootstrap_prompt(
     advices = _as_str_list(ls.get("advice_to_successor"))
     bp = pkg.get("exact_resume_breakpoint") if isinstance(pkg.get("exact_resume_breakpoint"), dict) else {}
     pitfalls = pkg.get("known_pitfalls_and_failures") if isinstance(pkg.get("known_pitfalls_and_failures"), list) else []
-    unresolved = _as_str_list(pkg.get("unresolved_blockers")) or _as_str_list(ho.get("unresolved_blockers"))
+    raw_unresolved = pkg.get("unresolved_blockers") if pkg.get("unresolved_blockers") else ho.get("unresolved_blockers")
+    unresolved: list[str] = []
+    if isinstance(raw_unresolved, list):
+        for u_item in raw_unresolved:
+            if isinstance(u_item, dict):
+                uid = str(u_item.get("id") or "").strip()
+                udesc = str(u_item.get("description") or u_item.get("item") or "").strip()
+                txt_u = f"{uid}: {udesc}".strip(": ").strip() if (uid or udesc) else json.dumps(u_item, ensure_ascii=False)
+                if txt_u:
+                    unresolved.append(txt_u)
+            elif u_item is not None and str(u_item).strip():
+                unresolved.append(str(u_item).strip())
+    elif raw_unresolved is not None and str(raw_unresolved).strip():
+        unresolved.append(str(raw_unresolved).strip())
 
     mod_tag = str(ho.get("module_target") or "")
     lines = [
@@ -4978,6 +5101,8 @@ def build_successor_bootstrap_prompt(
         for pf in pitfalls[:8]:
             if isinstance(pf, dict):
                 lines.append(f"  - {pf.get('pitfall', '')}（禁止：{pf.get('prohibition', '')}）")
+            elif isinstance(pf, str) and pf.strip():
+                lines.append(f"  - {pf.strip()}")
     if reflections:
         lines.append("- 前任踩坑反思（mistakes_and_reflections）：")
         for r in reflections[:8]:
@@ -5274,7 +5399,8 @@ def record_external_consult_result(
     clean_eid = str(rec.get("experiment_id") or "").strip()
     raw_slot = rec.get("expert_slot")
     resolved_slot = 1 if raw_slot is None else _normalize_external_slot(raw_slot)
-    assert resolved_slot is not None
+    if resolved_slot is None:
+        raise ValueError(f"INVALID_EXTERNAL_SLOT: expert_slot 必须为 1..{EXTERNAL_EXPERT_POOL_SIZE}（当前 {raw_slot!r}）！")
     clean_scope = str(rec.get("shard_scope") or "").strip()
     dropped_files = [str(x) for x in (rec.get("dropped_files") or []) if str(x or "").strip()]
     prev_open_issues_arg = rec.pop("_prev_open_issues", None)
@@ -5300,7 +5426,28 @@ def record_external_consult_result(
     # 先清理该槽位 RUNNING 态标记再计算最新闸门状态（避免把自己判成仍在 RUNNING）
     clear_external_expert_slot_running(state, expert_slot=resolved_slot, run_token=run_token, persist=False)
 
-    state["external_consults"].insert(0, rec)
+    rec_round_pre = max(1, _safe_nonneg_int(rec.get("review_round"), 1) or 1)
+    prev_round_pre = max(0, _safe_nonneg_int(prev_t.get("round"), 0))
+    is_stale_ooo = (
+        eff_mode == "GATE_REVIEW"
+        and rec.get("status") == "COMPLETED"
+        and prev_round_pre > 0
+        and rec_round_pre < prev_round_pre
+    )
+    if is_stale_ooo:
+        rec["out_of_order_stale"] = True
+        insert_pos = len(state["external_consults"])
+        for idx, existing_c in enumerate(state["external_consults"]):
+            if (
+                isinstance(existing_c, dict)
+                and str(existing_c.get("target_key") or "") == target_key
+                and _safe_nonneg_int(existing_c.get("review_round"), 0) >= prev_round_pre
+            ):
+                insert_pos = idx + 1
+                break
+        state["external_consults"].insert(insert_pos, rec)
+    else:
+        state["external_consults"].insert(0, rec)
 
     if eff_mode == "GATE_REVIEW":
         if rec.get("status") != "COMPLETED":
@@ -5335,17 +5482,19 @@ def record_external_consult_result(
                     carried["status"] = "STILL_OPEN"
                     open_issues.append(carried)
                     seen_bids.add(oid)
-            state["external_expert_threads"][target_key] = {
-                "session_id": rec.get("session_id") or prev_t.get("session_id", ""),
-                "expert_slot": resolved_slot,
-                "shard_scope": clean_scope or str(prev_t.get("shard_scope") or ""),
-                "round": max(1, _safe_nonneg_int(rec.get("review_round"), 1) or 1),
-                "open_issues": [] if rec.get("approved") else open_issues,
-                "file_hashes": dict(rec.get("file_hashes") or {}),
-                "last_verdict": rec["verdict"],
-                "last_consult_id": rec["consult_id"],
-                "updated_at": now_ts(),
-            }
+            # 若该槽线程已有更高有效轮次，拒绝乱序滞后完成的旧轮次覆盖新轮次线程状态
+            if not is_stale_ooo:
+                state["external_expert_threads"][target_key] = {
+                    "session_id": rec.get("session_id") or prev_t.get("session_id", ""),
+                    "expert_slot": resolved_slot,
+                    "shard_scope": clean_scope or str(prev_t.get("shard_scope") or ""),
+                    "round": rec_round_pre,
+                    "open_issues": [] if rec.get("approved") else open_issues,
+                    "file_hashes": dict(rec.get("file_hashes") or {}),
+                    "last_verdict": rec["verdict"],
+                    "last_consult_id": rec["consult_id"],
+                    "updated_at": now_ts(),
+                }
         slot_after = _evaluate_single_external_slot(
             state, curr_stage, curr_iter, clean_eid, resolved_slot, check_disk_hashes=False
         )
@@ -5395,6 +5544,7 @@ def record_external_consult_result(
         )
     if persist:
         with state_file_lock():
+            _merge_disk_external_state(state, skip_running_slot=str(resolved_slot), active_run_token=str(run_token or ""))
             save_state(state)
     return rec
 
@@ -5434,7 +5584,8 @@ def prepare_and_mark_slot_async(
     """
     ensure_dirs()
     slot = _normalize_external_slot(expert_slot)
-    assert slot is not None
+    if slot is None:
+        raise ValueError(f"INVALID_EXTERNAL_SLOT: expert_slot 必须为 1..{EXTERNAL_EXPERT_POOL_SIZE}（当前 {expert_slot!r}）！")
     req = _prepare_external_consult_request(
         state,
         kind=kind,
@@ -5472,25 +5623,33 @@ def prepare_and_mark_slot_async(
         "req": serial_req,
     }
     _atomic_write_text(req_path, json.dumps(spec, ensure_ascii=False, indent=2))
-    with state_file_lock():
-        mark_external_expert_slot_running(
-            state,
-            expert_slot=slot,
-            stage=req["stage"],
-            iteration=req["iteration"],
-            experiment_id=req["experiment_id"],
-            mode=req["mode"],
-            kind=req["kind"],
-            shard_scope=req["shard_scope"],
-            title=req["title"],
-            run_token=run_token,
-            persist=True,
-        )
-        if render_now:
+    try:
+        with state_file_lock():
+            mark_external_expert_slot_running(
+                state,
+                expert_slot=slot,
+                stage=req["stage"],
+                iteration=req["iteration"],
+                experiment_id=req["experiment_id"],
+                mode=req["mode"],
+                kind=req["kind"],
+                shard_scope=req["shard_scope"],
+                title=req["title"],
+                run_token=run_token,
+                persist=True,
+            )
+            if render_now:
+                try:
+                    render_dashboard(state, artifact_html_path=eff_art_html or None)
+                except Exception:
+                    pass
+    except Exception:
+        if req_path.exists():
             try:
-                render_dashboard(state, artifact_html_path=eff_art_html or None)
-            except Exception:
+                req_path.unlink()
+            except OSError:
                 pass
+        raise
     return run_token, req_path, out_path
 
 

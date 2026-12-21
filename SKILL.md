@@ -79,14 +79,14 @@ description: 运行「心泉科研生态系统 v13.0」（自包含跨会话同�
 | `models.py` | `models.py` | 15737 | `9d76794654bb` |
 | `paper_fetcher.py` | `paper_fetcher.py` | 23973 | `b51cbe40983e` |
 | `handoff_auditor.py` | `handoff_auditor.py` | 22024 | `a184924c016d` |
-| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58949 | `56caedb355aa` |
-| `live_runtime.py` | `live_runtime.py` | 297834 | `5596315c3d6e` |
+| `external_expert.py` | `external_expert.py`（本地 Codex CLI `gpt-6.3-astra / max` 只读外援会诊） | 58968 | `6729a9b010aa` |
+| `live_runtime.py` | `live_runtime.py` | 305373 | `4f19a59e4315` |
 | `assets/dashboard_shell.html` | `assets/dashboard_shell.html` | 8409 | `fa953de35a99` |
 | `assets/dashboard_graph.js` | `assets/dashboard_graph.js` | 72964 | `395a531a8f57` |
 | `assets/dashboard_tabs.js` | `assets/dashboard_tabs.js` | 52857 | `bc9fb88be76e` |
 | `assets/dashboard_interaction.js` | `assets/dashboard_interaction.js` | 40927 | `0615c0e0da57` |
 
-> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI：`scripts/run_external_slot_async.py`（`8656 B` / SHA-256 前缀 `4128066f0a29`）。
+> 同步脚本 `scripts/sync_to_workspace.py` 同时自动无损同步流式异步 CLI：`scripts/run_external_slot_async.py`（`9022 B` / SHA-256 前缀 `3269c506a8e2`）。
 
 冷启动 / 新会话接管步骤（必须严格按分支执行）：
 1. 运行 `sync_to_workspace.py --target <Workspace>/xinquan_research_ecosystem` 无损落盘上述 10 个核心文件并校验 SHA-256；

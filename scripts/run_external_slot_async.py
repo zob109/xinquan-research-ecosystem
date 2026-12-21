@@ -86,6 +86,8 @@ def run_async_job(
     req["save_dir"] = Path(str(req.get("save_dir") or (lr.DELIVERABLES_DIR / "external_consults")))
     req["runner"] = runner
     slot = lr._normalize_external_slot(req.get("expert_slot", 1))
+    if slot is None:
+        raise ValueError(f"INVALID_EXTERNAL_SLOT: {req.get('expert_slot')!r}")
     err_log_path = out_path.with_suffix(".err.log")
 
     try:
@@ -197,6 +199,13 @@ def run_async_job(
 
 
 def main() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconf = getattr(stream, "reconfigure", None)
+        if callable(reconf):
+            try:
+                reconf(encoding="utf-8", errors="replace")
+            except (OSError, ValueError):
+                pass
     parser = argparse.ArgumentParser(description="Run a single external Codex slot asynchronously and merge atomically under state.json.lock.")
     parser.add_argument("--req", required=True, help="Path to <run_token>.req.json prepared by prepare_and_mark_slot_async()")
     parser.add_argument("--out", required=True, help="Path to <run_token>.out.json summary output")
